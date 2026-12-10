@@ -4524,6 +4524,18 @@ button{cursor:pointer;font-family:'Josefin Sans',sans-serif;letter-spacing:.5px;
 .fu{animation:fadeUp .35s ease both;}
 @keyframes slideUp{from{transform:translateY(100%);}to{transform:translateY(0);}}
 .su{animation:slideUp .3s ease both;}
+.ab-secs{flex-shrink:0;background:var(--navy);padding:0 12px 10px;box-shadow:0 2px 10px rgba(0,0,0,.2);position:relative;}
+.ab-secs-in{display:flex;gap:4px;padding:4px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);}
+.ab-sec{flex:1;position:relative;display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 6px;border:none;border-radius:10px;background:transparent;color:rgba(255,255,255,.66);font:700 13px 'Josefin Sans',sans-serif;letter-spacing:.4px;cursor:pointer;transition:background .2s,color .2s,box-shadow .2s;}
+.ab-secs.flat{box-shadow:none;}
+.ab-sec:hover{color:#fff;background:rgba(255,255,255,.06);}
+.ab-sec.on{background:linear-gradient(180deg,#e9a23b,var(--gold));color:#fff;box-shadow:0 3px 10px rgba(217,119,6,.35);}
+.ab-sec:focus-visible{outline:2px solid #fff;outline-offset:1px;}
+.ab-sec-ic{font-size:16px;line-height:1;filter:saturate(.6);}
+.ab-sec.on .ab-sec-ic{filter:none;}
+.ab-sec-badge{min-width:17px;height:17px;border-radius:9px;background:#dc2626;color:#fff;font:800 10.5px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:0 5px;margin-left:-2px;}
+@media (max-width:360px){.ab-sec{font-size:12px;gap:4px;padding:9px 2px;}.ab-sec-ic{font-size:14px;}}
+@media (prefers-reduced-motion:reduce){.ab-sec{transition:none;}}
 .st{font-family:'Josefin Sans',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);margin-bottom:10px;}
 /* ═══ DESKTOP / LAPTOP LAYOUT (>=1024px) — phones/tablets keep the layout above ═══ */
 @media (min-width:1024px){
@@ -4541,6 +4553,8 @@ body{background:#e9edf3;}
 .ab-nav-btn.on .ab-nav-lb{color:#fff!important;}
 .ab-nav-more{display:none!important;}
 .ab-header{padding:14px 32px!important;}
+.ab-secs{padding:0 32px 12px!important;}
+.ab-secs-in{max-width:520px;}
 .ab-main{background:var(--cream);}
 .ab-main .scrollable{padding-left:max(28px,calc((100% - 1240px)/2))!important;padding-right:max(28px,calc((100% - 1240px)/2))!important;}
 .ab-main[data-view=checkin] .scrollable,.ab-main[data-view=access] .scrollable{padding-left:max(28px,calc((100% - 940px)/2))!important;padding-right:max(28px,calc((100% - 940px)/2))!important;}
@@ -13458,13 +13472,13 @@ function AccessControlView({
     }
   }, saved ? "✅ Saved!" : "💾 Save Access Rules")));
 }
-function BottomNav({
-  view,
-  setView,
-  role,
-  permissions,
-  badges
-}) {
+// v5.41: top sections — Hotel | Restaurant | Banquet. The bottom bar shows only the
+// current section's tabs. Every view not listed here belongs to Hotel.
+const NAV_SECTIONS = [{ id: "hotel", icon: "🏨", label: "Hotel" }, { id: "rest", icon: "🍽️", label: "Restaurant" }, { id: "bq", icon: "🎉", label: "Banquet" }];
+const NAV_SECTION_OF = { restaurant: "rest", orders: "rest", kitchen: "rest", banquet: "bq" };
+const navSectionOf = v => NAV_SECTION_OF[v] || "hotel";
+const NAV_LAST = {};
+function navItemsFor(role, permissions) {
   const baseItems = [{
     id: "dash",
     icon: "📊",
@@ -13534,6 +13548,40 @@ function BottomNav({
   if (isOwner && hasFeature("roles")) {
     items = [...items, { id: "access", icon: "🔐", label: "Access" }];
   }
+  return items;
+}
+function navSectionsFor(items) { return NAV_SECTIONS.filter(sec => items.some(i => navSectionOf(i.id) === sec.id)); }
+function SectionSwitch({ view, setView, role, permissions, badges }) {
+  const items = navItemsFor(role, permissions);
+  const secs = navSectionsFor(items);
+  const cur = navSectionOf(view);
+  useEffect(() => { NAV_LAST[navSectionOf(view)] = view; }, [view]);
+  if (secs.length < 2) return null;
+  const go = id => {
+    if (id === cur) return;
+    const inSec = items.filter(i => navSectionOf(i.id) === id);
+    const last = NAV_LAST[id];
+    setView(inSec.some(i => i.id === last) ? last : inSec[0].id);
+  };
+  return React.createElement("div", { className: "ab-secs" + (view === "dash" ? " flat" : ""), "data-t": "nav-sections" },
+    React.createElement("div", { className: "ab-secs-in", role: "tablist" }, secs.map(sec => {
+      const on = sec.id === cur;
+      const n = on || !badges ? 0 : items.filter(i => navSectionOf(i.id) === sec.id).reduce((t, i) => t + (badges[i.id] || 0), 0);
+      return React.createElement("button", { key: sec.id, role: "tab", "aria-selected": on, "data-t": "nav-sec-" + sec.id, className: "ab-sec" + (on ? " on" : ""), onClick: () => go(sec.id) },
+        React.createElement("span", { className: "ab-sec-ic" }, sec.icon), React.createElement("span", { className: "ab-sec-lb" }, sec.label),
+        n > 0 && React.createElement("span", { className: "ab-sec-badge", "data-t": "nav-sec-badge-" + sec.id }, n));
+    })));
+}
+function BottomNav({
+  view,
+  setView,
+  role,
+  permissions,
+  badges
+}) {
+  const all = navItemsFor(role, permissions);
+  const cur = navSectionOf(view);
+  const items = navSectionsFor(all).length > 1 ? all.filter(i => navSectionOf(i.id) === cur) : all;
   // On a phone the tabs can run past the screen edge (e.g. Drivers, Access
   // at the end). Show a "more" arrow on the right while there are hidden
   // tabs; tapping it scrolls the bar.
@@ -17551,7 +17599,9 @@ function App() {
       fontSize: 14,
       cursor: "default"
     }
-  }, syncErr ? "🔴" : syncing ? "🟡" : "🟢"))), /*#__PURE__*/React.createElement("div", {
+  }, syncErr ? "🔴" : syncing ? "🟡" : "🟢"))), user.role !== "Kiosk" && React.createElement(SectionSwitch, {
+    view: view, setView: setView, role: user?.role, permissions: permissions, badges: roBadges
+  }), /*#__PURE__*/React.createElement("div", {
     className: "ab-main",
     "data-view": view,
     style: {
