@@ -23,7 +23,7 @@
 //    the React <script> tags. An opaque (no-cors) cached copy cannot be
 //    used for a CORS/SRI request.
 
-const CACHE = 'atithibook-v5.43.3';
+const CACHE = 'atithibook-v5.44.5';
 const OFFLINE_URLS = [
   '/',
   '/index.html',

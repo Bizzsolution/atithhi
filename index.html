@@ -1878,8 +1878,10 @@ const LocalFS = {
         let ok = false;
         if (it.indexOf("ci:") === 0) {
           const job = await ImgDB.get("fsq_" + it.slice(3)).catch(() => null);
-          if (!job) ok = true; // nothing left to save
-          else { ok = await this.saveCheckIn(job.booking, job.photoF, job.photoB).catch(() => false); if (ok) await ImgDB.del("fsq_" + it.slice(3)).catch(() => {}); }
+          // v5.44: old-style waiting check-in files are no longer written
+          // (the folder keeps only KYC copies) — just clear them
+          if (job) await ImgDB.del("fsq_" + it.slice(3)).catch(() => {});
+          ok = true;
         } else if (it.indexOf("kyc:") === 0) {
           const rec = await KycLocal.get(it.slice(4)).catch(() => null);
           ok = !rec || await KycLocal.toFolder(rec, true);
@@ -1913,6 +1915,17 @@ const LocalFS = {
     }
   },
   // Save a complete check-in record to local folder
+  // v5.44: "Test Save" writes one small text file into the KYC folder
+  async saveTest() {
+    if (!(await this.restoreHandle())) return false;
+    try {
+      if ((await this._dirHandle.queryPermission({ mode: "readwrite" })) !== "granted") return false;
+      const dir = await this._dirHandle.getDirectoryHandle("KYC", { create: true });
+      const fh = await dir.getFileHandle("AtithiBook_test.txt", { create: true });
+      const w = await fh.createWritable(); await w.write("AtithiBook test — " + new Date().toLocaleString("en-IN") + "\nKYC copies (one JPEG per stay) are saved in this KYC folder, by month."); await w.close();
+      return (this._dirHandle.name || "folder") + "/KYC/AtithiBook_test.txt";
+    } catch (e) { return false; }
+  },
   async saveCheckIn(booking, photoF, photoB) {
     if (!this._dirHandle) {
       // Try the IndexedDB-restored handle first (works without any prompt
@@ -2974,9 +2987,20 @@ function maskAadhaarNumberInImage(dataUrl) {
 //   - policy "masked"       -> store a best-effort masked image; if masking
 //                              fails we return null rather than falling back
 //                              to the unmasked original.
+// v5.44 "unmasked": the number is still blacked out exactly like "masked"
+// (that masked photo is what the booking, the cloud and other devices get).
+// On an Owner/Manager device the full card photo is ALSO kept aside and used
+// only for the KYC copy saved on that device / its local folder.
+function aadhaarPolicyNow() {
+  const p = (CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy) || "none";
+  return p === "unmasked" ? "masked" : p;
+}
+function keepFullAadhaar() {
+  return !!(CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy === "unmasked" && CURRENT_USER && (CURRENT_USER.role === "Owner" || CURRENT_USER.role === "Manager"));
+}
 async function applyAadhaarPhotoPolicy(dataUrl, isAadhaarDoc, numberBoxes) {
   if (!isAadhaarDoc) return dataUrl;
-  const policy = (CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy) || "none";
+  const policy = aadhaarPolicyNow();
   if (policy === "none") return null;
   // Region-based masking using the coordinates the vision model reported
   // for the Aadhaar number. If we have no coordinates we do NOT fall back
@@ -7440,6 +7464,9 @@ function CheckInView({
   // `photoF` state (which DOES get saved to the booking/localStorage/
   // local-folder) always holds the masked version instead.
   const rawFrontRef = useRef(null);
+  // v5.44 "Unmasked" setting: full Aadhaar photos for this device's KYC copy only
+  // (never in state / booking / cloud)
+  const fullIdRef = useRef({});
   // Preview copies shown in the UI. These are what the reception staff
   // SEES (so thumbnails and the Re-scan / QR buttons stay visible even
   // when the hotel's policy stores no Aadhaar image at all). They are
@@ -7492,6 +7519,7 @@ function CheckInView({
       // scan buttons stay visible even when no image is stored.
       updateFamilyMember(id, side === "front" ? "_previewFront" : "_previewBack", compressed);
       updateFamilyMember(id, side === "front" ? "photoFront" : "photoBack", isAadhaarDoc ? null : compressed);
+      if (isAadhaarDoc && keepFullAadhaar()) fullIdRef.current["fam:" + id + ":" + side] = compressed; // local KYC only
     };
     reader.readAsDataURL(file);
   };
@@ -7548,8 +7576,8 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
       // Same deferred-masking flow as the primary guest: nothing was
       // stored at capture, so decide here now that we know where the
       // number sits.
-      const famPolicy = (CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy) || "none";
-      if (isAadhaarDoc && famPolicy !== "none") {
+      const famPolicy = aadhaarPolicyNow();
+      if (isAadhaarDoc && famPolicy === "masked") {
         const fb = numberBoxes
           .filter(b => b && Number.isFinite(Number(b.x)) && Number(b.w) > 0 && Number(b.h) > 0)
           .map(b => ({ x: Number(b.x), y: Number(b.y), w: Number(b.w), h: Number(b.h) }));
@@ -8073,6 +8101,7 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
       // For Aadhaar nothing is stored yet — scanAadhaar decides what to
       // store once it knows where the number is. Other IDs store as-is.
       setPhotoF(isAadhaar ? null : dataUrl);
+      if (isAadhaar && keepFullAadhaar()) fullIdRef.current.f = dataUrl; // local KYC only
       setTimeout(() => scanAadhaar("f", scanUrl), 200);
     } else if (camSide === "b") {
       // Back also gets masked for Aadhaar — the standard card layout
@@ -8080,6 +8109,7 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
       rawBackRef.current = scanUrl;
       setPhotoBPreview(dataUrl);
       setPhotoB(isAadhaar ? null : dataUrl);
+      if (isAadhaar && keepFullAadhaar()) fullIdRef.current.b = dataUrl; // local KYC only
       setTimeout(() => scanAadhaar("b", scanUrl), 200);
     } else if (camSide.startsWith("fam:")) {
       // Family member camera capture — same front/back flow as primary
@@ -8092,6 +8122,7 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
       familyRawFrontRef.current[famId + "_" + side] = scanUrl;
       updateFamilyMember(famId, side === "front" ? "_previewFront" : "_previewBack", dataUrl);
       updateFamilyMember(famId, field, isAadhaar ? null : dataUrl);
+      if (isAadhaar && keepFullAadhaar()) fullIdRef.current["fam:" + famId + ":" + side] = dataUrl; // local KYC only
       setTimeout(() => {
         const m = family.find(x => x._id === famId);
         if (m) scanFamilyId({ ...m, [field]: scanUrl }, side);
@@ -8200,6 +8231,7 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
       // Aadhaar: store nothing yet — scanAadhaar masks and stores once it
       // knows the number's position. Other IDs store immediately.
       (side === "f" ? setPhotoF : setPhotoB)(isAadhaarDoc ? null : compressed);
+      if (isAadhaarDoc && keepFullAadhaar()) fullIdRef.current[side] = compressed; // local KYC only
       // Auto-scan with the SHARP copy (OCR needs the real number)
       await scanAadhaar(side, scanQ);
     };
@@ -8312,7 +8344,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       const isAadhaarDoc = form.docType === "Aadhaar Card";
       let msg = `✅ ${count} field${count !== 1 ? "s" : ""} auto-filled! Verify below.`;
       if (isAadhaarDoc) {
-        const policy = (CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy) || "none";
+        const policy = aadhaarPolicyNow();
         if (policy === "none") {
           msg += " 🔒 The card photo was not saved (hotel setting).";
         } else {
@@ -8447,6 +8479,11 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       _photoF: photoF,
       _photoB: photoB,
       _guestPhoto: guestPhoto,
+      _fullIds: keepFullAadhaar() && form.docType === "Aadhaar Card" ? {
+        f: photoF ? fullIdRef.current.f || null : null,
+        b: photoB ? fullIdRef.current.b || null : null,
+        fam: family.map(m => ({ f: m.photoFront ? fullIdRef.current["fam:" + m._id + ":front"] || null : null, b: m.photoBack ? fullIdRef.current["fam:" + m._id + ":back"] || null : null }))
+      } : null,
       family: familyForBooking,
       advances: advancesAll,
       advance: advancesAll.reduce((t, a) => t + (Number(a.amount) || 0), 0),
@@ -9900,7 +9937,18 @@ function ProfileEditModal({
       border: "1.5px solid " + (aadhaarPhotoPolicy === "masked" ? "#d97706" : "var(--border)"),
       background: aadhaarPhotoPolicy === "masked" ? "#fffbeb" : "#fff"
     }
-  }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: aadhaarPhotoPolicy === "masked" ? "#b45309" : "var(--muted)" } }, "Masked photo"), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 2 } }, "Photo is saved with the number blacked out"))), aadhaarPhotoPolicy === "masked" && /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: aadhaarPhotoPolicy === "masked" ? "#b45309" : "var(--muted)" } }, "Masked photo"), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 2 } }, "Photo is saved with the number blacked out")), React.createElement("div", {
+    "data-t": "policy-unmasked",
+    onClick: () => setAadhaarPhotoPolicy("unmasked"),
+    style: {
+      flex: 1, padding: "10px", borderRadius: 10, cursor: "pointer",
+      border: "1.5px solid " + (aadhaarPhotoPolicy === "unmasked" ? "#dc2626" : "var(--border)"),
+      background: aadhaarPhotoPolicy === "unmasked" ? "#fef2f2" : "#fff"
+    }
+  }, React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: aadhaarPhotoPolicy === "unmasked" ? "#b91c1c" : "var(--muted)" } }, "Unmasked (this device only)"), React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 2 } }, "Masked as usual; the KYC copy saved on the Owner/Manager computer has the full photo"))), aadhaarPhotoPolicy === "unmasked" && React.createElement("div", {
+    role: "alert", "data-t": "policy-unmasked-warn",
+    style: { fontSize: 10.5, color: "#991b1b", marginTop: 6, background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 8, padding: "8px 10px", lineHeight: 1.5 }
+  }, "⚠️ Legal warning: UIDAI rules require the first 8 digits of the Aadhaar number to be hidden on any copy you keep. Keeping full Aadhaar photos can lead to penalties under the Aadhaar Act (sections 29 and 37). The hotel takes full responsibility for this choice.", React.createElement("br"), "How it works: the number is still blacked out on every device, just like Masked — the booking, the cloud and other devices only ever get the masked photo. Only for check-ins done on an Owner/Manager device, the KYC copy saved on that computer and its local folder uses the full (unmasked) card photo. Check-ins from Receptionist or the check-in tablet stay masked, because they reach this computer through the cloud."), aadhaarPhotoPolicy === "masked" && /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 10, color: "#b45309", marginTop: 6, background: "#fffbeb", borderRadius: 8, padding: "8px 10px" }
   }, "⚠️ Masking is best-effort — if the card photo is tilted or cropped, the number may be missed. UIDAI prohibits storing photocopies, so 'Don't save' is the safest option."), /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 10, color: "var(--muted)", marginTop: 6 }
@@ -11717,8 +11765,27 @@ async function searchLocalRecords(query) {
     }
   }
   const results = [];
+  // v5.44: KYC copies — KYC/<YYYY-MM>/<bookingId>_<Name>.jpg. Name / booking
+  // ID come from the file name; mobile is matched through this device's
+  // bookings list.
+  let mobIds = [];
+  try { mobIds = (JSON.parse(localStorage.getItem("ab_bookings") || "[]") || []).filter(b => b && String(b.mobile || "").replace(/\D/g, "").indexOf(q.replace(/\D/g, "")) >= 0 && q.replace(/\D/g, "").length >= 4).map(b => b.id); } catch (e) {}
+  try {
+    const kyc = await dirHandle.getDirectoryHandle("KYC");
+    for await (const mon of kyc.values()) {
+      if (mon.kind !== "directory") continue;
+      for await (const f of mon.values()) {
+        if (f.kind !== "file" || !/\.jpe?g$/i.test(f.name)) continue;
+        const base = f.name.replace(/\.jpe?g$/i, ""), us = base.indexOf("_");
+        const bid = us > 0 ? base.slice(0, us) : base, nm = us > 0 ? base.slice(us + 1) : "";
+        if ((base.toLowerCase().indexOf(q.replace(/\s+/g, "")) >= 0) || mobIds.indexOf(bid) >= 0) {
+          results.push({ bookingId: bid, guestName: nm.replace(/([a-z])([A-Z])/g, "$1 $2") || bid, folderPath: "KYC/" + mon.name + "/" + f.name, folderHandle: mon, kycFile: f.name, aadhaarMasked: "KYC copy" });
+        }
+      }
+    }
+  } catch (e) {/* no KYC folder yet */}
   for await (const monthEntry of dirHandle.values()) {
-    if (monthEntry.kind !== "directory") continue;
+    if (monthEntry.kind !== "directory" || monthEntry.name === "KYC") continue;
     try {
       for await (const bookingEntry of monthEntry.values()) {
         if (bookingEntry.kind !== "directory") continue;
@@ -11766,6 +11833,7 @@ function LocalRecordsSearch() {
     try {
       const urls = [];
       for await (const entry of result.folderHandle.values()) {
+        if (result.kycFile && entry.name !== result.kycFile) continue; // a KYC month folder holds many stays
         if (entry.kind === "file" && /\.(jpg|jpeg|png)$/i.test(entry.name)) {
           const file = await entry.getFile();
           urls.push({
@@ -12349,7 +12417,8 @@ function StorageSettingsView({
       checkIn: "Today",
       roomNo: "101"
     };
-    const r = await LocalFS.saveCheckIn(testBk, null, null);
+    void testBk;
+    const r = await LocalFS.saveTest();
     setStatus(r ? "✅ Test saved to: " + r : "❌ Save failed — click 'Re-enable Access' below, or re-select folder");
   };
   return /*#__PURE__*/React.createElement("div", {
@@ -12486,7 +12555,7 @@ function StorageSettingsView({
       borderRadius: 4,
       fontSize: 10
     }
-  }, folderName, "/2025-06/CHK001_GuestName_01Jun/"), /*#__PURE__*/React.createElement("br", null), "→ aadhaar_front.jpg", /*#__PURE__*/React.createElement("br", null), "→ aadhaar_back.jpg", /*#__PURE__*/React.createElement("br", null), "→ guest_details.json"), folderName && !accessGranted && /*#__PURE__*/React.createElement("div", {
+  }, folderName, "/KYC/2026-12/"), /*#__PURE__*/React.createElement("br", null), "→ CHK001_GuestName.jpg (one KYC copy per stay — details, ID front + back, signatures)", /*#__PURE__*/React.createElement("br", null), "(older stays may also have folders like /2025-06/CHK001_GuestName_01Jun/ with", /*#__PURE__*/React.createElement("br", null), "→ guest_details.json"), folderName && !accessGranted && /*#__PURE__*/React.createElement("div", {
     style: {
       background: "#fef3c7",
       border: "1px solid #fbbf24",
@@ -13810,6 +13879,10 @@ function navItemsFor(role, permissions) {
     icon: "🗂️",
     label: "Vault"
   }, {
+    id: "kyc",
+    icon: "🪪",
+    label: "KYC Copies"
+  }, {
     id: "storage",
     icon: "💾",
     label: "Storage"
@@ -13969,7 +14042,7 @@ function BottomNav({
 // Default access — Owner always has everything; these control what
 // Manager/Receptionist can see. Owner can change this from Access Control.
 const DEFAULT_PERMISSIONS = {
-  Manager: ["dash", "rooms", "checkin", "billing", "history", "docs", "storage", "restaurant", "orders", "kitchen", "banquet"],
+  Manager: ["dash", "rooms", "checkin", "billing", "history", "docs", "kyc", "storage", "restaurant", "orders", "kitchen", "banquet"],
   // QR room ordering (paid add-on "qr_ordering")
   Captain: ["orders", "kitchen"],
   Chef: ["kitchen"],
@@ -13991,6 +14064,9 @@ function permsFor(permissions, role) {
   if (role === "Manager" && p.indexOf("qrv1") < 0) p = p.concat(["orders", "kitchen"].filter(v => p.indexOf(v) < 0));
   // Banquet (v5.31) — same idea, marker "bqv1"
   if (role === "Manager" && p.indexOf("bqv1") < 0 && p.indexOf("banquet") < 0) p = p.concat(["banquet"]);
+  // KYC copies (v5.44 own tab; before, a card in Settings) — Owner/Manager only
+  if (role === "Manager" && p.indexOf("kyc") < 0) p = p.concat(["kyc"]);
+  else if (role !== "Manager") p = p.filter(v => v !== "kyc");
   return p;
 }
 // Views that also need a plan feature / paid add-on.
@@ -14701,7 +14777,7 @@ async function buildKycImage(b, inAt) {
   const P0 = CURRENT_PROFILE || {};
   const ids = [];
   const pf = await kycLoad(b.photoFront), pb = await kycLoad(b.photoBack);
-  if (pf || pb) ids.push({ label: b.name + " (guest)", f: pf, b: pb });
+  if (pf || pb) ids.push({ label: b.name + " (guest)", f: pf, b: pb, guest: true });
   for (const m of (b.family || [])) {
     const f = await kycLoad(m.photoFront), bk = await kycLoad(m.photoBack);
     if (f || bk) ids.push({ label: (m.name || "Member") + (m.relation ? " (" + m.relation + ")" : ""), f, b: bk });
@@ -14711,14 +14787,32 @@ async function buildKycImage(b, inAt) {
   const lines = [
     ["Guest", b.name || ""], ["Mobile", b.mobile || ""],
     [b.docType || "Aadhaar Card", (b.docType && b.docType !== "Aadhaar Card") ? (b.aadhaar || "") : maskAadhaar(b.aadhaar || "")],
-    ["Address", String(b.address || "").replace(/\s+/g, " ").slice(0, gp ? 70 : 110)],
+    ["Address", String(b.address || "").replace(/\s+/g, " ").trim()],
     ["Room / Guests", "Room " + b.roomId + " · " + (b.adults || 1) + " adult(s)" + (Number(b.children) ? ", " + b.children + " child" : "") + (b.purpose ? " · " + b.purpose : "")],
     ["Booking", b.id],
     ["Check-in", kycFmt(inAt)],
     ["Check-out", "—"]
   ];
   const idH = 250, rowH = idH + 34, sigH = 150;
-  const H = 96 + lines.length * 26 + 6 + ids.length * (rowH + 6) + (ids.length ? 0 : 34) + 10 + 22 + sigH + 50;
+  // v5.44.2: long values (address) wrap onto the next line instead of being
+  // squeezed / running under the guest photo. Lines beside the photo use the
+  // narrow width; lines below it use the full width.
+  const mx = document.createElement("canvas").getContext("2d"); mx.font = "15px Arial";
+  const photoBottom = gp ? 92 + 196 + 18 : 0;
+  const widthAt = yy => (gp && yy - 16 < photoBottom ? W - P - 160 - 16 : W - P) - (P + 150);
+  const wrapAt = (text, y0) => {
+    const words = String(text).split(" "), out = []; let cur = "", yy = y0;
+    for (const w of words) {
+      const t = cur ? cur + " " + w : w;
+      if (!cur || mx.measureText(t).width <= widthAt(yy)) { cur = t; continue; }
+      out.push(cur); yy += 22; cur = w;
+    }
+    out.push(cur);
+    return out.slice(0, 6);
+  };
+  const rows = []; { let yy = 108; lines.forEach(([k, v]) => { const vl = k === "Address" ? wrapAt(v, yy) : [String(v)]; rows.push({ k, vl, y: yy }); yy += 26 + (vl.length - 1) * 22; }); }
+  const extraH = rows.reduce((t, r) => t + (r.vl.length - 1) * 22, 0);
+  const H = 96 + lines.length * 26 + extraH + 6 + ids.length * (rowH + 6) + (ids.length ? 0 : 34) + 10 + 22 + sigH + 50 + (ids.some(r => !r.guest) ? 22 : 0);
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const x = c.getContext("2d");
   x.fillStyle = "#fff"; x.fillRect(0, 0, W, H); x.fillStyle = "#111";
@@ -14733,8 +14827,12 @@ async function buildKycImage(b, inAt) {
     x.drawImage(gp, bx + (bw - w0) / 2, by + (bh - h0) / 2, w0, h0);
     x.font = "12px Arial"; x.fillStyle = "#444"; x.fillText("Guest photo", bx, by + bh + 14); x.fillStyle = "#111";
   }
-  const valW = (gp ? W - P - 160 - 16 : W - P) - (P + 150);
-  lines.forEach(([k, v]) => { x.font = "bold 15px Arial"; x.fillText(k, P, y); x.font = "15px Arial"; x.fillText(String(v), P + 150, y, valW); if (k === "Check-out") outLine = { x: P + 150, y }; y += 26; });
+  rows.forEach(({ k, vl }) => {
+    x.font = "bold 15px Arial"; x.fillText(k, P, y); x.font = "15px Arial";
+    vl.forEach((ln, i) => x.fillText(ln, P + 150, y + i * 22, widthAt(y + i * 22)));
+    if (k === "Check-out") outLine = { x: P + 150, y, w: widthAt(y) };
+    y += 26 + (vl.length - 1) * 22;
+  });
   y += 6;
   const fit = (img, bx, by, bw, bh) => {
     x.strokeStyle = "#999"; x.lineWidth = 1; x.strokeRect(bx, by, bw, bh);
@@ -14742,19 +14840,24 @@ async function buildKycImage(b, inAt) {
     const s = Math.min(bw / img.width, bh / img.height), w = img.width * s, h = img.height * s;
     x.filter = "grayscale(1)"; x.drawImage(img, bx + (bw - w) / 2, by + (bh - h) / 2, w, h); x.filter = "none";
   };
-  ids.forEach(r => {
+  const idRow = r => {
     x.font = "bold 14px Arial"; x.fillStyle = "#111"; x.fillText(String(r.label).slice(0, 50) + " · ID front", P, y + 16); x.fillText("ID back", P * 2 + half, y + 16);
     fit(r.f, P, y + 24, half, idH); fit(r.b, P * 2 + half, y + 24, half, idH);
     y += rowH + 6;
-  });
+  };
+  // v5.44.5 order: main guest's ID → main guest's signatures → family IDs
+  // (so the signatures stay on page 1 with the main guest when printed)
+  ids.filter(r => r.guest).forEach(idRow);
   if (!ids.length) { x.font = "14px Arial"; x.fillStyle = "#b45309"; x.fillText("No ID photo was saved for this stay (check the hotel's Aadhaar photo setting).", P, y + 16); x.fillStyle = "#111"; y += 34; }
   y += 10;
-  x.font = "bold 14px Arial";
+  x.font = "bold 14px Arial"; x.fillStyle = "#111";
   x.fillText("Check-in signature · " + kycFmt(inAt), P, y + 14);
   x.fillText("Check-out signature", P * 2 + half, y + 14);
   const inBox = { x: P, y: y + 22, w: half, h: sigH }, outBox = { x: P * 2 + half, y: y + 22, w: half, h: sigH, ty: y + 14 };
   fit(sig, inBox.x, inBox.y, inBox.w, inBox.h);
   x.strokeStyle = "#999"; x.strokeRect(outBox.x, outBox.y, outBox.w, outBox.h);
+  y += 22 + sigH + 22;
+  ids.filter(r => !r.guest).forEach(idRow);
   x.font = "12px Arial"; x.fillStyle = "#666"; x.fillText("Made by AtithiBook on " + kycFmt(Date.now()), P, H - 16);
   return { img: kycEncode(c), w: W, h: H, outBox, outLine };
 }
@@ -14769,7 +14872,9 @@ async function addCheckoutToKyc(rec, a, b) {
   const x = c.getContext("2d"); x.drawImage(base, 0, 0);
   const outAt = o_.outAt || o_.sigAt;
   if (outAt && rec.outLine) {
-    x.fillStyle = "#fff"; x.fillRect(rec.outLine.x, rec.outLine.y - 16, c.width - rec.outLine.x - 10, 22);
+    // only blank the value cell (never the guest photo / its label beside it);
+    // older copies have no width saved, so a safe 300px is used for them
+    x.fillStyle = "#fff"; x.fillRect(rec.outLine.x, rec.outLine.y - 16, rec.outLine.w || Math.min(300, c.width - rec.outLine.x - 10), 22);
     x.fillStyle = "#111"; x.font = "15px Arial"; x.fillText(kycFmt(outAt), rec.outLine.x, rec.outLine.y);
   }
   if (sig) {
@@ -14846,17 +14951,28 @@ const KycLocal = {
   }
 };
 // staff device: make / store the KYC copy right after the check-in
-async function saveKycForBooking(b) {
+async function saveKycForBooking(b, full) {
   try {
     const at = Date.now();
-    const k = await buildKycImage(b, at);
-    const rec = { bid: b.id, name: b.name, room: b.roomId, in: at, out: null, v: 1, ...k };
     const boss = CURRENT_USER && (CURRENT_USER.role === "Owner" || CURRENT_USER.role === "Manager");
+    // "Unmasked" setting: the copy kept on THIS Owner/Manager device uses the
+    // full card photos; anything that may go to the cloud stays masked.
+    let src = b;
+    if (boss && full && keepFullAadhaar()) {
+      src = { ...b, photoFront: full.f || b.photoFront, photoBack: full.b || b.photoBack,
+        family: (b.family || []).map((m, i) => { const ff = (full.fam || [])[i] || {}; return { ...m, photoFront: ff.f || m.photoFront, photoBack: ff.b || m.photoBack }; }) };
+    }
+    let k = await buildKycImage(src, at);
+    const rec = { bid: b.id, name: b.name, room: b.roomId, in: at, out: null, v: 1, ...k };
     let local = false;
     if (boss) { try { await KycLocal.put(b.id, rec); await KycLocal.toFolder(rec); local = true; } catch (e) {} }
     // Owner/Manager device: never goes to the cloud; other devices: waits there until one saves it
     if (local) await Kiosk.putIndex({ bid: b.id, name: b.name, room: b.roomId, in: at, out: null, v: 1, img: "local" });
-    else await Kiosk.sendKyc(rec);
+    else {
+      // couldn't keep it locally → it travels through the cloud, so it must be the masked one
+      const cloudRec = src === b ? rec : { ...rec, ...(await buildKycImage(b, at)) };
+      await Kiosk.sendKyc(cloudRec);
+    }
     AuditLog.add("KYC_SAVED", b.id + " · " + Math.round(k.img.length * 0.75 / 1024) + " KB");
     return rec;
   } catch (e) { console.warn("KYC copy:", e.message); return null; }
@@ -15013,6 +15129,55 @@ function KioskQueueBar({ onStart }) {
         : _h("button", { className: "btn-s", "data-t": "kiosk-q-ok", onClick: () => Kiosk.finish(it.id).then(load), style: { width: "auto", padding: "6px 12px", fontSize: 12.5 } }, "OK"))));
 }
 // Owner / Manager: list + view the KYC copies
+// v5.44.3: print a KYC copy on A4. The copy is one tall image, so it is cut
+// into A4-sized pages ONLY at blank gaps between blocks (never through an ID
+// photo, the guest photo or a signature box — those all have a border, so a
+// row crossing them is never blank). Works for old copies too.
+async function kycA4Pages(imgUrl) {
+  const im = await kycLoad(imgUrl);
+  if (!im) throw new Error("Could not read the saved copy");
+  const W = im.width, H = im.height;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, W, H); x.drawImage(im, 0, 0);
+  const d = x.getImageData(0, 0, W, H).data;
+  const blank = new Uint8Array(H);
+  for (let y = 0; y < H; y++) { let dark = 0; const o = y * W * 4; for (let i = 0; i < W; i++) { const k = o + i * 4; if (d[k] < 215 || d[k + 1] < 215 || d[k + 2] < 215) { if (++dark > 3) break; } } blank[y] = dark <= 3 ? 1 : 0; }
+  // A4 inside 10 mm margins = 190 x 277 mm; pages after the first lose a
+  // little room to the "continued" line
+  const pageH = Math.floor(W * 277 / 190), contH = 34;
+  const cuts = []; let start = 0;
+  while (H - start > (cuts.length ? pageH - contH : pageH)) {
+    const lim = start + (cuts.length ? pageH - contH : pageH);
+    let best = -1;
+    for (let y = lim; y > start + 120; y--) {
+      if (!blank[y]) continue;
+      let a = y; while (a > start && blank[a - 1]) a--;
+      if (y - a + 1 >= 14) { best = Math.floor((a + y) / 2); break; } // middle of a real gap
+      y = a; // skip this small gap (e.g. between a label and its box)
+    }
+    if (best < 0) best = lim; // nothing blank (shouldn't happen) — plain cut
+    cuts.push([start, best]); start = best;
+  }
+  cuts.push([start, H]);
+  return cuts.map(([a, b]) => { const p = document.createElement("canvas"); p.width = W; p.height = b - a; const px = p.getContext("2d"); px.fillStyle = "#fff"; px.fillRect(0, 0, W, b - a); px.drawImage(c, 0, a, W, b - a, 0, 0, W, b - a); return p.toDataURL("image/jpeg", 0.92); });
+}
+async function kycPrintA4(rec) {
+  const pages = await kycA4Pages(rec.img);
+  const esc = t => String(t || "").replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+  const hotel = esc((CURRENT_PROFILE && CURRENT_PROFILE.hotelName) || HOTEL.name || "");
+  const n = pages.length;
+  const html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>KYC " + esc(rec.bid) + "</title><style>@page{size:A4;margin:10mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}.ct{font-size:11px;color:#333;border-bottom:1px solid #999;padding:0 0 4px;margin-bottom:6px}img{display:block;width:100%;height:auto}.no{font-size:10px;color:#666;text-align:right;margin-top:4px}</style></head><body>" +
+    pages.map((src, i) => "<div class='pg'>" + (i ? "<div class='ct'><b>" + hotel + "</b> · KYC (continued) · " + esc(rec.name) + " · Booking " + esc(rec.bid) + "</div>" : "") + "<img src='" + src + "'>" + (n > 1 ? "<div class='no'>Page " + (i + 1) + " of " + n + "</div>" : "") + "</div>").join("") + "</body></html>";
+  const f = document.createElement("iframe");
+  f.setAttribute("data-t", "kyc-print-frame"); f.setAttribute("aria-hidden", "true");
+  f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+  document.body.appendChild(f);
+  const doc = f.contentWindow.document; doc.open(); doc.write(html); doc.close();
+  await new Promise(r => { const imgs = [...doc.images]; let left = imgs.length; if (!left) r(); imgs.forEach(im => { if (im.complete) { if (!--left) r(); } else im.onload = im.onerror = () => { if (!--left) r(); }; }); setTimeout(r, 3000); });
+  f.contentWindow.focus(); f.contentWindow.print();
+  setTimeout(() => { try { f.remove(); } catch (e) {} }, 60000);
+  return n;
+}
 function KycCopiesCard({ openHtml }) {
   const _h = React.createElement;
   const [idx, setIdx] = useState(null);
@@ -15027,11 +15192,15 @@ function KycCopiesCard({ openHtml }) {
     if (!rec) { alert("This copy is saved on another Owner/Manager device, not on this one."); return; }
     setShown({ bid: e.bid, name: e.name, img: rec.img });
   };
+  const printA4 = async () => {
+    if (!shown) return;
+    try { await kycPrintA4(shown); AuditLog.add("KYC_PRINTED", shown.bid); } catch (er) { alert("Could not print: " + er.message); }
+  };
   const syncNow = async () => { setMsg("Saving…"); try { const n = await KycLocal.sync(); setMsg("✅ " + n + " new cop" + (n === 1 ? "y" : "ies") + " saved on this device"); load(); } catch (e) { setMsg("❌ " + e.message); } };
   const list = (idx || []).filter(e => !q || (e.name + " " + e.room + " " + e.bid).toLowerCase().indexOf(q.toLowerCase()) >= 0).slice(0, 60);
   return _h("div", { "data-t": "kyc-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
     _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "🪪 Guest KYC copies"),
-    _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 10 } }, "One small JPEG per stay: masked Aadhaar (front + back), family IDs, check-in and check-out signature. Kept only on the Owner/Manager device (also in the Vault folder, if one is set) — never stored in the cloud."),
+    _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 10 } }, "One small JPEG per stay: Aadhaar (front + back; masked, or full on this device if Settings says Unmasked), family IDs, check-in and check-out signature. Kept only on the Owner/Manager device (also in the Vault folder, if one is set) — never stored in the cloud."),
     ((CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy) || "none") === "none" && _h("div", { role: "alert", "data-t": "kyc-policy-warn", style: { fontSize: 12.5, color: "#92400e", background: "#fef3c7", borderRadius: 8, padding: "8px 10px", marginBottom: 8 } }, "⚠️ The Aadhaar photo setting is \"Don't save\", so the copies have details and signatures but no Aadhaar image. Change it to the masked option in Settings to include the masked Aadhaar."),
     _h("div", { style: { display: "flex", gap: 8, marginBottom: 8 } },
       _h("input", { value: q, onChange: e => setQ(e.target.value), placeholder: "Search name / room / booking", style: { flex: 1, minWidth: 0 } }),
@@ -15045,7 +15214,8 @@ function KycCopiesCard({ openHtml }) {
     shown && _h("div", { "data-t": "kyc-viewer", role: "dialog", "aria-label": "KYC copy", style: { position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,.75)", display: "flex", flexDirection: "column" } },
       _h("div", { style: { display: "flex", gap: 8, padding: 10, background: "var(--navy)" } },
         _h("button", { className: "btn-s", onClick: () => setShown(null), style: { width: "auto" } }, "← Back"),
-        _h("a", { className: "btn-s", download: shown.bid + "_" + String(shown.name || "").replace(/[^A-Za-z0-9]/g, "") + "_KYC.jpg", href: shown.img, style: { width: "auto", textDecoration: "none" } }, "⬇️ Download JPEG")),
+        _h("a", { className: "btn-s", download: shown.bid + "_" + String(shown.name || "").replace(/[^A-Za-z0-9]/g, "") + "_KYC.jpg", href: shown.img, style: { width: "auto", textDecoration: "none" } }, "⬇️ Download JPEG"),
+        _h("button", { className: "btn-s", "data-t": "kyc-print", onClick: printA4, style: { width: "auto" } }, "🖨️ Print (A4)")),
       _h("div", { style: { flex: 1, overflow: "auto", textAlign: "center", padding: 10 } }, _h("img", { src: shown.img, alt: "KYC copy " + shown.name, style: { maxWidth: "100%", background: "#fff" } }))));
 }
 
@@ -17133,6 +17303,7 @@ function App() {
       _photoF,
       _photoB,
       _guestPhoto,
+      _fullIds,
       _resId,
       _extraRooms,
       _kioskId,
@@ -17204,12 +17375,11 @@ function App() {
     // This was previously ONLY wired to the Storage Settings "Test Save"
     // button — real check-ins never triggered it, so photos never reached
     // the local folder even though guest_details.json test files did.
-    if (localStorage.getItem("ab_local_folder")) {
-      LocalFS.saveOrQueue(nb, _photoF, _photoB).catch(e => console.warn("LocalFS save:", e.message));
-    }
+    // v5.44: the local folder now gets ONLY the stay's KYC copy (one JPEG,
+    // written by saveKycForBooking below) — no separate ID photos / JSON.
     // one small masked KYC copy for every stay (kept on the Owner/Manager device)
     if (_kioskId) Kiosk.finish(_kioskId).catch(e => console.warn("kiosk finish:", e.message));
-    saveKycForBooking(nb);
+    saveKycForBooking(nb, _fullIds);
     setCIR(null);
     setResPrefill(null);
   };
@@ -17864,7 +18034,7 @@ function App() {
         [[0, "Never — only when someone taps Exit"], [8, "After 8 hours without use"], [24, "After 1 day without use"], [72, "After 3 days without use"], [168, "After 7 days without use"]].map(([v, l]) => React.createElement("option", { key: v, value: String(v) }, l))),
       Session.hours() === 0 && React.createElement("div", { style: { fontSize: 11.5, color: "#92400e", marginTop: 6 } }, "Keep shared phones locked — anyone holding them can use the app.")),
     user.role === "Owner" && hasFeature("kiosk") && React.createElement(StaffLoginCard, { username: "checkin", role: "Kiosk", title: "📲 Check-in desk (tablet) login", desc: "for the reception tablet: guests do check-in (Aadhaar scan + details + signature) and sign at check-out. It cannot see bills, rooms or reports." }),
-    React.createElement(KycCopiesCard, { openHtml: (label, html) => setInvoiceView({ kind: "rbill", bill: null, label, html }) })));
+    null));
   // Owner-deleted entries stay only as small stubs (status "deleted") so other
   // devices can't bring them back — every screen works without them.
   const viewBookings = bookings.filter(b => b && b.status !== "deleted");
@@ -18054,7 +18224,8 @@ function App() {
     rooms: rooms,
     profile: profile,
     user: user
-  }), view === "docs" && /*#__PURE__*/React.createElement(DocumentsView, {
+  }), view === "kyc" && (user.role === "Owner" || user.role === "Manager") && React.createElement("div", { className: "scrollable hs", "data-t": "kyc-page", style: { height: "100%", padding: "0 14px 40px" } },
+    React.createElement("div", { style: { maxWidth: 680, margin: "0 auto" } }, React.createElement(KycCopiesCard, { openHtml: (label, html) => setInvoiceView({ kind: "rbill", bill: null, label, html }) }))), view === "docs" && /*#__PURE__*/React.createElement(DocumentsView, {
     bookings: viewBookings,
     rooms: rooms,
     user: user,
