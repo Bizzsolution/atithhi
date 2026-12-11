@@ -15005,7 +15005,7 @@ function KioskQueueBar({ onStart }) {
   useEffect(() => { load(); const iv = setInterval(() => { if (!document.hidden) load(); }, 10000); return () => clearInterval(iv); }, []);
   if (!q.length) return null;
   const start = async it => { setBusy(it.id); try { const r = await Kiosk.takeCheckin(it.id); if (!r) { alert("This request is no longer available."); await Kiosk.finish(it.id); load(); return; } onStart(r); } finally { setBusy(""); } };
-  return _h("div", { "data-t": "kiosk-queue", style: { margin: "10px 14px 0", padding: "10px 12px", borderRadius: 12, background: "#eef6ff", border: "1.5px solid #bfdbfe" } },
+  return _h("div", { "data-t": "kiosk-queue", style: { margin: "10px 14px 0", padding: "10px 12px", borderRadius: 12, background: "#eef6ff", border: "1.5px solid #bfdbfe", flexShrink: 0, maxHeight: "34%", overflowY: "auto" } },
     _h("div", { style: { fontWeight: 700, color: "var(--navy)", fontSize: 13.5, marginBottom: 6 } }, "📲 From the reception tablet"),
     q.sort((a, b) => a.at - b.at).map(it => _h("div", { key: it.id, "data-t": "kiosk-q-" + it.kind, style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "6px 0", borderTop: "1px solid #dbeafe", fontSize: 13 } },
       it.kind === "in" ? _h("span", null, _h("b", null, it.name), " · " + it.mobile + " · " + (it.adults || 1) + " adult(s) · " + roTimeAgo(it.at)) : _h("span", null, "🧳 ", _h("b", null, it.name), " (Room " + it.room + ") signed check-out · collect payment · " + roTimeAgo(it.at)),
@@ -18018,9 +18018,15 @@ function App() {
     setView: setView,
     setCheckInRoom: setCIR,
     onReleaseRoom: handleReleaseStuckRoom
-  }), view === "checkin" && hasFeature("kiosk") && user.role !== "Kiosk" && React.createElement(KioskQueueBar, {
+  }), view === "checkin" && /*#__PURE__*/React.createElement("div", {
+    // v5.43.1: tablet-request list + form share the screen height — before,
+    // the list pushed the form down and its bottom (below the signature)
+    // could not be scrolled to.
+    "data-t": "checkin-wrap",
+    style: { height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }
+  }, hasFeature("kiosk") && user.role !== "Kiosk" && React.createElement(KioskQueueBar, {
     onStart: r => { setResPrefill({ name: r.form.name, mobile: r.form.mobile, adults: r.form.adults, children: r.form.children, kiosk: r }); }
-  }), view === "checkin" && /*#__PURE__*/React.createElement(CheckInView, {
+  }), /*#__PURE__*/React.createElement("div", { style: { flex: 1, minHeight: 0 } }, /*#__PURE__*/React.createElement(CheckInView, {
     key: resPrefill?.kiosk ? "k" + resPrefill.kiosk.id : resPrefill?.id || "walkin",
     user: user,
     rooms: rooms,
@@ -18030,7 +18036,7 @@ function App() {
     prefill: resPrefill,
     reservations: reservations,
     bookings: viewBookings
-  }), view === "reserve" && /*#__PURE__*/React.createElement(ReservationsView, {
+  }))), view === "reserve" && /*#__PURE__*/React.createElement(ReservationsView, {
     rooms: rooms,
     bookings: viewBookings,
     reservations: reservations,
