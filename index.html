@@ -43,6 +43,13 @@
        best-effort accelerant — so a transient internal SDK hiccup should
        never be allowed to disrupt the app itself. -->
   <script>
+    // v5.42: visible window height for the app shell (see .ab-shell)
+    (function () {
+      var set = function () { try { document.documentElement.style.setProperty("--app-h", window.innerHeight + "px"); } catch (e) {} };
+      set(); window.addEventListener("resize", set); window.addEventListener("orientationchange", function () { setTimeout(set, 250); });
+    })();
+  </script>
+  <script>
     // Firebase's OWN internal logger calls console.error() DIRECTLY for
     // "Target ID already exists" (visible as logger.ts:115 in the actual
     // stack trace) — this is Firebase choosing to log it itself, NOT a
@@ -1597,7 +1604,7 @@ const StorageGuard = {
           if (Array.isArray(list)) {
             const slim = list.map(b => {
               if (!(b && b.status === "checkedout" && b.checkOutActual && new Date(b.checkOutActual).getTime() < cutoff)) return b;
-              const { photoFront, photoBack, signature, ...rest } = b;
+              const { photoFront, photoBack, signature, guestPhoto, ...rest } = b;
               return { ...rest, family: Array.isArray(b.family) ? b.family.map(m => { const { photoFront: a, photoBack: c, ...r } = m || {}; return r; }) : b.family };
             });
             const s = JSON.stringify(slim);
@@ -2422,11 +2429,21 @@ function normalizeMenu(list) {
     // Items without an id (the built-in default menu, never saved) get one
     // made from the name — the SAME on every device, so a room QR order
     // placed from one device's menu matches the item on another device.
-    let id = String(m.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || ("d" + (() => { let h = 5381; for (const ch of cat + "|" + name) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return h.toString(36); })());
+    let id = String(m.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24).replace(/__h$/, "") || ("d" + (() => { let h = 5381; for (const ch of cat + "|" + name) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return h.toString(36); })());
     while (seen[id]) id = id + "x";
     seen[id] = true;
     const sub = cat === "🛎️ Services" ? (MENU_SUBS.indexOf(m.sub) >= 0 ? m.sub : (ITEM_SUBCATEGORY[name] || "")) : "";
-    out.push({ id, cat, name, price, sub, active: m.active !== false, veg: m.veg === false ? false : true });
+    // v5.42: optional Half price (price = Full), food category (grp) and
+    // where the item is sold: "all" | "room" (room service only) | "rest".
+    const halfN = Math.round(Math.min(100000, Math.max(0, Number(m.half) || 0)) * 100) / 100;
+    const half = cat !== "🛎️ Services" && halfN > 0 && halfN < price ? halfN : 0;
+    const grp = String(m.grp || "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 30);
+    const where = m.where === "room" || m.where === "rest" ? m.where : "all";
+    const it = { id, cat, name, price, sub, active: m.active !== false, veg: m.veg === false ? false : true };
+    if (half) it.half = half;
+    if (grp) it.grp = grp;
+    if (where !== "all") it.where = where;
+    out.push(it);
   });
   return out.slice(0, 400);
 }
@@ -2454,6 +2471,43 @@ const MenuStore = {
     return clean;
   }
 };
+// v5.42 Half / Full: an item with a Half price is sold as two lines —
+// "<name> (Half)" with id "<id>__h", and "<name> (Full)" with the item's
+// own id. Everything that shows or bills the menu expands items this way.
+function menuVariants(m) {
+  if (!m) return [];
+  if (!(Number(m.half) > 0)) return [m];
+  return [{ ...m, id: m.id + "__h", name: m.name + " (Half)", price: m.half, base: m.id, size: "Half" },
+    { ...m, name: m.name + " (Full)", base: m.id, size: "Full" }];
+}
+// Resolves an ordered id (plain or "__h") against the menu → bill line.
+function menuLine(menu, id) {
+  const sid = String(id || "");
+  const isHalf = /__h$/.test(sid);
+  const m = (menu || []).find(x => x.id === (isHalf ? sid.slice(0, -3) : sid));
+  if (!m) return null;
+  if (isHalf && !(Number(m.half) > 0)) return null;
+  const v = menuVariants(m).find(x => x.id === sid);
+  return v ? { id: v.id, name: v.name, price: v.price, cat: m.cat, sub: m.sub || "" } : null;
+}
+// Is this item sold here? ctx "room" = room service / room QR, "rest" = restaurant / table QR.
+function menuSoldIn(m, ctx) { return !ctx || !m.where || m.where === ctx; }
+// Section a guest / staff sees the item under.
+function menuTab(m, ctx) { return ctx === "room" && m.where === "room" ? "🛎️ Room Service" : (m.grp || m.cat); }
+// ── Guest service requests from the room QR (towel, water, cleaning…).
+// Sent as a normal QR order whose items all have ids "svc_…" and price 0:
+// staff accept it and mark it done — it never goes to the kitchen or the bill.
+const RO_SVC = [
+  { id: "svc_towel", name: "Fresh towels", icon: "🧺" },
+  { id: "svc_water", name: "Drinking water", icon: "💧" },
+  { id: "svc_clean", name: "Room cleaning", icon: "🧹" },
+  { id: "svc_laundry", name: "Laundry pickup", icon: "👕" },
+  { id: "svc_bedding", name: "Extra pillow / blanket", icon: "🛏️" },
+  { id: "svc_toiletries", name: "Toiletries", icon: "🧴" },
+  { id: "svc_other", name: "Something else (see note)", icon: "🛎️" }
+];
+function roTabName(c) { return String(c || "").replace(/^[^\p{L}\p{N}]+\s*/u, ""); }
+function roIsSvc(o) { const it = (o && o.items) || []; return it.length > 0 && it.every(i => /^svc_/.test(String(i.id || ""))); }
 // Category / GST sub-category for a charge line. Prefers what the charge
 // itself recorded; older charges (no `cat`) are matched against the
 // hotel's menu, then the built-in defaults.
@@ -4974,7 +5028,7 @@ function ForgotPasswordScreen({
     const storedKey = (localStorage.getItem("ab_license_key") || "").trim().toUpperCase();
     const typedKey = lk.trim().toUpperCase();
     if (!storedKey || typedKey !== storedKey) {
-      se("License key incorrect. Contact BizzSathi support.");
+      se("License key incorrect. Contact Vrindam Hospitality support.");
       return;
     }
     const users = JSON.parse(localStorage.getItem("ab_users") || "[]");
@@ -4995,7 +5049,7 @@ function ForgotPasswordScreen({
       // A legacy license with no phone on record verifies ANY phone, so it
       // cannot serve as a reset factor — route those to support instead.
       if (data.noPhoneOnRecord) {
-        se("No phone number is registered on this license. Please contact BizzSathi support to reset your password.");
+        se("No phone number is registered on this license. Please contact Vrindam Hospitality support to reset your password.");
         return;
       }
       // Username is checked only AFTER the server check, so this screen
@@ -5133,7 +5187,7 @@ function ForgotPasswordScreen({
       color: "var(--muted)",
       marginTop: 4
     }
-  }, "Find this in your welcome message from BizzSathi")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  }, "Find this in your welcome message from Vrindam Hospitality")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 11,
       fontWeight: 600,
@@ -5211,7 +5265,7 @@ function ForgotPasswordScreen({
       color: "var(--muted)",
       textAlign: "center"
     }
-  }, "Need help? Contact BizzSathi Support", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("a", {
+  }, "Need help? Contact Vrindam Hospitality Support", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("a", {
     href: "https://wa.me/918447992260",
     style: {
       color: "var(--navy)",
@@ -5459,7 +5513,7 @@ function LoginScreen({
           try { last = Number(localStorage.getItem("ab_storeWarnAt") || 0); } catch (e) {}
           if (Date.now() - last > 86400000) {
             try { localStorage.setItem("ab_storeWarnAt", String(Date.now())); } catch (e) {}
-            setTimeout(() => alert("⚠️ AtithiBook storage on this phone/browser is full.\n\nThe app will keep working and data will continue to save to the cloud, but an offline copy cannot be kept on this phone.\n\nPlease free up some space (old photos/videos) or call BizzSathi support. ⚠️ Do NOT use the browser's 'Clear data' option — guest ID photos are stored only on this phone."), 1200);
+            setTimeout(() => alert("⚠️ AtithiBook storage on this phone/browser is full.\n\nThe app will keep working and data will continue to save to the cloud, but an offline copy cannot be kept on this phone.\n\nPlease free up some space (old photos/videos) or call Vrindam Hospitality support. ⚠️ Do NOT use the browser's 'Clear data' option — guest ID photos are stored only on this phone."), 1200);
           }
         }
         onLogin(found);
@@ -5469,7 +5523,7 @@ function LoginScreen({
         sl(false);
       }
     } catch (e) {
-      se(StorageGuard.isQuota(e) ? "Phone storage is full. Tap 'Login' again (the app has freed some space). If it still fails, please call BizzSathi support." : e.message);
+      se(StorageGuard.isQuota(e) ? "Phone storage is full. Tap 'Login' again (the app has freed some space). If it still fails, please call Vrindam Hospitality support." : e.message);
       if (StorageGuard.isQuota(e)) StorageGuard.migrate().catch(() => {});
       sl(false);
     }
@@ -7093,6 +7147,222 @@ function FamilyMembersSection({
     }
   }, "Total occupants: ", 1 + family.length, " (1 primary + ", family.length, " additional) — all on one booking"));
 }
+// ── v5.43: ID CARD CROP (paid add-on "id_crop") ──────────────────────
+// Cuts the ID card out of the photo and straightens it, so the KYC copy has
+// no table / hand / wall around it. Everything runs on this device:
+//   detect(): finds the card's 4 corners (works best on a contrasting
+//             background); falls back to a box the staff adjusts.
+//   open():   full-screen editor — 4 draggable corners → "Crop card"
+//             returns the straightened card as a JPEG data URL, "Use full
+//             photo" returns null (caller keeps the original).
+const IdCropper = {
+  ASPECT: 1.586, // ID-1 card (Aadhaar, PAN, DL)
+  load(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); },
+  defaultQuad(w, h) { const mx = w * 0.06, my = h * 0.08; return [[mx, my], [w - mx, my], [w - mx, h - my], [mx, h - my]]; },
+  detect(img) {
+    try {
+      const S = 320, k = Math.min(1, S / Math.max(img.width, img.height));
+      const w = Math.max(8, Math.round(img.width * k)), h = Math.max(8, Math.round(img.height * k));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0, w, h);
+      const d = x.getImageData(0, 0, w, h).data, n = w * h;
+      const blur = src => { const o = new Float32Array(n), r = 2; for (let y = 0; y < h; y++) for (let xx = 0; xx < w; xx++) { let s = 0, cnt = 0; for (let dy = -r; dy <= r; dy++) { const yy = y + dy; if (yy < 0 || yy >= h) continue; for (let dx = -r; dx <= r; dx++) { const x2 = xx + dx; if (x2 < 0 || x2 >= w) continue; s += src[yy * w + x2]; cnt++; } } o[y * w + xx] = s / cnt; } return o; };
+      const otsu = g => { const hist = new Array(256).fill(0); for (let i = 0; i < n; i++) hist[Math.min(255, Math.max(0, g[i] | 0))]++; let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t]; let sB = 0, wB = 0, best = 0, thr = 128; for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break; sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; thr = t; } } return thr; };
+      // map 1: how different each pixel is from the background colour
+      // (median of the photo's border) — keeps the card's coloured bands
+      const bord = [[], [], []];
+      for (let xx = 0; xx < w; xx++) [0, h - 1].forEach(y => { const i = (y * w + xx) * 4; bord[0].push(d[i]); bord[1].push(d[i + 1]); bord[2].push(d[i + 2]); });
+      for (let y = 0; y < h; y++) [0, w - 1].forEach(xx => { const i = (y * w + xx) * 4; bord[0].push(d[i]); bord[1].push(d[i + 1]); bord[2].push(d[i + 2]); });
+      const med = bord.map(a => a.sort((p, q) => p - q)[a.length >> 1]);
+      let dist = new Float32Array(n);
+      for (let i = 0; i < n; i++) dist[i] = Math.min(255, Math.hypot(d[i * 4] - med[0], d[i * 4 + 1] - med[1], d[i * 4 + 2] - med[2]));
+      dist = blur(dist);
+      // map 2: brightness (a light card on a darker surface)
+      let gray = new Float32Array(n);
+      for (let i = 0; i < n; i++) gray[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+      gray = blur(gray);
+      const tD = Math.max(18, otsu(dist)), tG = otsu(gray);
+      let pick = null;
+      [[dist, tD, true], [gray, tG, true], [gray, tG, false]].forEach(([g, thr, bright]) => {
+        const lab = new Int32Array(n).fill(-1); let id = 0;
+        const on = i => bright ? g[i] > thr : g[i] <= thr;
+        const stack = new Int32Array(n);
+        for (let s0 = 0; s0 < n; s0++) {
+          if (lab[s0] >= 0 || !on(s0)) continue;
+          let sp = 0, area = 0, tl = Infinity, br = -Infinity, tr = -Infinity, bl = Infinity, TL, BR, TR, BL, edge = 0;
+          stack[sp++] = s0; lab[s0] = id;
+          while (sp) {
+            const p = stack[--sp], px = p % w, py = (p / w) | 0; area++;
+            if (px === 0 || py === 0 || px === w - 1 || py === h - 1) edge++;
+            const a = px + py, b = px - py;
+            if (a < tl) { tl = a; TL = [px, py]; } if (a > br) { br = a; BR = [px, py]; }
+            if (b > tr) { tr = b; TR = [px, py]; } if (b < bl) { bl = b; BL = [px, py]; }
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const qx = px + dx, qy = py + dy; if (qx < 0 || qy < 0 || qx >= w || qy >= h) continue; const q = qy * w + qx; if (lab[q] < 0 && on(q)) { lab[q] = id; stack[sp++] = q; } }
+          }
+          id++;
+          if (area < n * 0.12 || area > n * 0.97) continue;
+          if (edge > 0.35 * 2 * (w + h)) continue; // that is the background, not a card
+          const quad = [TL, TR, BR, BL];
+          const qa = Math.abs(quad.reduce((t, p, i) => { const q = quad[(i + 1) % 4]; return t + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+          if (!qa) continue;
+          const rect = area / qa;
+          const dd = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+          const L = (dd(TL, TR) + dd(BL, BR)) / 2, Sd = (dd(TL, BL) + dd(TR, BR)) / 2;
+          const asp = Math.max(L, Sd) / Math.max(1, Math.min(L, Sd));
+          if (rect < 0.8 || rect > 1.15 || asp < 1.25 || asp > 1.95) continue;
+          const score = area * (1 - Math.abs(asp - IdCropper.ASPECT)) * Math.min(1, rect) * (edge > (w + h) ? 0.6 : 1);
+          if (!pick || score > pick.score) pick = { score, quad };
+        }
+      });
+      if (!pick) return null;
+      return pick.quad.map(([px, py]) => [px / k, py / k]);
+    } catch (e) { return null; }
+  },
+  // homography from destination rectangle to source quad, then sample
+  warp(img, quad) {
+    const M = 2000, k = Math.min(1, M / Math.max(img.width, img.height));
+    const sw = Math.round(img.width * k), sh = Math.round(img.height * k);
+    const sc = document.createElement("canvas"); sc.width = sw; sc.height = sh;
+    const sx = sc.getContext("2d"); sx.drawImage(img, 0, 0, sw, sh);
+    const src = sx.getImageData(0, 0, sw, sh).data;
+    const q = quad.map(([a, b]) => [a * k, b * k]);
+    const dist = (p, r) => Math.hypot(p[0] - r[0], p[1] - r[1]);
+    const top = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, side = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
+    const W = side > top ? 880 : 1400, H = side > top ? 1400 : 882;
+    const dst = [[0, 0], [W, 0], [W, H], [0, H]];
+    const A = [], B = [];
+    for (let i = 0; i < 4; i++) { const [x, y] = dst[i], [u, v] = q[i]; A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); B.push(u); A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); B.push(v); }
+    // Gaussian elimination
+    for (let c = 0; c < 8; c++) {
+      let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      [A[c], A[p]] = [A[p], A[c]]; [B[c], B[p]] = [B[p], B[c]];
+      const piv = A[c][c] || 1e-12;
+      for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / piv; if (!f) continue; for (let cc = c; cc < 8; cc++) A[r][cc] -= f * A[c][cc]; B[r] -= f * B[c]; }
+    }
+    const hm = B.map((b, i) => b / (A[i][i] || 1e-12));
+    const out = document.createElement("canvas"); out.width = W; out.height = H;
+    const ox = out.getContext("2d"), od = ox.createImageData(W, H), o = od.data;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const den = hm[6] * x + hm[7] * y + 1, u = (hm[0] * x + hm[1] * y + hm[2]) / den, v = (hm[3] * x + hm[4] * y + hm[5]) / den;
+      const oi = (y * W + x) * 4;
+      if (u < 0 || v < 0 || u >= sw - 1 || v >= sh - 1) { o[oi] = o[oi + 1] = o[oi + 2] = 255; o[oi + 3] = 255; continue; }
+      const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+      for (let ch = 0; ch < 3; ch++) o[oi + ch] = (src[i00 + ch] * (1 - fx) + src[i10 + ch] * fx) * (1 - fy) + (src[i01 + ch] * (1 - fx) + src[i11 + ch] * fx) * fy;
+      o[oi + 3] = 255;
+    }
+    ox.putImageData(od, 0, 0);
+    return out.toDataURL("image/jpeg", 0.92);
+  },
+  // crop a camera frame to the on-screen guide box (video shown with object-fit: cover)
+  cropToGuide(video, guide) {
+    try {
+      const vw = video.videoWidth, vh = video.videoHeight, vr = video.getBoundingClientRect(), gr = guide.getBoundingClientRect();
+      if (!vw || !vh || !vr.width || !gr.width) return null;
+      const s = Math.max(vr.width / vw, vr.height / vh), offX = (vr.width - vw * s) / 2, offY = (vr.height - vh * s) / 2;
+      const pad = 0.06; // keep a small margin so the card edge is not cut
+      let x0 = (gr.left - vr.left - offX) / s, y0 = (gr.top - vr.top - offY) / s, x1 = (gr.right - vr.left - offX) / s, y1 = (gr.bottom - vr.top - offY) / s;
+      const mw = (x1 - x0) * pad, mh = (y1 - y0) * pad;
+      x0 = Math.max(0, x0 - mw); y0 = Math.max(0, y0 - mh); x1 = Math.min(vw, x1 + mw); y1 = Math.min(vh, y1 + mh);
+      const c = document.createElement("canvas"); c.width = Math.round(x1 - x0); c.height = Math.round(y1 - y0);
+      c.getContext("2d").drawImage(video, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.92);
+    } catch (e) { return null; }
+  },
+  async open(dataUrl) {
+    let img; try { img = await IdCropper.load(dataUrl); } catch (e) { return null; }
+    const auto = IdCropper.detect(img);
+    let quad = (auto || IdCropper.defaultQuad(img.width, img.height)).map(p => p.slice());
+    return new Promise(resolve => {
+      const ov = document.createElement("div");
+      ov.setAttribute("data-t", "idcrop");
+      ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", "Crop the ID card");
+      ov.style.cssText = "position:fixed;inset:0;z-index:4000;background:#0b1220;display:flex;flex-direction:column;align-items:center;font-family:system-ui,sans-serif;color:#fff";
+      const head = document.createElement("div");
+      head.style.cssText = "padding:14px 16px 8px;text-align:center;max-width:560px";
+      head.innerHTML = '<div style="font-weight:800;font-size:16px">✂️ Crop the ID card</div><div style="font-size:12.5px;color:#cbd5e1;margin-top:4px"></div>';
+      head.lastChild.textContent = auto ? "Card found — check the 4 corners and drag any that are off." : "Drag the 4 corners onto the card's corners.";
+      const stage = document.createElement("div");
+      stage.style.cssText = "position:relative;flex:1;width:100%;display:flex;align-items:center;justify-content:center;min-height:0;padding:8px";
+      const box = document.createElement("div"); box.style.cssText = "position:relative;touch-action:none";
+      const cv = document.createElement("canvas");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.style.cssText = "position:absolute;inset:0;overflow:visible;pointer-events:none";
+      const poly = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+      poly.setAttribute("fill", "rgba(56,189,248,.18)"); poly.setAttribute("stroke", "#38bdf8"); poly.setAttribute("stroke-width", "2.5");
+      svg.appendChild(poly); box.appendChild(cv); box.appendChild(svg); stage.appendChild(box);
+      const handles = quad.map((_, i) => { const hd = document.createElement("div"); hd.setAttribute("data-t", "idcrop-h" + i); hd.style.cssText = "position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:rgba(56,189,248,.35);border:3px solid #fff;box-shadow:0 0 0 2px #0284c7;cursor:grab;touch-action:none"; box.appendChild(hd); return hd; });
+      const bar = document.createElement("div");
+      bar.style.cssText = "display:flex;gap:8px;padding:10px 14px calc(14px + env(safe-area-inset-bottom,0px));width:100%;max-width:560px;box-sizing:border-box";
+      const btn = (t, txt, css) => { const b = document.createElement("button"); b.type = "button"; b.setAttribute("data-t", t); b.textContent = txt; b.style.cssText = "flex:1;min-height:46px;border-radius:12px;font-weight:700;font-size:14px;cursor:pointer;" + css; bar.appendChild(b); return b; };
+      const bFull = btn("idcrop-full", "Use full photo", "background:transparent;color:#e2e8f0;border:1.5px solid #475569");
+      const bAuto = btn("idcrop-reset", "↺ Reset", "background:transparent;color:#e2e8f0;border:1.5px solid #475569;flex:0 0 auto;padding:0 14px");
+      const bOk = btn("idcrop-ok", "✅ Crop card", "background:#16a34a;color:#fff;border:none");
+      ov.appendChild(head); ov.appendChild(stage); ov.appendChild(bar);
+      document.body.appendChild(ov);
+      const prevOverflow = document.body.style.overflow; document.body.style.overflow = "hidden";
+      let scale = 1;
+      const layout = () => {
+        const maxW = Math.min(stage.clientWidth - 16, 900), maxH = Math.max(160, stage.clientHeight - 16);
+        scale = Math.min(maxW / img.width, maxH / img.height);
+        const dw = Math.round(img.width * scale), dh = Math.round(img.height * scale);
+        cv.width = dw; cv.height = dh; cv.style.width = dw + "px"; cv.style.height = dh + "px"; box.style.width = dw + "px"; box.style.height = dh + "px";
+        cv.getContext("2d").drawImage(img, 0, 0, dw, dh);
+        svg.setAttribute("width", dw); svg.setAttribute("height", dh);
+        draw();
+      };
+      const draw = () => {
+        poly.setAttribute("points", quad.map(([a, b]) => (a * scale) + "," + (b * scale)).join(" "));
+        handles.forEach((hd, i) => { hd.style.left = quad[i][0] * scale + "px"; hd.style.top = quad[i][1] * scale + "px"; });
+      };
+      handles.forEach((hd, i) => {
+        hd.addEventListener("pointerdown", e => {
+          e.preventDefault(); hd.setPointerCapture(e.pointerId); hd.style.cursor = "grabbing";
+          const move = ev => { const r = box.getBoundingClientRect(); quad[i] = [Math.min(img.width, Math.max(0, (ev.clientX - r.left) / scale)), Math.min(img.height, Math.max(0, (ev.clientY - r.top) / scale))]; draw(); };
+          const up = () => { hd.style.cursor = "grab"; hd.removeEventListener("pointermove", move); hd.removeEventListener("pointerup", up); hd.removeEventListener("pointercancel", up); };
+          hd.addEventListener("pointermove", move); hd.addEventListener("pointerup", up); hd.addEventListener("pointercancel", up);
+        });
+      });
+      const done = v => { window.removeEventListener("resize", layout); document.body.style.overflow = prevOverflow; ov.remove(); resolve(v); };
+      bFull.onclick = () => done(null);
+      bAuto.onclick = () => { quad = (auto || IdCropper.defaultQuad(img.width, img.height)).map(p => p.slice()); draw(); };
+      bOk.onclick = () => { bOk.disabled = true; bOk.textContent = "Cropping…"; setTimeout(() => { let out = null; try { out = IdCropper.warp(img, quad); } catch (e) {} done(out); }, 30); };
+      window.addEventListener("resize", layout);
+      requestAnimationFrame(layout);
+    });
+  }
+};
+// v5.42: guest's own photo (face) taken at check-in. Kept small (~360 px
+// JPEG) and, like the ID photos, only on this device — never in the cloud
+// booking list.
+function shrinkGuestPhoto(dataUrl, max) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const m = max || 360, k = Math.min(1, m / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = () => res(null);
+    img.src = dataUrl;
+  });
+}
+function GuestPhotoBox({ photo, onCam, onFile, onClear }) {
+  const _h = React.createElement;
+  return _h("div", { "data-t": "ci-guest-photo", style: { display: "flex", alignItems: "center", gap: 12, marginTop: 10, padding: 10, border: "1.5px dashed " + (photo ? "#16a34a" : "#0e7490"), borderRadius: 10, background: photo ? "#f0fdf4" : "#ecfeff" } },
+    photo
+      ? _h("div", { style: { position: "relative", flex: "0 0 auto" } },
+          _h("img", { src: photo, alt: "Guest photo", "data-t": "ci-guest-photo-img", style: { width: 64, height: 64, objectFit: "cover", borderRadius: 10, border: "1.5px solid #16a34a", display: "block" } }),
+          _h("button", { onClick: onClear, "aria-label": "Remove guest photo", style: { position: "absolute", top: -6, right: -6, width: 22, height: 22, borderRadius: 11, border: "none", background: "rgba(220,38,38,.95)", color: "#fff", fontSize: 12, cursor: "pointer", lineHeight: 1 } }, "×"))
+      : _h("div", { "aria-hidden": "true", style: { width: 64, height: 64, borderRadius: 10, background: "#cffafe", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 30, flex: "0 0 auto" } }, "👤"),
+    _h("div", { style: { flex: 1, minWidth: 0 } },
+      _h("div", { style: { fontWeight: 700, fontSize: 12.5, color: "#155e75" } }, "👤 GUEST PHOTO", _h("span", { style: { fontWeight: 400, color: "var(--muted)" } }, " (optional)")),
+      _h("div", { style: { fontSize: 10.5, color: "var(--muted)", marginTop: 2 } }, photo ? "Photo saved with this check-in." : "Take the guest's face photo for your records."),
+      _h("div", { style: { display: "flex", gap: 6, marginTop: 6 } },
+        _h("button", { "data-t": "ci-guest-photo-cam", onClick: onCam, style: { flex: 1, padding: "6px", border: "1.5px solid #0e7490", borderRadius: 8, background: "#0e7490", color: "#fff", fontSize: 10.5, cursor: "pointer", fontWeight: 700 } }, photo ? "📸 Retake" : "📸 Use Camera"),
+        _h("label", { style: { flex: 1, padding: "6px", border: "1.5px solid #0e7490", borderRadius: 8, background: "#fff", color: "#0e7490", fontSize: 10.5, cursor: "pointer", fontWeight: 700, textAlign: "center" } }, "📁 Upload",
+          _h("input", { type: "file", accept: "image/*", "data-t": "ci-guest-photo-file", style: { display: "none" }, onChange: onFile })))));
+}
 function CheckInView({
   user,
   rooms,
@@ -7158,7 +7428,12 @@ function CheckInView({
   const [customRate, setCustomRate] = useState("");
   const [done, setDone] = useState(false);
   const [signature, setSignature] = useState(null);
+  // v5.42: kiosk — once the guest confirms the signature, scroll the
+  // "Send to reception" button into view (it was hidden below on phones)
+  useEffect(() => { if (!kiosk || !signature) return; const t = setTimeout(() => { const el = document.querySelector('[data-t="kiosk-in-submit"]'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 120); return () => clearTimeout(t); }, [signature]);
   const [photoF, setPhotoF] = useState(null);
+  const [guestPhoto, setGuestPhoto] = useState(null); // v5.42
+  const camGuideRef = useRef(null); // v5.43 camera card frame (id_crop)
   // Raw (unmasked) front photo — used for OCR and QR scanning (both need
   // to read the actual card, including a QR code some newer Aadhaar
   // cards print on the front). Held only in a ref, never persisted —
@@ -7204,10 +7479,12 @@ function CheckInView({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
-      const compressed = await compressImg(reader.result).catch(() => reader.result);
+      // v5.43 add-on: cut the card out of the background first
+      const src0 = hasFeature("id_crop") ? ((await IdCropper.open(reader.result)) || reader.result) : reader.result;
+      const compressed = await compressImg(src0).catch(() => src0);
       // Sharper copy for OCR/QR reading specifically — see compressForScan's
       // own comment for why the storage-sized copy alone caused misreads.
-      const scanQ = await compressForScan(reader.result).catch(() => compressed);
+      const scanQ = await compressForScan(src0).catch(() => compressed);
       familyRawFrontRef.current[id + "_" + side] = scanQ; // raw copy for OCR/QR only, never persisted
       const isAadhaarDoc = form.docType === "Aadhaar Card";
       // _preview* drives the UI only and is never copied into the booking
@@ -7764,7 +8041,14 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     canvas.getContext("2d").drawImage(video, 0, 0);
-    const rawDataUrl = canvas.toDataURL("image/jpeg", 0.92);
+    let rawDataUrl = canvas.toDataURL("image/jpeg", 0.92);
+    // v5.43 add-on: keep only what is inside the on-screen card frame, then
+    // let the staff check / straighten the card's corners
+    if (camSide !== "g" && hasFeature("id_crop")) {
+      const framed = camGuideRef.current ? IdCropper.cropToGuide(video, camGuideRef.current) : null;
+      closeCam();
+      rawDataUrl = (await IdCropper.open(framed || rawDataUrl)) || rawDataUrl;
+    }
     // Two separate copies from here on: a SHARP one for AI text-reading /
     // QR decoding (compressForScan), and a much smaller one for whatever
     // actually gets persisted to state/localStorage/local-folder
@@ -7775,6 +8059,7 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
     // actual cause of OCR misreads (blurry small text at 600px), so
     // scanning now gets its own much higher-resolution source instead.
     const scanUrl = await compressForScan(rawDataUrl).catch(() => rawDataUrl);
+    if (camSide === "g") { closeCam(); setGuestPhoto(await shrinkGuestPhoto(rawDataUrl)); return; }
     const dataUrl = await compressImg(rawDataUrl).catch(() => rawDataUrl);
     closeCam();
     const isAadhaar = form.docType === "Aadhaar Card";
@@ -7877,7 +8162,9 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
     if (!file) return;
     const r = new FileReader();
     r.onload = async ev => {
-      const rawDu = ev.target.result;
+      let rawDu = ev.target.result;
+      // v5.43 add-on: cut the card out of the background first
+      if (hasFeature("id_crop")) rawDu = (await IdCropper.open(rawDu)) || rawDu;
       // 🗜️ Compress IMMEDIATELY — phone photos are 3-5 MB which break localStorage (5 MB limit)
       const compressed = await new Promise((res, rej) => {
         const img = new Image();
@@ -8071,6 +8358,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     if (kReq.photoB) { setPhotoB(kReq.photoB); setPhotoBPreview(kReq.photoB); }
     if (Array.isArray(kReq.family)) setFamily(kReq.family.map(m => ({ ...m, _id: uid() })));
     if (kReq.signature) setSignature(kReq.signature);
+    if (kReq.guestPhoto) setGuestPhoto(kReq.guestPhoto);
     if (kReq.consent) setConsent(true);
   }, []);
   // Tablet: send the guest's details to the reception (no room / rate here)
@@ -8086,7 +8374,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       const fam = [];
       for (const m of family) fam.push({ name: m.name, idNumber: m.idNumber, dob: m.dob, gender: m.gender, relation: m.relation, address: m.address || "", photoFront: await kioskShrink(m.photoFront, 700), photoBack: await kioskShrink(m.photoBack, 700) });
       const f = {}; ["name", "mobile", "docType", "aadhaar", "address", "dob", "gender", "fatherName", "adults", "children", "purpose", "isForeigner", "nationality", "visaNumber", "visaType", "arrivalDateIndia"].forEach(k => { f[k] = form[k]; });
-      await Kiosk.submitCheckin({ id, at: Date.now(), form: f, photoF: await kioskShrink(photoF, 900), photoB: await kioskShrink(photoB, 900), family: fam, signature: await kioskShrink(signature, 600), consent: true });
+      await Kiosk.submitCheckin({ id, at: Date.now(), form: f, photoF: await kioskShrink(photoF, 900), photoB: await kioskShrink(photoB, 900), guestPhoto: guestPhoto || null, family: fam, signature: await kioskShrink(signature, 600), consent: true });
       AuditLog.add("KIOSK_CHECKIN_SENT", id + " · " + form.name);
       setDone(true);
       setTimeout(() => { setDone(false); onKioskDone && onKioskDone(); }, 7000);
@@ -8158,6 +8446,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       _signature: signature,
       _photoF: photoF,
       _photoB: photoB,
+      _guestPhoto: guestPhoto,
       family: familyForBooking,
       advances: advancesAll,
       advance: advancesAll.reduce((t, a) => t + (Number(a.amount) || 0), 0),
@@ -8221,7 +8510,8 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     className: "scrollable hs",
     style: {
       height: "100%",
-      paddingBottom: 24
+      // v5.42: room below the last button on a kiosk phone/tablet
+      paddingBottom: kiosk ? "calc(120px + env(safe-area-inset-bottom, 0px))" : 24
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -8692,7 +8982,12 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       cursor: "pointer",
       fontWeight: 700
     }
-  }, "📸 Use Camera")))), redact && /*#__PURE__*/React.createElement("div", {
+  }, "📸 Use Camera")))), hasFeature("guest_photo") && React.createElement(GuestPhotoBox, {
+    photo: guestPhoto,
+    onCam: () => openCam("g"),
+    onClear: () => setGuestPhoto(null),
+    onFile: e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return; const rd = new FileReader(); rd.onload = async () => setGuestPhoto(await shrinkGuestPhoto(rd.result)); rd.readAsDataURL(f); }
+  }), redact && /*#__PURE__*/React.createElement("div", {
     style: { position: "fixed", inset: 0, background: "#000", zIndex: 3500, display: "flex", flexDirection: "column" }
   }, /*#__PURE__*/React.createElement("div", {
     style: { padding: "12px 16px", background: "#111", color: "#fff", fontSize: 13, lineHeight: 1.5 }
@@ -8887,11 +9182,14 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       pointerEvents: "none"
     }
   }, /*#__PURE__*/React.createElement("div", {
+    ref: camGuideRef,
     style: {
       border: "2px dashed rgba(255,255,255,.4)",
       borderRadius: 8,
-      width: "80%",
-      height: "55%",
+      width: hasFeature("id_crop") && camSide !== "g" ? "auto" : "80%",
+      height: hasFeature("id_crop") && camSide !== "g" ? "78%" : "55%",
+      aspectRatio: hasFeature("id_crop") && camSide !== "g" ? "1.586" : undefined,
+      maxWidth: "88%",
       boxShadow: "0 0 0 2000px rgba(0,0,0,.3)"
     }
   })), /*#__PURE__*/React.createElement("div", {
@@ -9443,7 +9741,7 @@ function ProfileEditModal({
   }, "📋 These details are printed on every guest invoice — enter your actual hotel name, address and GSTIN."), ["address", "phone", "email", "gstin", "thanksName"].some(k => AdminCfg.locked(k)) && /*#__PURE__*/React.createElement("div", {
     "data-t": "inv-locked-note",
     style: { background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 8, padding: "10px 12px", fontSize: 12, color: "#1e3a8a" }
-  }, "🔒 Some bill details have been set by BizzSathi (locked fields). To change them, please contact BizzSathi support."), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  }, "🔒 Some bill details have been set by Vrindam Hospitality (locked fields). To change them, please contact Vrindam Hospitality support."), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -9976,10 +10274,12 @@ function RoomEditModal({
   }, isNew ? "➕ Create Room" : "💾 Save Changes"))));
 }
 /* ── MENU PICKER (shared by Add-Food modal and the Restaurant counter) ── */
-function MenuPicker({ menu, cart, setCart, cats, height }) {
+function MenuPicker({ menu, cart, setCart, cats, height, ctx }) {
   const _h = React.createElement;
-  const list = (menu || []).filter(m => m.active !== false && (!cats || cats.indexOf(m.cat) >= 0));
-  const catList = MENU_CATS.filter(c => list.some(m => m.cat === c));
+  // v5.42: items expand into Half / Full lines; tabs follow the food
+  // category (grp) when set; ctx hides items sold only elsewhere.
+  const list = [].concat(...(menu || []).filter(m => m.active !== false && (!cats || cats.indexOf(m.cat) >= 0) && menuSoldIn(m, ctx)).map(m => menuVariants(m).map(v => ({ ...v, tab: menuTab(m, ctx) }))));
+  const catList = list.map(m => m.tab).filter((c, i, a) => a.indexOf(c) === i).sort((a, b) => (b === "🛎️ Room Service") - (a === "🛎️ Room Service"));
   const [cat, setCat] = useState(catList[0] || "");
   const [q, setQ] = useState("");
   useEffect(() => { if (catList.length && catList.indexOf(cat) < 0) setCat(catList[0]); }, [catList.join("|")]);
@@ -9990,7 +10290,7 @@ function MenuPicker({ menu, cart, setCart, cats, height }) {
   });
   const shown = q.trim()
     ? list.filter(m => m.name.toLowerCase().indexOf(q.trim().toLowerCase()) >= 0)
-    : list.filter(m => m.cat === cat);
+    : list.filter(m => m.tab === cat);
   const stepBtn = (label, onClick, dark, aria) => _h("button", {
     onClick, "aria-label": aria,
     style: { width: 34, height: 34, borderRadius: 9, border: dark ? "none" : "1.5px solid var(--border)", background: dark ? "var(--navy)" : "var(--cream)", color: dark ? "#fff" : "var(--navy)", fontWeight: 700, fontSize: 17, cursor: "pointer" }
@@ -10016,7 +10316,7 @@ function MenuPicker({ menu, cart, setCart, cats, height }) {
   );
 }
 function cartToItems(menu, cart) {
-  return (menu || []).filter(m => cart[m.id]).map(m => ({ name: m.name, price: m.price, qty: cart[m.id], cat: m.cat, sub: m.sub || "" }));
+  return [].concat(...(menu || []).map(menuVariants)).filter(m => cart[m.id]).map(m => ({ name: m.name, price: m.price, qty: cart[m.id], cat: m.cat, sub: m.sub || "" }));
 }
 
 /* ── MENU EDITOR (Owner / Manager) ── */
@@ -10103,7 +10403,7 @@ function ChargesModal({ booking, onAdd, onClose, canEditMenu, user }) {
           _h("button", { onClick: onClose, "aria-label": "Close", style: { background: "var(--cream)", border: "none", borderRadius: 8, padding: "6px 10px", fontSize: 18, cursor: "pointer" } }, "✕"))),
       _h("div", { style: { display: "flex", gap: 8, padding: "10px 14px 0" } }, seg("room", "🛎️ Room Service"), seg("restaurant", "🍽️ Restaurant")),
       src === "restaurant" && _h("div", { style: { padding: "8px 14px 0" } }, _h("input", { value: table, onChange: e => setTable(e.target.value), placeholder: "Table no. (optional)", "aria-label": "Table number", style: { width: "100%", boxSizing: "border-box", padding: "8px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13 } })),
-      _h(MenuPicker, { menu, cart, setCart }),
+      _h(MenuPicker, { menu, cart, setCart, ctx: "room" }),
       total > 0 && _h("div", { style: { padding: "12px 14px", borderTop: "1px solid var(--border)", background: "var(--cream)" } },
         _h("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: 14 } },
           _h("span", { style: { fontWeight: 600 } }, items.length, " item", items.length > 1 ? "s" : "", " · ", fmtMoney(total)),
@@ -10288,7 +10588,7 @@ function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill }) {
       _h("input", { value: cust, onChange: e => setCust(e.target.value), placeholder: "Customer name (optional)", "aria-label": "Customer name", style: field }),
       _h("input", { value: phone, onChange: e => setPhone(e.target.value), placeholder: "Mobile (optional)", type: "tel", "aria-label": "Customer mobile", style: field })),
     (mode === "walkin" || (mode === "room" && sel && src === "restaurant")) && _h("div", { style: { padding: "8px 14px 0" } }, _h("input", { value: table, onChange: e => setTable(e.target.value), placeholder: "Table no. (optional)", "aria-label": "Table number", style: field })),
-    (mode === "walkin" || (mode === "room" && sel)) && _h(MenuPicker, { menu, cart, setCart, cats, height: "46vh" }),
+    (mode === "walkin" || (mode === "room" && sel)) && _h(MenuPicker, { menu, cart, setCart, cats, height: "46vh", ctx: "rest" }),
     items.length > 0 && (mode === "walkin" || (mode === "room" && sel)) && _h("div", { style: { margin: "6px 14px 14px", padding: 12, borderRadius: 14, background: "var(--cream)", border: "1px solid var(--border)" } },
       _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 6 } }, items.map(i => i.qty + "× " + i.name).join(", ")),
       _h("input", { value: note, onChange: e => setNote(e.target.value), placeholder: "Kitchen note (e.g. less spicy)", "aria-label": "Kitchen note", style: { ...field, marginBottom: 8 } }),
@@ -11138,7 +11438,9 @@ function DocumentsView({
       }
     }, /*#__PURE__*/React.createElement("div", {
       className: "st"
-    }, "📁 STORED AADHAAR DOCUMENTS"), docs.loading ? /*#__PURE__*/React.createElement("div", {
+    }, "📁 STORED AADHAAR DOCUMENTS"), sel.guestPhoto && React.createElement("div", { "data-t": "vault-guest-photo", style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 12 } },
+      React.createElement("img", { src: sel.guestPhoto, alt: "Guest photo", style: { width: 76, height: 76, objectFit: "cover", borderRadius: 12, border: "1.5px solid var(--border)" } }),
+      React.createElement("div", { style: { fontSize: 13 } }, React.createElement("b", null, "👤 Guest photo"), React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, "Taken at check-in · kept on this device"))), docs.loading ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
         padding: "24px",
@@ -11758,7 +12060,7 @@ function DirectBookingLinkCard({ profile, rooms, onSaveToken }) {
     if (st.reason === "permission-denied") {
       return /*#__PURE__*/React.createElement("div", {
         style: { color: "#dc2626", fontSize: 11.5, marginTop: 8, lineHeight: 1.5 }
-      }, "Firebase denied permission. There are two possible reasons: (1) this device's secure hotel login has not completed yet — close and reopen the app (with internet on), then try again; (2) the Firestore Security Rules have not been published yet — please inform BizzSathi support. (This is not an internet problem.)");
+      }, "Firebase denied permission. There are two possible reasons: (1) this device's secure hotel login has not completed yet — close and reopen the app (with internet on), then try again; (2) the Firestore Security Rules have not been published yet — please inform Vrindam Hospitality support. (This is not an internet problem.)");
     }
     if (st.reason === "no-db") {
       return /*#__PURE__*/React.createElement("div", {
@@ -12905,7 +13207,7 @@ function DriversView({ user }) {
     try {
       const r = await DriverPhotos.save(d.id, file);
       AuditLog.add("DRIVER_PHOTO", d.id + " " + d.name + " " + r.cloud);
-      if (r.cloud === "limit") alert("Photo saved on this device. The cloud photo limit (" + AdminCfg.driverPhotoLimit() + " drivers) is full, so other devices will not see it. Ask BizzSathi support to raise the limit.");
+      if (r.cloud === "limit") alert("Photo saved on this device. The cloud photo limit (" + AdminCfg.driverPhotoLimit() + " drivers) is full, so other devices will not see it. Ask Vrindam Hospitality support to raise the limit.");
       else if (r.cloud === "offline") alert("Photo saved on this device. It will not show on other devices because the internet is not connected — take it again when online.");
     } catch (e) { alert(e.message || "Could not save the photo"); }
   });
@@ -13763,7 +14065,7 @@ function roSnapshot(profile, menu, rooms) {
   return {
     hotelName: String((profile && profile.hotelName) || "").slice(0, 200),
     items: (menu || []).filter(m => m.active !== false && RO_CATS.indexOf(m.cat) >= 0).slice(0, 400)
-      .map(m => ({ id: m.id, name: String(m.name).slice(0, 60), price: Number(m.price) || 0, cat: m.cat, veg: m.veg !== false, sub: String(m.sub || "").slice(0, 40) })),
+      .map(m => { const o = { id: m.id, name: String(m.name).slice(0, 60), price: Number(m.price) || 0, cat: m.cat, veg: m.veg !== false, sub: String(m.sub || "").slice(0, 40) }; if (Number(m.half) > 0) o.half = Number(m.half); if (m.grp) o.grp = String(m.grp).slice(0, 30); if (m.where) o.where = m.where; return o; }),
     occupied: hasFeature("qr_ordering") ? (rooms || []).filter(r => r && r.status === "occupied").map(r => String(r.id)).slice(0, 500) : [],
     tables: hasFeature("table_qr") ? (Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : []).map(t => "T:" + cleanTableName(t)).filter(t => t.length > 2).slice(0, 200) : [],
     open: true
@@ -13809,8 +14111,10 @@ function roTimeAgo(ms) {
   const m = Math.max(0, Math.round((Date.now() - (Number(ms) || 0)) / 60000));
   return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.floor(m / 60) + " h " + (m % 60) + " min ago";
 }
-function roStatusChip(status, guest) {
-  const s = RO_STATUS[status] || RO_STATUS.pending;
+const RO_SVC_STATUS = { pending: "Request sent", approved: "Accepted — on the way", served: "Done" };
+function roStatusChip(status, guest, svc) {
+  const s0 = RO_STATUS[status] || RO_STATUS.pending;
+  const s = svc && RO_SVC_STATUS[status] ? { ...s0, label: RO_SVC_STATUS[status], guest: RO_SVC_STATUS[status] } : s0;
   return React.createElement("span", { "data-t": "ro-status", style: { display: "inline-block", fontSize: 11.5, fontWeight: 700, color: s.color, background: s.bg, borderRadius: 20, padding: "3px 10px" } }, guest ? s.guest : s.label);
 }
 
@@ -13826,6 +14130,15 @@ const RO_CSS = `
 .rop button{font-family:inherit;cursor:pointer}
 .rop button:focus-visible,.rop input:focus-visible,.rop textarea:focus-visible{outline:3px solid var(--sf);outline-offset:2px}
 .rop-wrap{max-width:560px;margin:0 auto}
+.rop-svc-cta{margin:12px 14px 0;width:calc(100% - 28px);display:flex;align-items:center;gap:12px;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:16px;padding:12px 14px;color:var(--ink)}
+.rop-svc-cta b{display:block;font-size:15px;color:var(--sp)}
+.rop-svc-cta small{display:block;color:var(--mute);font-size:13px}
+.rop-svc-cta i{font-style:normal;font-size:26px;flex:0 0 auto}
+.rop-svc-cta em{margin-left:auto;font-style:normal;font-weight:700;color:var(--sfd);white-space:nowrap}
+.rop-svc-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.rop-svc-chip{display:flex;align-items:center;gap:8px;min-height:52px;padding:8px 10px;border-radius:14px;border:1.5px solid var(--line);background:#fff;color:var(--ink);font-size:14px;font-weight:600;text-align:left}
+.rop-svc-chip span{font-size:20px}
+.rop-svc-chip[aria-pressed="true"]{border-color:var(--sp);background:#E3EEEC;color:var(--sp)}
 .rop-hero{background:var(--sp);color:#fff;padding:22px 18px 46px}
 .rop-hero-in{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
 .rop-hotel{font-family:Fraunces,Georgia,serif;font-weight:600;font-size:27px;line-height:1.12;margin:0;letter-spacing:-.01em;overflow-wrap:anywhere}
@@ -13925,11 +14238,12 @@ const RO_CSS = `
 @media (prefers-reduced-motion:reduce){.rop *,.rop{animation:none!important;transition:none!important}}
 @media (max-width:360px){.rop-hotel{font-size:23px}.rop-tag{width:66px}.rop-tag b{font-size:24px}.rop-veg b{display:none}}
 `;
-function RoomOrderPage({ token, room, table }) {
+function RoomOrderPage({ token, room, table, lbl }) {
   const _h = React.createElement;
   // a restaurant table orders as room "T:<name>" (see TableTabs)
   const where = table ? "T:" + table : String(room);
-  const place_ = table ? "Table " + table : "Room " + room;
+  const tl = lbl || "Table"; // v5.42: custom QR type label (Cabin, Lawn…)
+  const place_ = table ? tl + " " + table : "Room " + room;
   const helpDesk = table ? "ask the staff" : "call reception";
   const [state, setState] = useState("loading"); // loading | ready | closed | error
   const [snap, setSnap] = useState(null);
@@ -13943,6 +14257,11 @@ function RoomOrderPage({ token, room, table }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(null); // order id being edited
   const [orders, setOrders] = useState({}); // id -> order (live)
+  const [svcOpen, setSvcOpen] = useState(false); // v5.42 service-request sheet
+  const [svcSel, setSvcSel] = useState({});
+  const [svcNote, setSvcNote] = useState("");
+  const ctx = table ? "rest" : "room";
+  const tabsRef = useRef([]);
   const LS = "ab_ro_" + token + "_" + where;
   const myIds = () => { try { const v = JSON.parse(localStorage.getItem(LS) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
   const [ids, setIds] = useState(myIds);
@@ -13990,15 +14309,24 @@ function RoomOrderPage({ token, room, table }) {
     let raf = 0;
     const onScroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
       let cur = "";
-      RO_CATS.forEach((c, i) => { const el = document.getElementById("rop-sec-" + i); if (el && (!cur || el.getBoundingClientRect().top <= 90)) cur = c; });
+      tabsRef.current.forEach((c, i) => { const el = document.getElementById("rop-sec-" + i); if (el && (!cur || el.getBoundingClientRect().top <= 90)) cur = c; });
       if (cur) setCat(cur);
     }); };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => { cancelAnimationFrame(raf); window.removeEventListener("scroll", onScroll); };
   }, [state]);
+  useEffect(() => {
+    if (!svcOpen) return;
+    const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
+    const k = e => { if (e.key === "Escape") setSvcOpen(false); };
+    window.addEventListener("keydown", k);
+    return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", k); };
+  }, [svcOpen]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3200); return () => clearTimeout(t); }, [toast]);
-  const items = (snap && snap.items) || [];
-  const cats = RO_CATS.filter(c => items.some(m => m.cat === c));
+  // v5.42: Half / Full lines, food-category tabs, room-service-only items
+  const items = [].concat(...((snap && snap.items) || []).filter(m => menuSoldIn(m, ctx)).map(m => menuVariants(m).map(v => ({ ...v, tab: menuTab(m, ctx) }))));
+  const cats = items.map(m => m.tab).filter((c, i, a) => a.indexOf(c) === i).sort((a, b) => (b === "🛎️ Room Service") - (a === "🛎️ Room Service"));
+  tabsRef.current = cats;
   const curCat = cats.indexOf(cat) >= 0 ? cat : cats[0] || "";
   const lines = items.filter(m => cart[m.id] > 0).map(m => ({ id: m.id, name: m.name, price: m.price, qty: cart[m.id] }));
   const total = roItemsTotal(lines);
@@ -14027,8 +14355,25 @@ function RoomOrderPage({ token, room, table }) {
       alert(editing ? "Could not update the order — it may already be confirmed by the hotel." : "Could not place the order. Please check the internet, or " + helpDesk + ".");
     } finally { setBusy(false); }
   };
+  const sendSvc = async () => {
+    const pick = RO_SVC.filter(x => svcSel[x.id]);
+    if (!pick.length || busy) return;
+    if (svcSel.svc_other && !svcNote.trim()) { alert("Please write what you need in the note."); return; }
+    setBusy(true);
+    try {
+      const now = Date.now(), id = newRoomOrderId();
+      await roOrderRef(token, id).set({ id, room: where, items: pick.map(x => ({ id: x.id, name: x.name, price: 0, qty: 1 })), note: svcNote.trim().slice(0, 200), total: 0, status: "pending", createdAt: now, updatedAt: now });
+      const next = [id, ...ids].slice(0, 30);
+      try { localStorage.setItem(LS, JSON.stringify(next)); } catch (e) {}
+      setIds(next);
+      setToast("Request sent — the hotel staff will take care of it");
+      setSvcSel({}); setSvcNote(""); setSvcOpen(false);
+      scrollToOrders();
+    } catch (e) { alert("Could not send the request. Please check the internet, or call reception."); }
+    finally { setBusy(false); }
+  };
   const cancel = async o => {
-    if (!confirm("Cancel this order?")) return;
+    if (!confirm(roIsSvc(o) ? "Cancel this request?" : "Cancel this order?")) return;
     try { await roOrderRef(token, o.id).update({ status: "cancelled", cancelledBy: "guest", updatedAt: Date.now() }); setToast("Order cancelled"); }
     catch (e) { alert("This order can no longer be cancelled — the kitchen has started it. Please " + helpDesk + "."); }
   };
@@ -14043,8 +14388,8 @@ function RoomOrderPage({ token, room, table }) {
   const hero = _h("header", { className: "rop-hero" }, _h("div", { className: "rop-wrap rop-hero-in" },
     _h("div", { style: { minWidth: 0 } },
       _h("h1", { className: "rop-hotel" }, hotel),
-      _h("div", { className: "rop-lead" }, table ? "Order from Table " + table + ". We bring it to your table." : "In-room dining for Room " + room + ". Order here and we bring it to your door.")),
-    _h("div", { className: "rop-tag", "aria-label": place_ }, _h("small", null, table ? "Table" : "Room"), _h("b", null, table || room))));
+      _h("div", { className: "rop-lead" }, table ? "Order from " + tl + " " + table + ". We bring it to you here." : "In-room dining for Room " + room + ". Order here and we bring it to your door.")),
+    _h("div", { className: "rop-tag", "aria-label": place_ }, _h("small", null, table ? tl : "Room"), _h("b", null, table || room))));
   const toastEl = toast && _h("div", { className: "rop-toast", role: "status", "data-t": "ro-toast" }, toast);
   if (state === "loading") return _h("div", { className: "rop" }, css, hero, _h("div", { className: "rop-wrap", style: { paddingTop: 14 }, "aria-label": "Loading menu" }, _h("div", { className: "rop-skel" }), _h("div", { className: "rop-skel" }), _h("div", { className: "rop-skel" })));
   if (state === "error") return _h("div", { className: "rop" }, css, hero, _h("div", { className: "rop-wrap" }, _h("div", { className: "rop-note-card", "data-t": "ro-error" }, _h("b", null, "This menu link is not active"), "Please " + helpDesk + " to place your order.")));
@@ -14052,26 +14397,27 @@ function RoomOrderPage({ token, room, table }) {
   const myList = myOrders.length > 0 && _h("section", { id: "ro-my-orders", "data-t": "ro-my-orders", className: "rop-orders rop-wrap", "aria-label": "Your orders" },
     _h("h2", null, "Your orders"),
     myOrders.map(o => {
-      const step = RO_STEPS.indexOf(o.status);
-      const live = step >= 0 && o.status !== "served";
+      const svc = roIsSvc(o);
+      const step = svc ? -1 : RO_STEPS.indexOf(o.status);
+      const live = (svc ? ["pending", "approved"].indexOf(o.status) >= 0 : step >= 0 && o.status !== "served");
       return _h("article", { key: o.id, "data-t": "ro-my-order", className: "rop-ord" },
-        _h("div", { className: "rop-ord-top" }, roStatusChip(o.status, true), live ? _h("span", { className: "rop-live" }, _h("i", { "aria-hidden": "true" }), "Live · " + roTimeAgo(o.createdAt)) : _h("span", { className: "rop-live" }, roTimeAgo(o.createdAt))),
+        _h("div", { className: "rop-ord-top" }, roStatusChip(o.status, true, svc), live ? _h("span", { className: "rop-live" }, _h("i", { "aria-hidden": "true" }), "Live · " + roTimeAgo(o.createdAt)) : _h("span", { className: "rop-live" }, roTimeAgo(o.createdAt))),
         step >= 0 && _h(React.Fragment, null,
           _h("div", { className: "rop-track", "aria-hidden": "true" }, RO_STEPS.map((s, i) => _h("div", { key: s, className: i < step ? "on" : i === step ? (o.status === "served" ? "on" : "now") : "" }))),
           _h("div", { className: "rop-stepname" }, "Step " + (step + 1) + " of " + RO_STEPS.length + ": ", _h("b", null, RO_GUEST_STEPS[step]))),
-        _h("div", { className: "rop-ord-items" }, (o.items || []).map((i, k) => _h("div", { key: k }, _h("span", null, i.qty + " × " + i.name), _h("span", null, fmtMoney((Number(i.price) || 0) * (Number(i.qty) || 0)))))),
+        _h("div", { className: "rop-ord-items" }, (o.items || []).map((i, k) => _h("div", { key: k }, _h("span", null, svc ? "🛎️ " + i.name : i.qty + " × " + i.name), !svc && _h("span", null, fmtMoney((Number(i.price) || 0) * (Number(i.qty) || 0)))))),
         o.note && _h("div", { className: "rop-ord-note" }, "Note: " + o.note),
         o.status === "rejected" && o.reason && _h("div", { className: "rop-ord-bad" }, "Reason: " + o.reason),
         _h("div", { className: "rop-ord-foot" },
-          _h("b", null, fmtMoney(o.total)),
+          _h("b", null, svc ? "Service request" : fmtMoney(o.total)),
           _h("div", { style: { display: "flex", gap: 8 } },
-            o.status === "pending" && _h("button", { "data-t": "ro-edit", className: "rop-btn", onClick: () => edit(o) }, "Edit"),
+            o.status === "pending" && !svc && _h("button", { "data-t": "ro-edit", className: "rop-btn", onClick: () => edit(o) }, "Edit"),
             ["pending", "approved", "kot"].indexOf(o.status) >= 0 && _h("button", { "data-t": "ro-cancel", className: "rop-btn warn", onClick: () => cancel(o) }, "Cancel"))));
     }));
   if (state === "closed") return _h("div", { className: "rop" }, css, toastEl, hero, _h("div", { className: "rop-wrap" }, _h("div", { className: "rop-note-card", "data-t": "ro-closed" }, _h("b", null, table ? "Ordering is closed for this table" : "Ordering is closed for this room"), table ? "QR ordering is not open for this table right now. Please ask the staff." : "In-room ordering works only while the room is checked in. Please call reception.")), myList);
   const term = q.trim().toLowerCase();
   const visible = items.filter(m => (!vegOnly || m.veg) && (!term || String(m.name).toLowerCase().indexOf(term) >= 0));
-  const jump = c => { setCat(c); const el = document.getElementById("rop-sec-" + RO_CATS.indexOf(c)); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const jump = c => { setCat(c); const el = document.getElementById("rop-sec-" + cats.indexOf(c)); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" }); };
   const stepper = (m, light) => _h("div", { className: "rop-step" + (light ? " light" : "") },
     _h("button", { "aria-label": "Less " + m.name, onClick: () => setQty(m.id, cart[m.id] - 1) }, "−"),
     _h("span", { "aria-live": "polite" }, cart[m.id]),
@@ -14082,15 +14428,15 @@ function RoomOrderPage({ token, room, table }) {
       _h("div", { className: "rop-body" },
         _h("div", { className: "rop-name", "data-t": "ro-item-name" }, _h("span", { className: "rop-mark" + (m.veg ? "" : " nv"), role: "img", "aria-label": m.veg ? "Veg" : "Non-veg" }), _h("span", null, m.name)),
         _h("div", { className: "rop-price" }, fmtMoney(m.price))),
-      _h("div", { className: "rop-art" + (m.cat === RO_CATS[1] ? " food" : ""), "aria-hidden": "true" }, art || _h("i", null, String(m.name || "?").trim().charAt(0).toUpperCase())),
+      _h("div", { className: "rop-art" + (m.cat === "🍛 Food" ? " food" : ""), "aria-hidden": "true" }, art || _h("i", null, String(m.name || "?").trim().charAt(0).toUpperCase())),
       cart[m.id] ? stepper(m) : _h("button", { "data-t": "ro-add", className: "rop-add", "aria-label": "Add " + m.name, onClick: () => setQty(m.id, 1) }, "Add", _h("span", { "aria-hidden": "true", style: { fontSize: 18, lineHeight: 1 } }, "+")));
   };
   const sections = cats.map(c => {
-    const list = visible.filter(m => m.cat === c);
+    const list = visible.filter(m => m.tab === c);
     if (!list.length) return null;
     const subs = []; list.forEach(m => { const s = m.sub || ""; if (subs.indexOf(s) < 0) subs.push(s); });
-    return _h("section", { key: c, id: "rop-sec-" + RO_CATS.indexOf(c), className: "rop-sec rop-wrap" },
-      _h("h2", null, c.replace(/^\S+\s/, "")),
+    return _h("section", { key: c, id: "rop-sec-" + cats.indexOf(c), className: "rop-sec rop-wrap" },
+      _h("h2", null, roTabName(c)),
       subs.length > 1
         ? subs.map(s => _h(React.Fragment, { key: s || "_" }, s && _h("div", { className: "rop-sub" }, s), _h("div", { className: "rop-list" }, list.filter(m => (m.sub || "") === s).map(row))))
         : _h("div", { className: "rop-list" }, list.map(row)));
@@ -14105,7 +14451,7 @@ function RoomOrderPage({ token, room, table }) {
     _h("div", { className: "rop-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Your order", "data-t": "ro-sheet" },
       _h("div", { className: "rop-grip", "aria-hidden": "true" }),
       _h("div", { className: "rop-sh-head" }, _h("h2", null, editing ? "Edit your order" : "Your order"), _h("button", { className: "rop-x", "aria-label": "Close", onClick: () => setSheet(false) }, "×")),
-      _h("div", { style: { color: "var(--mute)", fontSize: 14 } }, table ? "Served at Table " + table : "Delivered to Room " + room),
+      _h("div", { style: { color: "var(--mute)", fontSize: 14 } }, table ? "Served at " + tl + " " + table : "Delivered to Room " + room),
       lines.map(l => { const m = items.find(x => x.id === l.id); return _h("div", { key: l.id, className: "rop-line" },
         _h("div", { className: "rop-body" }, _h("div", { className: "rop-name" }, _h("span", { className: "rop-mark" + (m.veg ? "" : " nv"), role: "img", "aria-label": m.veg ? "Veg" : "Non-veg" }), _h("span", null, l.name)), _h("small", null, fmtMoney(l.price) + " each")),
         stepper(m, true),
@@ -14115,6 +14461,16 @@ function RoomOrderPage({ token, room, table }) {
       _h("div", { className: "rop-fine" }, table ? "The restaurant confirms your order first. Pay at the counter when you leave; taxes as applicable." : "The hotel confirms your order first. It is added to your room bill; taxes as applicable."),
       _h("button", { "data-t": "ro-place", className: "rop-place", onClick: place, disabled: busy },
         _h("span", null, busy ? "Sending…" : editing ? "Update order" : "Place order"), _h("span", null, fmtMoney(total)))));
+  const svcCount = RO_SVC.filter(x => svcSel[x.id]).length;
+  const svcSheet = svcOpen && _h("div", { className: "rop-scrim", onClick: e => { if (e.target === e.currentTarget) setSvcOpen(false); } },
+    _h("div", { className: "rop-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Request a service", "data-t": "ro-svc-sheet" },
+      _h("div", { className: "rop-grip", "aria-hidden": "true" }),
+      _h("div", { className: "rop-sh-head" }, _h("h2", null, "Request a service"), _h("button", { className: "rop-x", "aria-label": "Close", onClick: () => setSvcOpen(false) }, "×")),
+      _h("div", { style: { color: "var(--mute)", fontSize: 14 } }, "For Room " + room + ". Choose one or more."),
+      _h("div", { className: "rop-svc-grid" }, RO_SVC.map(x => _h("button", { key: x.id, className: "rop-svc-chip", "data-t": "ro-svc-" + x.id.slice(4), "aria-pressed": svcSel[x.id] ? "true" : "false", onClick: () => setSvcSel(p => ({ ...p, [x.id]: !p[x.id] })) }, _h("span", { "aria-hidden": "true" }, x.icon), x.name))),
+      _h("textarea", { "aria-label": "Note for the staff", "data-t": "ro-svc-note", value: svcNote, maxLength: 200, onChange: e => setSvcNote(e.target.value), placeholder: "Note, e.g. 2 bottles of water, clean after 2 pm", rows: 2 }),
+      _h("button", { "data-t": "ro-svc-send", className: "rop-place", onClick: sendSvc, disabled: busy || !svcCount },
+        _h("span", null, busy ? "Sending…" : svcCount ? "Send request" : "Choose a service"), _h("span", null, svcCount ? svcCount + (svcCount === 1 ? " item" : " items") : ""))));
   return _h("div", { className: "rop", "data-t": "ro-page" }, css, toastEl, hero,
     _h("div", { className: "rop-wrap" },
       _h("div", { className: "rop-tools" },
@@ -14122,10 +14478,12 @@ function RoomOrderPage({ token, room, table }) {
           _h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", "aria-hidden": "true" }, _h("circle", { cx: 11, cy: 11, r: 7 }), _h("path", { d: "M20 20l-3.5-3.5" })),
           _h("input", { type: "search", "aria-label": "Search the menu", "data-t": "ro-search", placeholder: "Search dishes", value: q, onChange: e => setQ(e.target.value) })),
         _h("button", { className: "rop-veg", "data-t": "ro-veg", "aria-pressed": vegOnly ? "true" : "false", onClick: () => setVegOnly(v => !v) }, _h("span", { className: "rop-sw", "aria-hidden": "true" }), _h("b", { style: { fontWeight: 600 } }, "Veg only")))),
-    cats.length > 1 && _h("nav", { className: "rop-tabs", "aria-label": "Menu sections" }, _h("div", { className: "rop-wrap", style: { display: "flex", gap: 22, width: "100%" } }, cats.map(c => _h("button", { key: c, className: "rop-tab", "aria-current": c === curCat ? "true" : "false", onClick: () => jump(c) }, c.replace(/^\S+\s/, ""), _h("span", null, visible.filter(m => m.cat === c).length))))),
+    cats.length > 1 && _h("nav", { className: "rop-tabs", "aria-label": "Menu sections" }, _h("div", { className: "rop-wrap", style: { display: "flex", gap: 22, width: "100%" } }, cats.map(c => _h("button", { key: c, className: "rop-tab", "aria-current": c === curCat ? "true" : "false", onClick: () => jump(c) }, roTabName(c), _h("span", null, visible.filter(m => m.tab === c).length))))),
+    !table && !editing && _h("div", { className: "rop-wrap" }, _h("button", { className: "rop-svc-cta", "data-t": "ro-svc-open", onClick: () => setSvcOpen(true) },
+      _h("i", { "aria-hidden": "true" }, "🛎️"), _h("span", null, _h("b", null, "Need something?"), _h("small", null, "Towels, water, room cleaning, laundry…")), _h("em", null, "Request"))),
     editing && _h("div", { className: "rop-wrap" }, _h("div", { "data-t": "ro-editing", className: "rop-banner" }, _h("span", null, "Editing your order. Change the items, then tap Review changes."), _h("button", { onClick: stopEdit }, "Stop editing"))),
     sections, nothing && _h("div", { className: "rop-wrap" }, nothing),
-    myList, bar, sheetEl);
+    myList, bar, sheetEl, svcSheet);
 }
 
 // ── STAFF: shared order actions ─────────────────────────────────────
@@ -14349,10 +14707,11 @@ async function buildKycImage(b, inAt) {
     if (f || bk) ids.push({ label: (m.name || "Member") + (m.relation ? " (" + m.relation + ")" : ""), f, b: bk });
   }
   const sig = await kycLoad(b.signature);
+  const gp = await kycLoad(b.guestPhoto); // v5.42 guest's own photo
   const lines = [
     ["Guest", b.name || ""], ["Mobile", b.mobile || ""],
     [b.docType || "Aadhaar Card", (b.docType && b.docType !== "Aadhaar Card") ? (b.aadhaar || "") : maskAadhaar(b.aadhaar || "")],
-    ["Address", String(b.address || "").replace(/\s+/g, " ").slice(0, 110)],
+    ["Address", String(b.address || "").replace(/\s+/g, " ").slice(0, gp ? 70 : 110)],
     ["Room / Guests", "Room " + b.roomId + " · " + (b.adults || 1) + " adult(s)" + (Number(b.children) ? ", " + b.children + " child" : "") + (b.purpose ? " · " + b.purpose : "")],
     ["Booking", b.id],
     ["Check-in", kycFmt(inAt)],
@@ -14367,7 +14726,15 @@ async function buildKycImage(b, inAt) {
   x.font = "15px Arial"; x.fillStyle = "#444"; x.fillText("Guest KYC record · Aadhaar number masked", P, 66);
   x.fillRect(P, 80, W - P * 2, 2);
   let y = 108; x.fillStyle = "#111"; let outLine = null;
-  lines.forEach(([k, v]) => { x.font = "bold 15px Arial"; x.fillText(k, P, y); x.font = "15px Arial"; x.fillText(String(v), P + 150, y); if (k === "Check-out") outLine = { x: P + 150, y }; y += 26; });
+  if (gp) {
+    const bw = 160, bh = 196, bx = W - P - bw, by = 92;
+    x.strokeStyle = "#999"; x.lineWidth = 1; x.strokeRect(bx, by, bw, bh);
+    const s0 = Math.min(bw / gp.width, bh / gp.height), w0 = gp.width * s0, h0 = gp.height * s0;
+    x.drawImage(gp, bx + (bw - w0) / 2, by + (bh - h0) / 2, w0, h0);
+    x.font = "12px Arial"; x.fillStyle = "#444"; x.fillText("Guest photo", bx, by + bh + 14); x.fillStyle = "#111";
+  }
+  const valW = (gp ? W - P - 160 - 16 : W - P) - (P + 150);
+  lines.forEach(([k, v]) => { x.font = "bold 15px Arial"; x.fillText(k, P, y); x.font = "15px Arial"; x.fillText(String(v), P + 150, y, valW); if (k === "Check-out") outLine = { x: P + 150, y }; y += 26; });
   y += 6;
   const fit = (img, bx, by, bw, bh) => {
     x.strokeStyle = "#999"; x.lineWidth = 1; x.strokeRect(bx, by, bw, bh);
@@ -14603,7 +14970,9 @@ function KioskCheckout({ bookings, onDone }) {
       setDone(true);
     } catch (e) { alert("Could not save. Please ask the reception. (" + e.message + ")"); } finally { setBusy(false); }
   };
-  const wrap = (...kids) => _h("div", { "data-t": "kiosk-out", className: "scrollable hs", style: { height: "100%", overflowY: "auto", padding: "22px 16px", boxSizing: "border-box", maxWidth: 620, margin: "0 auto" } },
+  // v5.42: after the guest confirms the signature, bring the button into view
+  useEffect(() => { if (!sig) return; const t = setTimeout(() => { const el = document.querySelector('[data-t="kiosk-out-submit"]'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 120); return () => clearTimeout(t); }, [sig]);
+  const wrap = (...kids) => _h("div", { "data-t": "kiosk-out", className: "scrollable hs", style: { height: "100%", overflowY: "auto", padding: "22px 16px calc(120px + env(safe-area-inset-bottom, 0px))", boxSizing: "border-box", maxWidth: 620, margin: "0 auto" } },
     _h("button", { className: "btn-s", onClick: onDone, style: { width: "auto", marginBottom: 14 } }, "‹ Start again"), ...kids);
   const field = { width: "100%", boxSizing: "border-box", padding: "14px 16px", borderRadius: 12, border: "1.5px solid var(--border)", fontSize: 20 };
   if (done) return wrap(_h("div", { "data-t": "kiosk-out-done", style: { textAlign: "center", padding: "40px 10px" } }, _h("div", { style: { fontSize: 64 } }, "🙏"), _h("div", { style: { fontSize: 24, fontWeight: 800, color: "var(--green)" } }, "Thank you, " + b.name + "!"), _h("div", { style: { fontSize: 16, color: "var(--muted)", marginTop: 8 } }, "Please hand over the key and settle the bill at the reception. Have a safe journey.")));
@@ -15123,7 +15492,9 @@ function QrLogoToggle({ profile }) {
 // tab (hotels/<KEY>/data/table_tabs); the counter makes ONE walk-in bill
 // from the tab when the guests leave, which empties the tab.
 function roIsTable(w) { return String(w || "").indexOf("T:") === 0; }
-function roWhere(w) { return roIsTable(w) ? "Table " + String(w).slice(2) : "Room " + w; }
+// v5.42: custom QR type labels (profile.tableMeta[name].t), kept fresh by App
+let TABLE_LABELS = {};
+function roWhere(w) { if (!roIsTable(w)) return "Room " + w; const n = String(w).slice(2); return (TABLE_LABELS[n] || "Table") + " " + n; }
 function cleanTableName(t) { return String(t || "").trim().replace(/[^A-Za-z0-9-]/g, "").slice(0, 10); }
 const TableTabs = {
   KEY: "table_tabs",
@@ -15311,7 +15682,7 @@ function TableTabsPanel({ user, openHtmlBill, onBilled }) {
     }));
 }
 
-function roItemsText(o) { return (o.items || []).map(i => i.qty + " × " + i.name).join(", "); }
+function roItemsText(o) { return roIsSvc(o) ? "Request: " + (o.items || []).map(i => i.name).join(", ") : (o.items || []).map(i => i.qty + " × " + i.name).join(", "); }
 
 // ── STAFF: Room Orders screen (Owner, Manager, Captain) ─────────────
 function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onApprove, onSaveToken, onSaveTables }) {
@@ -15340,25 +15711,27 @@ function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onAppro
     printKOT({ kot: kotNo, date: localDateStr(), time: localTimeStr(), by: RoomOrderOps.by(user), note: o.note || "", where: roWhere(o.room) + " · QR order", items: (o.items || []).map(i => ({ qty: i.qty, name: i.name })) }).catch(() => {});
   });
   const served = o => act(o, () => RoomOrderOps.move(token, o, "ready", { status: "served", log: RoomOrderOps.log(o, "served", user) }));
+  const svcDone = o => act(o, () => RoomOrderOps.move(token, o, "approved", { status: "served", log: RoomOrderOps.log(o, "served", user) }));
   const card = o => {
     const isT = roIsTable(o.room);
     const bk = isT ? null : (bookings || []).find(b => b.status === "active" && String(b.roomId) === String(o.room));
     return _h("div", { key: o.id, className: "card", "data-t": "ro-card", "data-status": o.status, style: { padding: "12px 14px", marginBottom: 8, borderLeft: "4px solid " + ((RO_STATUS[o.status] || {}).color || "#999") } },
       _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" } },
         _h("div", { style: { fontWeight: 700, color: "var(--navy)", fontSize: 15 } }, (isT ? "🍽️ " : "🛎️ ") + roWhere(o.room), bk ? _h("span", { style: { fontWeight: 400, color: "var(--muted)", fontSize: 12.5 } }, " · " + bk.name) : null, o.kot ? _h("span", { style: { fontWeight: 400, fontSize: 12.5 } }, " · " + o.kot) : null),
-        _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } }, roStatusChip(o.status), _h("span", { style: { fontSize: 11, color: "var(--muted)" } }, roTimeAgo(o.createdAt)))),
+        _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } }, roStatusChip(o.status, false, roIsSvc(o)), _h("span", { style: { fontSize: 11, color: "var(--muted)" } }, roTimeAgo(o.createdAt)))),
       _h("div", { style: { fontSize: 13.5, marginTop: 6 } }, roItemsText(o)),
       o.note && _h("div", { style: { fontSize: 12, color: "#92400e", marginTop: 3 } }, "Note: " + o.note),
       o.status === "rejected" && o.reason && _h("div", { style: { fontSize: 12, color: "#b91c1c" } }, "Reason: " + o.reason),
       o.status === "cancelled" && _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Cancelled by " + (o.cancelledBy === "guest" ? "the guest" : (o.cancelledBy || "staff")) + (o.chargeOrderId ? (o.unbilledAt ? " · removed from the " + (isT ? "table" : "room") + " bill" : " · removing from the bill…") : "")),
       _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 8, flexWrap: "wrap" } },
-        _h("b", null, fmtMoney(o.total)),
+        _h("b", null, roIsSvc(o) ? "No charge" : fmtMoney(o.total)),
         _h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
           o.status === "pending" && boss && !isT && !bk && _h("span", { style: { fontSize: 12, color: "#b91c1c" } }, "Room not checked in"),
-          o.status === "pending" && boss && _h("button", { className: "btn-p", "data-t": "ro-approve", disabled: busy === o.id || (!isT && !bk), onClick: () => approve(o), style: { minHeight: 36, width: "auto", padding: "6px 14px" } }, "✅ Approve"),
+          o.status === "pending" && boss && _h("button", { className: "btn-p", "data-t": "ro-approve", disabled: busy === o.id || (!isT && !bk), onClick: () => approve(o), style: { minHeight: 36, width: "auto", padding: "6px 14px" } }, roIsSvc(o) ? "✅ Accept" : "✅ Approve"),
+          o.status === "approved" && roIsSvc(o) && _h("button", { className: "btn-p", "data-t": "ro-svc-done", disabled: busy === o.id, onClick: () => svcDone(o), style: { minHeight: 36, width: "auto", padding: "6px 14px", background: "#15803d" } }, "✅ Done"),
           o.status === "pending" && boss && _h("button", { className: "btn-s", "data-t": "ro-reject", disabled: busy === o.id, onClick: () => setRejecting({ id: o.id, reason: "" }), style: { minHeight: 36, color: "#b91c1c" } }, "Reject"),
           o.status === "pending" && !boss && _h("span", { style: { fontSize: 12, color: "var(--muted)" } }, "Waiting for the Manager"),
-          o.status === "approved" && canKot && _h("button", { className: "btn-p", "data-t": "ro-kot", disabled: busy === o.id, onClick: () => kot(o), style: { minHeight: 36, width: "auto", padding: "6px 14px" } }, "🧾 Print KOT & send to kitchen"),
+          o.status === "approved" && canKot && !roIsSvc(o) && _h("button", { className: "btn-p", "data-t": "ro-kot", disabled: busy === o.id, onClick: () => kot(o), style: { minHeight: 36, width: "auto", padding: "6px 14px" } }, "🧾 Print KOT & send to kitchen"),
           o.status === "ready" && canKot && _h("button", { className: "btn-p", "data-t": "ro-served", disabled: busy === o.id, onClick: () => served(o), style: { minHeight: 36, width: "auto", padding: "6px 14px", background: "#15803d" } }, "🚶 Mark served"))),
       rejecting && rejecting.id === o.id && _h("div", { style: { display: "flex", gap: 6, marginTop: 8 } },
         _h("input", { "data-t": "ro-reject-reason", value: rejecting.reason, maxLength: 120, placeholder: "Reason for the guest (e.g. item finished)", onChange: e => setRejecting({ ...rejecting, reason: e.target.value }), style: { flex: 1, minWidth: 0 } }),
@@ -15373,8 +15746,9 @@ function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onAppro
     _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 10 } }, boss ? (hasFeature("table_qr") ? "Orders guests place from the room / table QR codes. Approve to add them to the room bill or the table's running bill." : "Orders guests place from the room QR code. Approve to add them to the room bill.") : "Approved orders: print the KOT and serve when the kitchen marks them ready."),
     !token && boss ? null : !token && _h("div", { className: "card", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, "QR ordering is not set up yet — ask the Owner or Manager."),
     token && open.length === 0 && _h("div", { className: "card", "data-t": "ro-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, "No open orders right now."),
-    sec("NEW — WAITING FOR APPROVAL", group(["pending"]), "ro-sec-pending"),
-    sec("APPROVED — PRINT KOT", group(["approved"]), "ro-sec-approved"),
+    sec("🛎️ GUEST REQUESTS — TOWEL, WATER, CLEANING…", group(["pending", "approved"]).filter(roIsSvc), "ro-sec-svc"),
+    sec("NEW — WAITING FOR APPROVAL", group(["pending"]).filter(o => !roIsSvc(o)), "ro-sec-pending"),
+    sec("APPROVED — PRINT KOT", group(["approved"]).filter(o => !roIsSvc(o)), "ro-sec-approved"),
     sec("IN THE KITCHEN", group(["kot", "preparing"]), "ro-sec-kitchen"),
     sec("READY — SERVE", group(["ready"]), "ro-sec-ready"),
     done.length > 0 && _h("button", { className: "btn-s", onClick: () => setShowDone(!showDone), style: { margin: "8px 0", width: "100%" } }, (showDone ? "▲ Hide" : "▼ Show") + " finished / cancelled today (" + done.length + ")"),
@@ -16129,6 +16503,7 @@ function App() {
         photoFront: localB.photoFront || cloudB.photoFront,
         photoBack: localB.photoBack || cloudB.photoBack,
         signature: localB.signature || cloudB.signature,
+        guestPhoto: localB.guestPhoto || cloudB.guestPhoto,
         family: Array.isArray(cloudB.family) ? cloudB.family.map((cm, i) => {
           const lm = localB.family && localB.family[i];
           return lm ? { ...cm, idNumber: lm.idNumber || cm.idNumber, photoFront: lm.photoFront || cm.photoFront, photoBack: lm.photoBack || cm.photoBack } : cm;
@@ -16373,7 +16748,7 @@ function App() {
   // (signature, Aadhaar front/back, family member ID photos). Full data
   // still lives in localStorage on this device via setSplit's localVal.
   const sanitizeBookingsForCloud = (bk) => cloudSafe(bk.map(b => {
-    const { photoFront, photoBack, signature, ...rest } = b;
+    const { photoFront, photoBack, signature, guestPhoto, ...rest } = b;
     return {
       ...rest,
       aadhaar: b.aadhaar ? maskAadhaar(b.aadhaar) : b.aadhaar,
@@ -16543,7 +16918,7 @@ function App() {
     return bookings.map(b => {
       const isOld = b.status === "checkedout" && b.checkOutActual && new Date(b.checkOutActual).getTime() < cutoff;
       if (!isOld) return b;
-      const { photoFront, photoBack, signature, ...rest } = b;
+      const { photoFront, photoBack, signature, guestPhoto, ...rest } = b;
       return {
         ...rest,
         family: Array.isArray(b.family) ? b.family.map(m => {
@@ -16674,7 +17049,7 @@ function App() {
           setTimeout(() => alert(
             "⚠️ Storage warning: your booking history has become very large (" +
             Math.round(approxBytes / 1024) + " KB). Beyond a limit, new check-ins/checkouts may stop saving to the cloud.\n\n" +
-            "Please contact BizzSathi support to archive old guest records."
+            "Please contact Vrindam Hospitality support to archive old guest records."
           ), 500);
         }
       }
@@ -16692,7 +17067,7 @@ function App() {
         if (extra.length || changed.length) {
           setBookings(prev => {
             const byId = new Map(prev.map(x => [x.id, x]));
-            changed.forEach(x => byId.set(x.id, { ...x, photoFront: byId.get(x.id)?.photoFront, photoBack: byId.get(x.id)?.photoBack, signature: byId.get(x.id)?.signature }));
+            changed.forEach(x => byId.set(x.id, { ...x, photoFront: byId.get(x.id)?.photoFront, photoBack: byId.get(x.id)?.photoBack, signature: byId.get(x.id)?.signature, guestPhoto: byId.get(x.id)?.guestPhoto }));
             const out = [...byId.values()];
             extra.forEach(x => { if (!byId.has(x.id)) out.push(x); });
             return out;
@@ -16709,7 +17084,7 @@ function App() {
         const k = "ab_bookingsSyncFailAlertAt";
         if (Date.now() - Number(localStorage.getItem(k) || 0) > 6 * 3600 * 1000) {
           localStorage.setItem(k, String(Date.now()));
-          setTimeout(() => alert("⚠️ Bookings could not be saved to the cloud (" + String(e.message || "").slice(0, 80) + ").\nYour data is safe on this device. Please check your internet; if the problem continues, inform BizzSathi support."), 300);
+          setTimeout(() => alert("⚠️ Bookings could not be saved to the cloud (" + String(e.message || "").slice(0, 80) + ").\nYour data is safe on this device. Please check your internet; if the problem continues, inform Vrindam Hospitality support."), 300);
         }
       } catch (x) {}
     }
@@ -16757,6 +17132,7 @@ function App() {
       _signature,
       _photoF,
       _photoB,
+      _guestPhoto,
       _resId,
       _extraRooms,
       _kioskId,
@@ -16790,6 +17166,7 @@ function App() {
     if (_signature) nb.signature = _signature;
     if (_photoF) nb.photoFront = _photoF;
     if (_photoB) nb.photoBack = _photoB;
+    if (_guestPhoto) nb.guestPhoto = _guestPhoto;
     // nb.family already has photo embedded per member (set directly in
     // CheckInView.submit()) — no fragile side-channel matching needed here.
     // Also try separate vault storage (might fail on quota, but redundant)
@@ -17037,11 +17414,16 @@ function App() {
     const t0 = setTimeout(run, 4000), iv = setInterval(run, 180000);
     return () => { clearTimeout(t0); clearInterval(iv); };
   }, [user && user.u, enabledFeatures]);
+  useEffect(() => {
+    const m = profile && profile.tableMeta, out = {};
+    if (m && typeof m === "object") Object.keys(m).forEach(k => { if (m[k] && m[k].t) out[k] = String(m[k].t).replace(/[<>]/g, "").slice(0, 14); });
+    TABLE_LABELS = out;
+  }, [profile && profile.tableMeta]);
   const handleRoomOrderApprove = async o => {
     if (roIsTable(o.room)) {
       const table = String(o.room).slice(2);
       const menu = await MenuStore.refresh();
-      const lines = (o.items || []).map(i => { const m = menu.find(x => x.id === i.id); return m ? { id: m.id, name: m.name, price: m.price, qty: Math.max(1, Math.min(50, Math.round(Number(i.qty) || 1))), cat: m.cat } : null; }).filter(Boolean);
+      const lines = (o.items || []).map(i => { const m = menuLine(menu, i.id); return m ? { id: m.id, name: m.name, price: m.price, qty: Math.max(1, Math.min(50, Math.round(Number(i.qty) || 1))), cat: m.cat } : null; }).filter(Boolean);
       if (!lines.length) return { error: "None of these items are on the menu any more — please reject the order." };
       const total = roItemsTotal(lines);
       const ok = await RoomOrderOps.move(roToken, o, "pending", {
@@ -17055,8 +17437,17 @@ function App() {
     }
     const bk = bookings.find(b => b.status === "active" && String(b.roomId) === String(o.room));
     if (!bk) return { error: "Room " + o.room + " is not checked in." };
+    // v5.42: a guest service request (towel, water…) — accept it, no bill.
+    if (roIsSvc(o)) {
+      const svc = (o.items || []).map(i => RO_SVC.find(x => x.id === i.id)).filter(Boolean).map(x => ({ id: x.id, name: x.name, price: 0, qty: 1 }));
+      if (!svc.length) return { error: "Unknown request — please reject it." };
+      const okS = await RoomOrderOps.move(roToken, o, "pending", { status: "approved", decidedAt: Date.now(), decidedBy: RoomOrderOps.by(user), bookingId: bk.id, items: svc, total: 0, log: RoomOrderOps.log(o, "approved", user) });
+      if (!okS) return { error: "The guest changed or cancelled this request just now — please check it again." };
+      AuditLog.add("ROOM_SERVICE_REQUEST", "Room " + o.room + " · " + svc.map(x => x.name).join(", "));
+      return { ok: true };
+    }
     const menu = await MenuStore.refresh();
-    const lines = (o.items || []).map(i => { const m = menu.find(x => x.id === i.id); return m ? { id: m.id, name: m.name, price: m.price, qty: Math.max(1, Math.min(50, Math.round(Number(i.qty) || 1))), cat: m.cat, sub: m.sub || "" } : null; }).filter(Boolean);
+    const lines = (o.items || []).filter(i => !/^svc_/.test(String(i.id || ""))).map(i => { const m = menuLine(menu, i.id); return m ? { id: m.id, name: m.name, price: m.price, qty: Math.max(1, Math.min(50, Math.round(Number(i.qty) || 1))), cat: m.cat, sub: m.sub || "" } : null; }).filter(Boolean);
     if (!lines.length) return { error: "None of these items are on the menu any more — please reject the order." };
     const charges = makeChargeItems(lines, { src: "room", user });
     charges.forEach(c => { c.qr = o.id; });
@@ -17483,7 +17874,9 @@ function App() {
     style: {
       maxWidth: 430,
       margin: "0 auto",
-      height: "100svh",
+      // v5.42: real visible height (set by script) — older phone browsers
+      // without "svh" support otherwise cut off the bottom of the screen.
+      height: "var(--app-h, 100svh)",
       display: "flex",
       flexDirection: "column",
       background: "var(--cream)",
@@ -17824,7 +18217,7 @@ const _tableParam = new URLSearchParams(window.location.search).get("table");
 const root = ReactDOM.createRoot(document.getElementById('root'));
 if (_orderParam && _tableParam && cleanTableName(_tableParam)) {
   // Restaurant table QR ordering (guest) — same public token as the room QR.
-  root.render(/*#__PURE__*/React.createElement(RoomOrderPage, { token: _orderParam.trim(), table: cleanTableName(_tableParam) }));
+  root.render(/*#__PURE__*/React.createElement(RoomOrderPage, { token: _orderParam.trim(), table: cleanTableName(_tableParam), lbl: String(new URLSearchParams(window.location.search).get("t") || "").replace(/[^A-Za-z0-9 &'-]/g, "").replace(/\s+/g, " ").trim().slice(0, 14) }));
 } else if (_orderParam && _roomParam) {
   // Room QR ordering (guest) — a PUBLIC token, never a license key.
   root.render(/*#__PURE__*/React.createElement(RoomOrderPage, { token: _orderParam.trim(), room: String(_roomParam).trim().slice(0, 12) }));

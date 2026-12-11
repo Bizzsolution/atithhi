@@ -144,7 +144,10 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
 .qt-grid input,.qt-grid select{margin-top:4px}
 .qt-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .qt-chip{display:inline-flex;align-items:center;font-size:12px;padding:6px 10px;border-radius:999px;background:#1e293b;color:#cbd5e1;border:1px solid #334155}
+.qt-logo img{border-radius:4px;background:#fff;object-fit:contain}
+.qt-up{border-style:dashed;color:#93c5fd}
 .qt-chip.on{background:#052e16;color:#4ade80;border-color:#166534}.qt-chip.off{background:#2a1215;color:#fca5a5;border-color:#7f1d1d}
+.qt-linkbtn{background:none;border:0;color:#fca5a5;font-size:11px;cursor:pointer;padding:2px 0;margin-top:-8px;display:block}
 .qt-hint{font-size:11.5px;color:#fcd34d;margin-top:8px}
 .qt-empty{color:#64748b;text-align:center;padding:16px;font-size:13px}
 .qt-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
@@ -160,7 +163,7 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
 .qt-ck{display:flex;align-items:center;gap:10px;cursor:pointer;min-width:0;flex:0 0 auto}
 .qt-ck input{width:18px;height:18px;margin:0;accent-color:#3b82f6}
 .qt-ck b{font-size:15px;color:#f8fafc}
-.qt-tag{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px}.qt-tag.table{background:#3b2a07;color:#fcd34d}.qt-tag.room{background:#0c2d48;color:#7dd3fc}
+.qt-tag{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px}.qt-tag.table{background:#3b2a07;color:#fcd34d}.qt-tag.room{background:#0c2d48;color:#7dd3fc}.qt-tag.cus{background:#2e1065;color:#d8b4fe}
 .qt-sub{flex:1;font-size:12px;color:#94a3b8;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qt-open{margin-left:8px;font-size:10.5px;background:#422006;color:#fcd34d;padding:2px 6px;border-radius:6px}
 .qt-act{display:flex;gap:4px}.qt-act button{background:#1e293b;border:0;border-radius:8px;width:34px;height:34px;cursor:pointer;font-size:14px}
@@ -344,7 +347,7 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
           <label data-qt-for="room">Floor<input id="qtFloor" type="number" min="0" max="99" placeholder="auto (101 → 1)"></label>
           <label data-qt-for="room">Room type<select id="qtRType"><option>Standard</option><option>AC Std</option><option>Deluxe</option><option>Suite</option></select></label>
           <label data-qt-for="room">Rate ₹/night<input id="qtRate" type="number" min="1" value="1500"></label>
-          <label>Type<select id="qtType" data-t="qt-type" onchange="qtKind()"><option value="table">Table</option><option value="room">Room</option></select></label>
+          <label>Type<select id="qtType" data-t="qt-type" onchange="qtKind()"><option value="table">Table</option><option value="room">Room</option><option value="__new">➕ Naya type banao…</option></select><button type="button" id="qtTypeDel" class="qt-linkbtn" onclick="qtDelType()" style="display:none">🗑️ Ye type hatao</button></label>
         </div>
         <div id="qtPreview" style="font-size:12px;color:#94a3b8;margin:-4px 0 10px"></div>
         <button class="btn btn-success" id="qtCreateBtn" data-t="qt-create" onclick="qtCreate()" disabled>✨ Banao</button>
@@ -585,11 +588,11 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
       <div class="section">
         <div class="section-title">📞 Contact Support</div>
         <div style="background:#0b1220;border:1px solid #263248;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:14px">
-          <a href="mailto:bizsaathi5@gmail.com" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit">
+          <a href="mailto:vrindamhospitality@gmail.com" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit">
             <div style="width:40px;height:40px;background:#1e3a5f;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">📧</div>
             <div>
               <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase">Email</div>
-              <div style="font-size:14px;color:#93c5fd">bizsaathi5@gmail.com</div>
+              <div style="font-size:14px;color:#93c5fd">vrindamhospitality@gmail.com</div>
             </div>
           </a>
           <a href="tel:8447992260" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit">
@@ -657,7 +660,7 @@ function escHtml(s){
 const ADMIN_PAGES = [
   ["dashboard", "📊", "Dashboard"], ["clients", "🏨", "Clients"], ["keys", "🔑", "License Keys"],
   "HOTEL TOOLS",
-  ["h:features", "🎛️", "Features"], ["h:rooms", "🛏️", "Rooms"], ["h:menu", "🍽️", "Menu Updater"], ["qrt", "🔳", "QR Tables"], ["h:qr", "📲", "QR / Tables / Banquet"], ["h:billset", "🧾", "Bill Settings"], ["h:data", "🗂️", "Data"],
+  ["h:features", "🎛️", "Features"], ["h:rooms", "🛏️", "Rooms"], ["h:menu", "🍽️", "Menu Updater"], ["qrt", "🔳", "QR Tables"], ["h:billset", "🧾", "Bill Settings"], ["h:data", "🗂️", "Data"],
   "BUSINESS",
   ["revenue", "💰", "Revenue"], ["billing", "🧾", "Billing"], ["settings", "⚙️", "Settings"], ["guide", "📖", "Guide"]
 ];
@@ -665,7 +668,6 @@ const HOTEL_TOOLS = {
   features: ["🎛️ Features", "Hotel chuno → uske features / add-ons ON-OFF karo.", "openFeatureControl", "🎛️ Features"],
   rooms: ["🛏️ Rooms", "Hotel chuno → rooms add / edit / delete karo.", "openRoomManager", "🛏️ Rooms"],
   menu: ["🍽️ Menu Updater", "Hotel chuno → restaurant menu import / update karo.", "openMenuImport", "🍽️ Menu"],
-  qr: ["📲 QR / Tables / Banquet", "Hotel chuno → QR link, room / table QR print, tables, banquet halls aur QR logo.", "openQrManager", "📲 Open"],
   billset: ["🧾 Bill Settings", "Hotel chuno → bill design, stamp, GST options.", "openBillSettings", "🧾 Open"],
   data: ["🗂️ Data", "Hotel chuno → hotel ka data dekho / sudhaaro.", "openDataManager", "🗂️ Open"]
 };
@@ -1548,7 +1550,6 @@ function renderDashboard() {
           <button class="btn" style="background:#14532d;color:#bbf7d0" onclick="openBillSettings(${i})">🧾 Bill Settings</button>
           <button class="btn" style="background:#134e4a;color:#5eead4" onclick="openDataManager(${i})">🗂️ Data</button>
           <button class="btn" style="background:#3b1d0b;color:#fdba74" onclick="openMenuImport(${i})">🍽️ Menu</button>
-          <button class="btn" style="background:#4c1d95;color:#ddd6fe" onclick="openQrManager(${i})">📲 QR / Tables / Banquet</button>
           ${l.plan !== "TRIAL" ? `<button class="btn" style="background:#78350f;color:#fcd34d" onclick="generateInvoiceForLicense(${i})">🧾 Invoice</button>` : ''}
           ${l.active
             ? `<button class="btn btn-danger" onclick="revokeKey(${i})">Revoke</button>`
@@ -1592,6 +1593,8 @@ const ADDON_CATALOG = [
   { id: "table_qr", label: "Restaurant Table QR", desc: "Har table ka QR → guest menu dekh ke order kare → Manager approve → Captain KOT → Kitchen screen → table ka running bill → jaate time Restaurant → Tables se ek bill. Restaurant add-on bhi ON hona chahiye." },
   { id: "banquet", label: "Banquet", desc: "Party / shaadi hall: quotation (per plate × guests + hall rent + extras + GST), calendar me double booking block, advance receipts, actual guests pe final bill, due list + WhatsApp reminder." },
   { id: "kiosk", label: "Check-in Desk (Tablet)", desc: "Reception pe tablet: guest khud Aadhaar scan + details + signature kare, staff room de; checkout pe guest sign kare. Har stay ki ek chhoti masked KYC JPEG (Aadhaar + check-in/out sign) cloud backup + Owner/Manager device pe save." },
+  { id: "guest_photo", label: "Guest Photo", desc: "Check-in pe Aadhaar ke saath guest ki apni photo (webcam / camera / upload) — KYC copy me bhi aati hai; photo sirf hotel ke device pe rehti hai" },
+  { id: "id_crop", label: "ID Card Crop (background hatao)", desc: "Aadhaar / ID ki photo me se sirf card kaat ke seedha karta hai — camera me card ka frame, card apne-aap dhundhna, aur 4 kone haath se theek karne ka option. KYC copy saaf aur chhoti" },
   { id: "bulk_booking", label: "Bulk / Group Booking", desc: "Ek guest ke naam par ek booking ID me multiple rooms; checkout par combined bill ya har room ka alag bill" }
 ];
 const PLAN_DEFAULT_FEATURES = {
@@ -2210,8 +2213,8 @@ async function qrSheet(items, tok, hotelName, lg, size) {
   const z = QR_SHEET_CSS[size] || QR_SHEET_CSS["a4-9"];
   const qr = await qrLoadMaker();
   const name = escHtml(hotelName || "");
-  const link = (kind, id) => qmBase() + "?order=" + tok + "&" + kind + "=" + encodeURIComponent(id);
-  const cards = items.map(({ kind, id, sub }) => { const q = qr(0, lg ? "H" : "M"); q.addData(link(kind, id)); q.make(); const svg = q.createSvgTag(5, 2); return "<div class=c><div class=h>" + name + "</div>" + (lg ? "<div class=q>" + svg + "<i class=lg></i></div>" : svg) + "<div class=r>" + (kind === "room" ? "ROOM " : "TABLE ") + escHtml(id) + "</div>" + (sub ? "<div class=s>" + escHtml(sub) + "</div>" : "") + "<div class=t>" + (kind === "room" ? "Scan to order food to your room" : "Scan to see the menu and order") + "</div></div>"; }).join("");
+  const link = (kind, id, label) => qmBase() + "?order=" + tok + "&" + kind + "=" + encodeURIComponent(id) + (label ? "&t=" + encodeURIComponent(label) : "");
+  const cards = items.map(({ kind, id, sub, label }) => { const q = qr(0, lg ? "H" : "M"); q.addData(link(kind, id, label)); q.make(); const svg = q.createSvgTag(5, 2); return "<div class=c><div class=h>" + name + "</div>" + (lg ? "<div class=q>" + svg + "<i class=lg></i></div>" : svg) + "<div class=r>" + (kind === "room" ? "ROOM " : escHtml((label || "Table").toUpperCase()) + " ") + escHtml(id) + "</div>" + (sub ? "<div class=s>" + escHtml(sub) + "</div>" : "") + "<div class=t>" + (kind === "room" ? "Scan to order food to your room" : "Scan to see the menu and order") + "</div></div>"; }).join("");
   const kinds = items.map(i => i.kind).filter((k, i, a) => a.indexOf(k) === i);
   const title = kinds.length > 1 ? "Room + Table" : kinds[0] === "room" ? "Room" : "Table";
   const html = "<!DOCTYPE html><html><head><meta charset=utf-8><title>" + title + " QR codes</title><style>" + z.page + (lg ? ".q{position:relative;display:inline-block;width:" + z.q + ";height:" + z.q + "}.q svg{width:100%!important;height:100%!important;display:block}.lg{position:absolute;left:50%;top:50%;width:26%;height:26%;transform:translate(-50%,-50%);background:#fff url('" + lg + "') center/78% 78% no-repeat;border-radius:2mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}" : "") + "body{font-family:Arial,sans-serif;" + z.body + "}.g{display:grid;grid-template-columns:repeat(" + z.cols + ",1fr);gap:" + z.gap + "}.c{border:1.5px dashed #999;border-radius:6px;padding:" + z.pad + ";text-align:center;page-break-inside:avoid;break-inside:avoid}" + (z.one ? ".c{page-break-after:always;break-after:page;border:0}.c:last-child{page-break-after:auto;break-after:auto}" : "") + ".c svg{width:" + z.q + ";height:" + z.q + "}.h{font-weight:700;font-size:" + z.h + "px}.r{font-size:" + z.r + "px;font-weight:800;margin-top:2mm}.s{font-size:" + z.t + "px;color:#333;font-weight:600}.t{font-size:" + z.t + "px;color:#444}</style></head><body><div class=g>" + cards + "</div><script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>";
@@ -2315,6 +2318,7 @@ async function qtLoad() {
     QT.reservations = s.exists && Array.isArray(s.data().value) ? s.data().value : [];
     QT.tabs = (t.exists && t.data().value && t.data().value.tabs) || {};
     QT.loaded = true;
+    qtTypeOpts();
     qtMsg("", "");
   } catch (e) { qtMsg("❌ Load nahi hua: " + (e && e.message || e), "bad"); }
   qtRender();
@@ -2323,7 +2327,7 @@ function qtTables() { return Array.isArray(QT.profile.restaurantTables) ? QT.pro
 function qtMeta() { const m = QT.profile.tableMeta; return m && typeof m === "object" && !Array.isArray(m) ? m : {}; }
 function qtItems() {
   const meta = qtMeta();
-  const tables = qtTables().map(id => ({ k: "t:" + id, kind: "table", id, sec: (meta[id] && meta[id].s) || "", cap: (meta[id] && meta[id].c) || 0 }));
+  const tables = qtTables().map(id => ({ k: "t:" + id, kind: "table", id, sec: (meta[id] && meta[id].s) || "", cap: (meta[id] && meta[id].c) || 0, lbl: (meta[id] && meta[id].t) || "" }));
   const rooms = QT.rooms.slice().sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true })).map(r => ({ k: "r:" + r.id, kind: "room", id: String(r.id), room: r }));
   return tables.concat(rooms);
 }
@@ -2377,14 +2381,71 @@ function qtGenToken() {
     qtMsg("✅ QR link ban gaya. Ab neeche se QR print kar sakte ho.", "ok");
   });
 }
-// ── create form ──
+// ── v5.42: custom QR types (Cabin, Lawn, Poolside…) ──
+// A custom type works exactly like a table (same QR ordering, same bill);
+// only its label differs. Types live in profile.qrTypes, each table's type
+// in profile.tableMeta[name].t.
+function qtTypes() { return (Array.isArray(QT.profile.qrTypes) ? QT.profile.qrTypes : []).map(t => String(t)).filter(Boolean).slice(0, 10); }
+function qtCleanType(t) { return String(t || "").replace(/[^A-Za-z0-9 &'-]/g, "").replace(/\s+/g, " ").trim().slice(0, 14); }
+function qtTypeOpts(sel) {
+  const el = document.getElementById("qtType"); if (!el) return;
+  const cur = sel !== undefined ? sel : el.value || "table";
+  el.textContent = "";
+  [["table", "Table"], ["room", "Room"]].concat(qtTypes().map(t => ["c:" + t, t]), [["__new", "➕ Naya type banao…"]]).forEach(([v, l]) => { const o = document.createElement("option"); o.value = v; o.textContent = l; el.appendChild(o); });
+  el.value = [...el.options].some(o => o.value === cur) ? cur : "table";
+  const del = document.getElementById("qtTypeDel");
+  if (del) { const c = el.value.indexOf("c:") === 0 ? el.value.slice(2) : ""; const used = c && Object.values(qtMeta()).some(m => m && m.t === c); del.style.display = c && !used ? "" : "none"; del.dataset.type = c; }
+}
+function qtKindOf(v) { return v === "room" ? "room" : "table"; }
 function qtKind() {
-  const k = (document.getElementById("qtType") || {}).value || "table";
-  document.querySelectorAll("[data-qt-for]").forEach(el => { el.style.display = el.getAttribute("data-qt-for") === k ? "" : "none"; });
+  const el = document.getElementById("qtType") || {};
+  if (el.value === "__new") {
+    const name = qtCleanType(prompt("Naye type ka naam (jaise Cabin, Lawn, Poolside):", "") || "");
+    if (!name) { qtTypeOpts("table"); return qtKind(); }
+    if (["table", "room"].indexOf(name.toLowerCase()) >= 0 || qtTypes().some(t => t.toLowerCase() === name.toLowerCase())) { qtMsg("\"" + name + "\" type pehle se hai.", "warn"); qtTypeOpts("c:" + (qtTypes().find(t => t.toLowerCase() === name.toLowerCase()) || "")); return qtKind(); }
+    if (qtTypes().length >= 10) { qtMsg("Ek hotel me 10 custom type tak ban sakte hain.", "bad"); qtTypeOpts("table"); return qtKind(); }
+    return qtRun(async () => { await qtSaveProfile(cur => ({ qrTypes: (Array.isArray(cur.qrTypes) ? cur.qrTypes : []).concat([name]).slice(0, 10) })); qtTypeOpts("c:" + name); const p = document.getElementById("qtPrefix"); if (p) { p.dataset.touched = ""; } qtKind(); qtMsg("✅ Naya type \"" + name + "\" ban gaya — ab Se / Tak bhar ke ✨ Banao dabao.", "ok"); });
+  }
+  const v = el.value || "table", k = qtKindOf(v);
+  document.querySelectorAll("[data-qt-for]").forEach(x => { x.style.display = x.getAttribute("data-qt-for") === k ? "" : "none"; });
   const p = document.getElementById("qtPrefix");
-  if (p && !p.dataset.touched) p.value = k === "room" ? "" : "T";
+  if (p && !p.dataset.touched) p.value = k === "room" ? "" : v.indexOf("c:") === 0 ? (v.slice(2).replace(/[^A-Za-z]/g, "").charAt(0).toUpperCase() || "C") : "T";
+  qtTypeOpts(v);
   qtPreview();
 }
+function qtDelType() {
+  const t = (document.getElementById("qtTypeDel") || {}).dataset.type; if (!t) return;
+  if (!confirm("\"" + t + "\" type hatana hai? (Is type ki koi table abhi nahi hai)")) return;
+  return qtRun(async () => { await qtSaveProfile(cur => ({ qrTypes: (Array.isArray(cur.qrTypes) ? cur.qrTypes : []).filter(x => x !== t) })); qtTypeOpts("table"); qtKind(); qtMsg("✅ Type hata diya.", "ok"); });
+}
+// ── QR logo upload (moved here from the old QR / Tables / Banquet page) ──
+function qtUploadLogo(input) {
+  const f = input.files && input.files[0]; input.value = "";
+  if (!f || !QT.loaded) return;
+  if (!/^image\/(png|jpe?g|webp)$/.test(f.type)) { qtMsg("Sirf PNG / JPG / WEBP image chalegi.", "bad"); return; }
+  if (f.size > 8 * 1024 * 1024) { qtMsg("Image 8 MB se chhoti honi chahiye.", "bad"); return; }
+  const rd = new FileReader();
+  rd.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const S = 256, c = document.createElement("canvas"); c.width = S; c.height = S;
+      const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, S, S);
+      const k = Math.min(S / img.width, S / img.height), w = img.width * k, h = img.height * k;
+      x.drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
+      let url = c.toDataURL("image/png");
+      if (url.length > 80000) url = c.toDataURL("image/jpeg", 0.88);
+      qtRun(async () => { await qtSaveProfile(() => ({ qrLogo: url })); qmSetLogo(true); qtMsg("✅ QR logo save hua — ab print me QR ke beech ye logo aayega (hotel app ka logo nahi badla).", "ok"); });
+    };
+    img.onerror = () => qtMsg("Ye image khul nahi rahi.", "bad");
+    img.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+}
+function qtRemoveLogo() {
+  if (!confirm("QR logo hatana hai?" + (QT.profile.hotelLogo ? " (phir hotel ka logo QR pe aayega)" : ""))) return;
+  return qtRun(async () => { await qtSaveProfile(() => ({ qrLogo: "" })); qtMsg("✅ QR logo hata diya.", "ok"); });
+}
+// ── create form ──
 function qtNames() {
   const pre = qmClean(document.getElementById("qtPrefix").value);
   const a = parseInt(document.getElementById("qtFrom").value, 10), b = parseInt(document.getElementById("qtTo").value, 10);
@@ -2405,8 +2466,9 @@ function qtPreview() {
 function qtCreate() {
   if (!QT.loaded) { qtMsg("Pehle upar customer (hotel) chuno.", "bad"); return; }
   const r = qtNames(); if (r.error) { qtMsg("❌ " + r.error, "bad"); return; }
-  const kind = document.getElementById("qtType").value;
-  if (kind === "room") return qtCreateRooms(r.names);
+  const tv = document.getElementById("qtType").value;
+  if (tv === "room") return qtCreateRooms(r.names);
+  const lbl = tv.indexOf("c:") === 0 ? tv.slice(2) : "";
   const sec = String(document.getElementById("qtSection").value || "").trim().replace(/[<>]/g, "").slice(0, 20);
   const cap = Math.round(Number(document.getElementById("qtCap").value) || 0);
   if (cap && !(cap >= 1 && cap <= 50)) { qtMsg("❌ Capacity 1 se 50 ke beech daalo.", "bad"); return; }
@@ -2420,7 +2482,7 @@ function qtCreate() {
       if (!made.length) return { error: "Ye sab tables pehle se hain: " + skipped.join(", ") };
       if (list.length + made.length > 200) return { error: "Ek hotel me 200 tables tak hi ho sakti hain (abhi " + list.length + " hain)." };
       const meta = Object.assign({}, cur.tableMeta && typeof cur.tableMeta === "object" && !Array.isArray(cur.tableMeta) ? cur.tableMeta : {});
-      made.forEach(n => { const m = {}; if (sec) m.s = sec; if (cap) m.c = cap; if (sec || cap) meta[n] = m; });
+      made.forEach(n => { const m = {}; if (sec) m.s = sec; if (cap) m.c = cap; if (lbl) m.t = lbl; if (sec || cap || lbl) meta[n] = m; });
       return { restaurantTables: list.concat(made), tableMeta: meta };
     });
     await qtPushTables(out.restaurantTables);
@@ -2467,7 +2529,7 @@ async function qtPrint(keys) {
   if (items.some(x => x.kind === "room") && !qtHas("qr_ordering")) warn.push("Room QR Ordering");
   if (warn.length && !confirm("Is hotel me \"" + warn.join("\" aur \"") + "\" add-on OFF hai — QR scan to hoga par order nahi hoga.\n\nPhir bhi print karna hai?")) return;
   try {
-    const err = await qrSheet(items.map(x => ({ kind: x.kind, id: x.id, sub: x.kind === "table" ? x.sec : "" })), tok, QT.profile.hotelName || QT.hotel, qmLogoOn() ? qrValidLogo(QT.profile) : "", qtSize());
+    const err = await qrSheet(items.map(x => ({ kind: x.kind, id: x.id, sub: x.kind === "table" ? x.sec : "", label: x.lbl || "" })), tok, QT.profile.hotelName || QT.hotel, qmLogoOn() ? qrValidLogo(QT.profile) : "", qtSize());
     if (err) { qtMsg(err, "bad"); return; }
     const rids = items.filter(x => x.kind === "room").map(x => x.id); if (rids.length) qrPrintedAdd(QT.key, rids);
     qtMsg("🖨️ " + items.length + " QR print ke liye khul gaye.", "ok");
@@ -2514,6 +2576,7 @@ function qtSaveEdit() {
     const nn = qmClean(document.getElementById("qtEdName").value);
     const sec = String(document.getElementById("qtEdSec").value || "").trim().replace(/[<>]/g, "").slice(0, 20);
     const cap = Math.round(Number(document.getElementById("qtEdCap").value) || 0);
+    const lblE = qtTypes().indexOf((document.getElementById("qtEdLbl") || {}).value) >= 0 ? document.getElementById("qtEdLbl").value : "";
     if (!nn) { qtMsg("❌ Table ka naam likho (letters, numbers, - · max 10).", "bad"); return; }
     if (cap && !(cap >= 1 && cap <= 50)) { qtMsg("❌ Capacity 1 se 50 ke beech daalo.", "bad"); return; }
     if (nn !== it.id && QT.tabs[it.id]) { qtMsg("❌ Table " + it.id + " ka bill abhi khula hai — pehle hotel app me bill banao, phir naam badlo.", "bad"); return; }
@@ -2523,14 +2586,14 @@ function qtSaveEdit() {
         const idx = list.indexOf(it.id); if (idx < 0) return { error: "Table " + it.id + " ab list me nahi hai — 🔄 Refresh karo." };
         if (nn !== it.id && list.some(t => t.toLowerCase() === nn.toLowerCase())) return { error: "Table " + nn + " pehle se hai." };
         const meta = Object.assign({}, cur.tableMeta && typeof cur.tableMeta === "object" && !Array.isArray(cur.tableMeta) ? cur.tableMeta : {});
-        delete meta[it.id]; if (sec || cap) { const m = {}; if (sec) m.s = sec; if (cap) m.c = cap; meta[nn] = m; }
+        delete meta[it.id]; if (sec || cap || lblE) { const m = {}; if (sec) m.s = sec; if (cap) m.c = cap; if (lblE) m.t = lblE; meta[nn] = m; }
         list[idx] = nn;
         return { restaurantTables: list, tableMeta: meta };
       });
       if (nn !== it.id) await qtPushTables(out.restaurantTables);
       if (QT.sel.has(it.k)) { QT.sel.delete(it.k); QT.sel.add("t:" + nn); }
       QT.edit = null;
-      qtMsg("✅ Table " + (nn !== it.id ? it.id + " → " + nn + " (naam badla — iska naya QR print karna hoga)" : nn + " update hui"), "ok");
+      qtMsg("✅ " + (lblE || "Table") + " " + (nn !== it.id || lblE !== it.lbl ? (nn !== it.id ? it.id + " → " : "") + nn + " (badla — iska naya QR print karna hoga)" : nn + " update hui"), "ok");
     });
   }
   const fl = parseInt(document.getElementById("qtEdFl").value, 10);
@@ -2553,22 +2616,23 @@ function qtRowHtml(x) {
   const k = escHtml(x.k), on = QT.sel.has(x.k), dis = QT.busy ? " disabled" : "";
   if (QT.edit === x.k) {
     const f = x.kind === "table"
-      ? `<label>Naam<input id="qtEdName" maxlength="10" value="${escHtml(x.id)}"></label><label>Section<input id="qtEdSec" maxlength="20" value="${escHtml(x.sec)}" placeholder="Indoor"></label><label>Capacity<input id="qtEdCap" type="number" min="1" max="50" value="${x.cap || ""}"></label>`
+      ? `<label>Naam<input id="qtEdName" maxlength="10" value="${escHtml(x.id)}"></label><label>Type<select id="qtEdLbl">${[["", "Table"]].concat(qtTypes().map(t => [t, t])).map(([v, l]) => `<option value="${escHtml(v)}"${v === x.lbl ? " selected" : ""}>${escHtml(l)}</option>`).join("")}</select></label><label>Section<input id="qtEdSec" maxlength="20" value="${escHtml(x.sec)}" placeholder="Indoor"></label><label>Capacity<input id="qtEdCap" type="number" min="1" max="50" value="${x.cap || ""}"></label>`
       : `<label>Floor<input id="qtEdFl" type="number" min="0" max="99" value="${escHtml(x.room.fl)}"></label><label>Type<select id="qtEdType">${RM_TYPES.map(t => `<option${t === x.room.type ? " selected" : ""}>${escHtml(t)}</option>`).join("")}</select></label><label>Rate ₹<input id="qtEdRate" type="number" min="1" value="${escHtml(x.room.rate)}"></label>`;
-    return `<div class="qt-edit" data-t="qt-edit"><div style="font-weight:700;font-size:13px;margin-bottom:8px">✏️ ${x.kind === "table" ? "Table" : "Room"} ${escHtml(x.id)}${x.kind === "room" ? ` <span style="font-weight:400;color:#94a3b8;font-size:11px">(room number hotel app se badlo — bookings usi se judi hain)</span>` : ""}</div><div class="qt-grid">${f}</div>
+    return `<div class="qt-edit" data-t="qt-edit"><div style="font-weight:700;font-size:13px;margin-bottom:8px">✏️ ${x.kind === "table" ? escHtml(x.lbl || "Table") : "Room"} ${escHtml(x.id)}${x.kind === "room" ? ` <span style="font-weight:400;color:#94a3b8;font-size:11px">(room number hotel app se badlo — bookings usi se judi hain)</span>` : ""}</div><div class="qt-grid">${f}</div>
       <div style="display:flex;gap:8px"><button class="btn btn-success" data-t="qt-ed-save" onclick="qtSaveEdit()" style="flex:1"${dis}>💾 Save</button><button class="btn" onclick="qtCancelEdit()" style="flex:1;background:#334155;color:#e2e8f0">Cancel</button></div></div>`;
   }
   const sub = x.kind === "table"
     ? escHtml([x.sec, x.cap ? "👥" + x.cap : ""].filter(Boolean).join(" · ")) + (QT.tabs[x.id] ? `<span class="qt-open">bill khula</span>` : "")
     : "Floor " + escHtml(x.room.fl) + " · " + escHtml(x.room.type || "") + " · ₹" + escHtml(x.room.rate) + (x.room.status && x.room.status !== "empty" ? `<span class="qt-open">${escHtml(x.room.status)}</span>` : "");
   return `<div class="qt-row${on ? " on" : ""}" data-t="qt-row" data-k="${k}">
-    <label class="qt-ck"><input type="checkbox" data-t="qt-ck"${on ? " checked" : ""} onchange="qtToggle('${k}', this.checked)"><span class="qt-tag ${x.kind}">${x.kind === "table" ? "Table" : "Room"}</span><b>${escHtml(x.id)}</b></label>
+    <label class="qt-ck"><input type="checkbox" data-t="qt-ck"${on ? " checked" : ""} onchange="qtToggle('${k}', this.checked)"><span class="qt-tag ${x.kind}${x.lbl ? " cus" : ""}">${x.kind === "table" ? escHtml(x.lbl || "Table") : "Room"}</span><b>${escHtml(x.id)}</b></label>
     <span class="qt-sub">${sub}</span>
     <span class="qt-act"><button title="QR print" data-t="qt-one-print" onclick="qtPrint(['${k}'])"${dis}>🖨️</button><button title="Edit" data-t="qt-one-edit" onclick="qtStartEdit('${k}')"${dis}>✏️</button><button title="Delete" data-t="qt-one-del" onclick="qtDelete(['${k}'])"${dis}>🗑️</button></span></div>`;
 }
 function qtRender() {
   const top = document.getElementById("qtTop"), box = document.getElementById("qtList"); if (!top || !box) return;
   const formBtn = document.getElementById("qtCreateBtn"); if (formBtn) formBtn.disabled = QT.busy || !QT.loaded;
+  if (QT.loaded) { const tsel = document.getElementById("qtType"); if (tsel && tsel.value !== "__new") qtTypeOpts(tsel.value); }
   box.style.display = QT.loaded ? "" : "none";
   if (!QT.key) { top.innerHTML = `<div class="qt-empty">👆 Upar se customer (hotel) chuno — phir uske tables / rooms ke QR yahin banao aur print karo.</div>`; return; }
   if (!QT.loaded) { top.innerHTML = `<div class="qt-empty">⏳ ${escHtml(QT.hotel)} load ho raha hai...</div>`; return; }
@@ -2578,7 +2642,9 @@ function qtRender() {
   top.innerHTML = `<div class="qt-status">
       ${tok ? `<span class="qt-chip on" data-t="qt-link-ok">🔗 QR link ready</span>` : `<button class="btn btn-success" data-t="qt-gen" onclick="qtGenToken()" style="width:auto;padding:8px 14px"${QT.busy ? " disabled" : ""}>🔗 QR link banao</button>`}
       ${chip(qtHas("table_qr"), "Table QR add-on")} ${chip(qtHas("qr_ordering"), "Room QR add-on")}
-      ${lg ? `<label class="qt-chip" style="cursor:pointer"><input type="checkbox" data-t="qt-logo" style="width:auto;margin:0 6px 0 0" ${qmLogoOn() ? "checked" : ""} onchange="qmSetLogo(this.checked)">QR ke beech logo</label>` : `<span class="qt-chip">Logo nahi — 📲 QR / Tables / Banquet se lagao</span>`}
+      ${lg ? `<span class="qt-chip qt-logo"><img src="${lg}" alt="" width="22" height="22"><label style="cursor:pointer;display:inline-flex;align-items:center"><input type="checkbox" data-t="qt-logo" style="width:auto;margin:0 6px 0 6px" ${qmLogoOn() ? "checked" : ""} onchange="qmSetLogo(this.checked)">QR ke beech logo</label></span>` : ``}
+      <label class="qt-chip qt-up" data-t="qt-logo-up" style="cursor:pointer">🖼️ ${QT.profile.qrLogo ? "Logo badlo" : "QR logo upload karo"}<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="qtUploadLogo(this)"${QT.busy ? " disabled" : ""}></label>
+      ${QT.profile.qrLogo ? `<button class="qt-chip" data-t="qt-logo-del" style="cursor:pointer;color:#fca5a5" onclick="qtRemoveLogo()"${QT.busy ? " disabled" : ""}>✕ Logo hatao</button>` : ""}
       <button class="btn" onclick="qtLoad()" style="width:auto;padding:7px 12px;background:#1e293b;color:#cbd5e1;margin-left:auto"${QT.busy ? " disabled" : ""}>🔄 Refresh</button>
     </div>${(!qtHas("table_qr") || !qtHas("qr_ordering")) ? `<div class="qt-hint">Jo add-on ⛔ OFF hai, uske QR scan to honge par order nahi hoga — 🎛️ Features me ON karo.</div>` : ""}`;
   const all = qtItems(), vis = qtVisible();
@@ -2933,7 +2999,7 @@ async function bsSave() {
 // plan amount pre-filled, and a one-click Invoice generator for once
 // you've manually confirmed the payment landed in your account.
 const UPI_ID = "9717300160@ptsbi";
-const UPI_PAYEE_NAME = "BizzSathi";
+const UPI_PAYEE_NAME = "Vrindam Hospitality";
 const PLAN_AMOUNTS = { TRIAL: 0, BASIC: 499, PRO: 999, PREM: 1499 };
 function buildUpiString(amount, note) {
   return `upi://pay?pa=${encodeURIComponent(UPI_ID)}&pn=${encodeURIComponent(UPI_PAYEE_NAME)}${amount > 0 ? `&am=${amount}` : ""}&cu=INR&tn=${encodeURIComponent(note)}`;
@@ -3040,7 +3106,7 @@ function generateKey() {
   const planLabels = { TRIAL: "Trial (Free)", BASIC: "Basic Plan - ₹499/month", PRO: "Pro Plan - ₹999/month", PREM: "Premium - ₹1499/month" };
   const trialLine = plan === "TRIAL" ? `\n*Trial valid till:* ${expiry} (7 days)` : "";
   const paymentLine = amount > 0 ? `\n\n💳 *Payment (${amount}/month):*\n${buildUpiString(amount, hotel + " - AtithiBook " + plan)}\n_(Tap link to pay via any UPI app, ya humara QR scan karo)_` : "";
-  const waMsg = `🏨 *AtithiBook Hotel Management*\n\nAapka hotel management app ready hai!\n\n*URL:* https://atithhi.netlify.app\n*License Key:* \`${key}\`\n*Plan:* ${planLabels[plan]}${trialLine}${paymentLine}\n\n*Login:*\nUsername: admin\nPassword: admin123\n\n_Pehli baar: URL kholo → License key enter karo → Activate & Start_\n\n📞 Support: 8447992260, 9315660112\n📧 bizsaathi5@gmail.com`;
+  const waMsg = `🏨 *AtithiBook Hotel Management*\n\nAapka hotel management app ready hai!\n\n*URL:* https://atithhi.netlify.app\n*License Key:* \`${key}\`\n*Plan:* ${planLabels[plan]}${trialLine}${paymentLine}\n\n*Login:*\nUsername: admin\nPassword: admin123\n\n_Pehli baar: URL kholo → License key enter karo → Activate & Start_\n\n📞 Support: 8447992260, 9315660112\n📧 vrindamhospitality@gmail.com`;
   document.getElementById("waMessage").textContent = "WhatsApp Message Preview (click share):";
   document.getElementById("waMessage").setAttribute("data-msg", waMsg);
 
@@ -3357,13 +3423,13 @@ const BL_GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const BL_PLAN_LABELS = { TRIAL: "Trial", BASIC: "Basic", PRO: "Pro", PREM: "Premium" };
 
 const BL_DEFAULT_SETTINGS = {
-  businessName: "BizzSathi",
+  businessName: "Vrindam Hospitality",
   legalName: "",
   address: "",
   stateCode: "09",
   gstin: "",
   pan: "",
-  email: "bizsaathi5@gmail.com",
+  email: "vrindamhospitality@gmail.com",
   phone: "8447992260, 9315660112",
   website: "",
   productName: "AtithiBook — Hotel Management Software",
@@ -4190,7 +4256,7 @@ function billingExportCSV() {
       i.status.toUpperCase(), i.payment ? i.payment.date : "", i.payment ? i.payment.mode : "", i.payment ? i.payment.ref : "", i.client.key].map(q).join(",");
   });
   const blob = new Blob(["\uFEFF" + [cols.join(","), ...rows].join("\n")], { type: "text/csv;charset=utf-8" });
-  blDownload(blob, "BizzSathi_Invoice_Register_" + blToday() + ".csv");
+  blDownload(blob, "Vrindam_Hospitality_Invoice_Register_" + blToday() + ".csv");
 }
 
 // ── viewer ───────────────────────────────────────────────────────
@@ -4960,7 +5026,7 @@ function dmBackupObject() {
   DM.docs.forEach(d => { documents[d.id] = d.data; });
   return {
     format: "atithibook-admin-backup", version: 1,
-    exportedAt: new Date().toISOString(), exportedBy: "BizzSathi admin panel",
+    exportedAt: new Date().toISOString(), exportedBy: "Vrindam Hospitality admin panel",
     hotelId: DM.key, hotelName: DM.hotel,
     documents,
     hotelRootDoc: DM.root,
@@ -5213,6 +5279,18 @@ async function dmRestoreFromFile(input) {
 .mi-tbl tr.off td{opacity:.45}
 .mi-tag{display:inline-block;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;background:#1e293b;color:#93c5fd;margin-left:6px}
 .mi-tag.upd{background:#422006;color:#fbbf24}.mi-tag.new{background:#052e16;color:#4ade80}
+.mx-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.mx-tools input,.mx-tools select{width:auto;flex:1 1 160px;margin:0;padding:8px 10px;font-size:13px}
+.mx-wrap{overflow:auto;max-height:58vh;border:1px solid #1e2c48;border-radius:12px;padding:0 6px;background:#0b1220}
+.mx-tbl{min-width:980px}
+.mx-tbl th:first-child{min-width:200px}
+.mx-tbl thead th{position:sticky;top:0;background:#0b1220;padding-top:8px;padding-bottom:4px;z-index:1}
+.mx-tbl tr.chg td:first-child{box-shadow:inset 3px 0 #f59e0b}
+.mx-tbl tr.newr td:first-child{box-shadow:inset 3px 0 #22c55e}
+.mx-del{background:#2a1215;color:#fca5a5;border:none;border-radius:8px;width:34px;height:32px;cursor:pointer}
+.mx-empty{color:#64748b;text-align:center;padding:18px;font-size:13px}
+.mx-dirty{font-size:12px;color:#fbbf24;align-self:center}
+.mx-split{border:none;border-top:1px dashed #263248;margin:18px 0 4px}
 .mi-opt{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:#cbd5e1;margin:10px 0}
 .mi-opt label{display:flex;align-items:center;gap:6px;cursor:pointer}
 .mi-opt input{width:16px;height:16px;margin:0}
@@ -5221,12 +5299,35 @@ async function dmRestoreFromFile(input) {
   <div class="dm-box">
     <div class="dm-head">
       <div>
-        <div class="dm-title" id="miTitle">🍽️ Menu Upload</div>
+        <div class="dm-title" id="miTitle">🍽️ Menu Updater</div>
         <div class="dm-sub" id="miSub"></div>
       </div>
       <button class="dm-x" onclick="miClose()" aria-label="Close">×</button>
     </div>
-    <div class="dm-note" style="margin-top:12px">Hotel ke menu ki <b>photo / PDF</b> (AI padhega) ya <b>Excel / CSV</b> (columns: Item, Price, Category, Veg) upload karo. Pehle saare items yahan dikhenge — check/edit karke hi save hoga. Rate badalne se purane bills nahi badalte.</div>
+    <!-- v5.42: the hotel's CURRENT menu first — edit / add / delete here -->
+    <div class="dm-sec" id="mxTitle">📋 Abhi ka menu</div>
+    <div class="mx-tools">
+      <input id="mxQ" type="search" placeholder="🔎 Item dhundho" aria-label="Item dhundho" oninput="mxRender()">
+      <select id="mxGrpF" aria-label="Food category filter" onchange="mxRender()"></select>
+      <button class="dm-b pri" data-t="mx-add" onclick="mxAdd()">➕ Item jodo</button>
+    </div>
+    <div class="mx-wrap">
+      <table class="mi-tbl mx-tbl" aria-label="Current menu">
+        <thead><tr><th>Item</th><th style="width:84px">Half ₹</th><th style="width:90px">Full ₹</th><th style="width:118px">Category</th><th style="width:150px">Food category</th><th style="width:132px">Kahan bikega</th><th style="width:104px">Veg</th><th style="width:44px">On</th><th style="width:44px"></th></tr></thead>
+        <tbody id="mxRows"></tbody>
+      </table>
+    </div>
+    <datalist id="mxGrpList"></datalist>
+    <div class="dm-bar">
+      <span class="mx-dirty" id="mxDirty"></span>
+      <button class="dm-b" id="mxUndo" onclick="mxUndo()" style="margin-left:auto">↩️ Badlaav hatao</button>
+      <button class="dm-b grn" id="mxSave" data-t="mx-save" onclick="mxSave()">💾 Menu save karo</button>
+    </div>
+    <div class="dm-msg" id="mxMsg" role="status"></div>
+    <div style="font-size:11.5px;color:#64748b">Half ₹ khaali = item sirf ek size me. Half bharoge to guest/staff ko Half aur Full dono dikhenge (Full ₹ = poori plate). "Sirf Room Service" wale items room ke QR aur room bill me "🛎️ Room Service" section me dikhenge, restaurant/table pe nahi.</div>
+    <hr class="mx-split">
+    <div class="dm-sec">📤 Naya menu upload karo (Excel / CSV / photo / PDF)</div>
+    <div class="dm-note" style="margin-top:4px">Hotel ke menu ki <b>photo / PDF</b> (AI padhega) ya <b>Excel / CSV</b> (columns: Item, Price (Full), Half, Category, Food Category, Veg, Room Service) upload karo — sirf Item aur Price zaroori hain. Pehle saare items yahan dikhenge — check/edit karke hi save hoga. Rate badalne se purane bills nahi badalte.</div>
     <input type="file" id="miFile" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.csv,.txt,.xlsx" style="display:none">
     <div class="mi-drop" id="miDrop" tabindex="0" role="button" aria-label="Menu file chuno">
       <b>📤 File chuno ya yahan drop karo</b>
@@ -5242,7 +5343,7 @@ async function dmRestoreFromFile(input) {
       </div>
       <div style="overflow-x:auto">
         <table class="mi-tbl" aria-label="Extracted menu items">
-          <thead><tr><th style="width:34px">✔</th><th>Item</th><th style="width:96px">Rate ₹</th><th style="width:140px">Category</th><th style="width:128px">Veg</th></tr></thead>
+          <thead><tr><th style="width:34px">✔</th><th>Item</th><th style="width:80px">Half ₹</th><th style="width:90px">Full ₹</th><th style="width:130px">Category</th><th style="width:140px">Food category</th><th style="width:118px">Veg</th></tr></thead>
           <tbody id="miRows"></tbody>
         </table>
       </div>
@@ -5261,7 +5362,7 @@ async function dmRestoreFromFile(input) {
 // {value, ts}. Everything parsed from a file or returned by the AI is
 // treated as untrusted text: rendered only via DOM text/value properties
 // (never innerHTML) and re-validated before saving.
-const MI = { idx: -1, key: "", hotel: "", rows: [], current: [], busy: false };
+const MI = { idx: -1, key: "", hotel: "", rows: [], current: [], busy: false, ts: 0, edit: [], loaded: false };
 const MI_CATS = [["🍛 Food", "Food"], ["☕ Beverages", "Beverages"], ["🛎️ Services", "Services"]];
 const MI_MAX_ROWS = 400;
 function miCatFrom(v) {
@@ -5288,7 +5389,9 @@ function miClean(r) {
   const name = String(r.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
   const price = Math.round(Math.min(100000, Math.max(0, Number(String(r.price == null ? "" : r.price).replace(/[^0-9.]/g, "")) || 0)) * 100) / 100;
   const cat = MI_CATS.some(c => c[0] === r.cat) ? r.cat : miCatFrom(r.cat);
-  return { name, price, cat, veg: r.veg !== false, on: r.on !== false };
+  const half = mxNum(r.half);
+  const grp = String(r.grp || "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 30);
+  return { name, price, cat, veg: r.veg !== false, on: r.on !== false, half: half > 0 && half < price ? half : 0, grp, where: r.where === "room" || r.where === "rest" ? r.where : "" };
 }
 function miMsg(t, kind) { const el = document.getElementById("miMsg"); el.textContent = t || ""; el.className = "dm-msg" + (t ? " " + (kind || "inf") : ""); }
 function miBusy(t) { const el = document.getElementById("miBusy"); el.textContent = t || ""; el.classList.toggle("on", !!t); MI.busy = !!t; }
@@ -5296,7 +5399,8 @@ function miBusy(t) { const el = document.getElementById("miBusy"); el.textConten
 async function openMenuImport(i) {
   const l = licenses[i];
   if (!l) return;
-  MI.idx = i; MI.key = String(l.key || "").toUpperCase().replace(/[^A-Z0-9-]/g, ""); MI.hotel = l.hotel || ""; MI.rows = []; MI.current = [];
+  MI.idx = i; MI.key = String(l.key || "").toUpperCase().replace(/[^A-Z0-9-]/g, ""); MI.hotel = l.hotel || ""; MI.rows = []; MI.current = []; MI.edit = []; MI.loaded = false; MI.ts = 0;
+  document.getElementById("mxQ").value = ""; document.getElementById("mxGrpF").value = ""; mxMsg(""); mxRender();
   document.getElementById("miSub").textContent = (MI.hotel || "—") + " · " + MI.key;
   document.getElementById("miReview").style.display = "none";
   miMsg("");
@@ -5306,12 +5410,118 @@ async function openMenuImport(i) {
     const snap = await window._db.collection("hotels").doc(MI.key).collection("data").doc("menu").get();
     const v = snap.exists ? (snap.data() || {}).value : null;
     MI.current = Array.isArray(v) ? v : [];
-    miMsg(MI.current.length ? "Abhi is hotel ke menu me " + MI.current.length + " items hain." : "Is hotel ka apna menu abhi nahi bana (app default menu chal raha hai).", "inf");
+    MI.ts = snap.exists ? Number((snap.data() || {}).ts) || 0 : 0;
+    MI.loaded = true;
+    mxReset();
+    miMsg(MI.current.length ? "" : "Is hotel ka apna menu abhi nahi bana (app default menu chal raha hai) — neeche se upload karo ya ➕ Item jodo.", "inf");
   } catch (e) {
     miMsg("Current menu padh nahi paaye: " + e.message, "bad");
   }
 }
-function miClose() { if (MI.busy) return; document.getElementById("miModal").classList.remove("open"); }
+function mxMsg(t, kind) { const el = document.getElementById("mxMsg"); el.textContent = t || ""; el.className = "dm-msg" + (t ? " " + (kind || "inf") : ""); }
+// ── v5.42 CURRENT MENU EDITOR ──
+// MI.edit holds the rows being edited (copies of MI.current, plus new ones);
+// saved in one go, and only if nobody changed the menu since it was loaded.
+const MX_WHERE = [["all", "Sab jagah"], ["room", "Sirf Room Service"], ["rest", "Sirf Restaurant"]];
+const MX_GRPS = ["Starters", "Soups", "Main Course", "Breads", "Rice & Biryani", "Chinese", "South Indian", "Snacks", "Thali", "Breakfast", "Desserts", "Room Service"];
+function mxNum(v) { return Math.round(Math.min(100000, Math.max(0, Number(String(v == null ? "" : v).replace(/[^0-9.]/g, "")) || 0)) * 100) / 100; }
+function mxNorm(r) {
+  const name = String(r.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const cat = MI_CATS.some(c => c[0] === r.cat) ? r.cat : "🍛 Food";
+  const price = mxNum(r.price), halfN = mxNum(r.half);
+  const it = { id: String(r.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24).replace(/__h$/, "") || miNewId(0), cat, name, price, sub: cat === "🛎️ Services" ? (r.sub || miSubFor(cat, name)) : "", active: r.active !== false, veg: r.veg !== false };
+  if (cat !== "🛎️ Services" && halfN > 0 && halfN < price) it.half = halfN;
+  const grp = String(r.grp || "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 30);
+  if (grp) it.grp = grp;
+  if (r.where === "room" || r.where === "rest") it.where = r.where;
+  return it;
+}
+function mxReset() { MI.edit = MI.current.map(m => ({ ...m, _o: JSON.stringify(m) })); mxRender(); }
+function mxDirty() { return MI.edit.some(r => r._new || r._del || JSON.stringify(mxStrip(r)) !== r._o); }
+function mxStrip(r) { const x = { ...r }; delete x._o; delete x._new; delete x._del; return x; }
+function mxUndo() { if (!mxDirty() || confirm("Saare unsaved badlaav hata dein?")) mxReset(); }
+function mxAdd() {
+  if (!MI.loaded) return;
+  MI.edit.unshift({ id: miNewId(MI.edit.length), cat: "🍛 Food", name: "", price: "", half: "", grp: (document.getElementById("mxGrpF").value || ""), where: "all", veg: true, active: true, _new: true });
+  document.getElementById("mxQ").value = "";
+  mxRender();
+  const first = document.querySelector("#mxRows input[type=text]"); if (first) first.focus();
+}
+function mxRender() {
+  const tb = document.getElementById("mxRows"); if (!tb) return;
+  const live = MI.edit.filter(r => !r._del);
+  const grps = [...new Set(MI.edit.map(r => String(r.grp || "").trim()).filter(Boolean))];
+  const gl = document.getElementById("mxGrpList"); gl.textContent = "";
+  [...new Set(grps.concat(MX_GRPS))].forEach(g => { const o = document.createElement("option"); o.value = g; gl.appendChild(o); });
+  const gf = document.getElementById("mxGrpF"), gcur = gf.value;
+  gf.textContent = "";
+  [["", "Sab food category"]].concat(grps.map(g => [g, g]), [["__none", "(Category nahi di)"]]).forEach(([v, l]) => { const o = document.createElement("option"); o.value = v; o.textContent = l; if (v === gcur) o.selected = true; gf.appendChild(o); });
+  const q = document.getElementById("mxQ").value.trim().toLowerCase(), gsel = gf.value;
+  document.getElementById("mxTitle").textContent = "📋 Abhi ka menu — " + live.length + " items";
+  tb.textContent = "";
+  const show = MI.edit.map((r, i) => [r, i]).filter(([r]) => !r._del && (r._new || ((!q || String(r.name).toLowerCase().indexOf(q) >= 0) && (!gsel || (gsel === "__none" ? !r.grp : r.grp === gsel)))));
+  if (!show.length) { const tr = document.createElement("tr"); const td = document.createElement("td"); td.colSpan = 9; td.className = "mx-empty"; td.textContent = MI.loaded ? (live.length ? "Is filter me koi item nahi." : "Menu khaali hai — ➕ Item jodo ya neeche se upload karo.") : "⏳ Load ho raha hai…"; tr.appendChild(td); tb.appendChild(tr); }
+  show.forEach(([r, i]) => {
+    const tr = document.createElement("tr"); tr.setAttribute("data-t", "mx-row");
+    const mark = () => { tr.className = (r._new ? "newr" : JSON.stringify(mxStrip(r)) !== r._o ? "chg" : "") + (r.active === false ? " off" : ""); mxDirtyNote(); };
+    const td = el => { const c = document.createElement("td"); c.appendChild(el); tr.appendChild(c); return el; };
+    const inp = (type, val, label, key, extra) => { const x = document.createElement("input"); x.type = type; x.value = val == null ? "" : val; x.setAttribute("aria-label", label); if (extra) Object.assign(x, extra); x.oninput = () => { r[key] = x.value; mark(); }; return td(x); };
+    const sel = (opts, val, label, key, conv) => { const x = document.createElement("select"); x.setAttribute("aria-label", label); opts.forEach(([v, l]) => { const o = document.createElement("option"); o.value = v; o.textContent = l; if (v === val) o.selected = true; x.appendChild(o); }); x.onchange = () => { r[key] = conv ? conv(x.value) : x.value; mark(); if (key === "cat") mxRender(); }; return td(x); };
+    inp("text", r.name, "Item name", "name", { maxLength: 60, placeholder: "Item ka naam" }).setAttribute("data-t", "mx-name");
+    const hf = inp("number", r.half || "", "Half price", "half", { min: "0", step: "0.5", placeholder: "—" }); hf.setAttribute("data-t", "mx-half"); if (r.cat === "🛎️ Services") hf.disabled = true;
+    inp("number", r.price, "Full price", "price", { min: "0", step: "0.5" }).setAttribute("data-t", "mx-price");
+    sel(MI_CATS.map(([v, l]) => [v, v.split(" ")[0] + " " + l]), r.cat, "Category", "cat");
+    inp("text", r.grp || "", "Food category", "grp", { maxLength: 30, placeholder: "jaise Starters" }).setAttribute("list", "mxGrpList");
+    sel(MX_WHERE, r.where || "all", "Kahan bikega", "where");
+    sel([["v", "🟢 Veg"], ["nv", "🔴 Non-veg"]], r.veg === false ? "nv" : "v", "Veg", "veg", v => v === "v");
+    const on = document.createElement("input"); on.type = "checkbox"; on.checked = r.active !== false; on.setAttribute("aria-label", "Menu me dikhe"); on.title = "Menu me dikhe (off = chhupa)"; on.onchange = () => { r.active = on.checked; mark(); }; td(on);
+    const del = document.createElement("button"); del.className = "mx-del"; del.textContent = "🗑️"; del.title = "Delete"; del.setAttribute("aria-label", "Delete " + (r.name || "item")); del.setAttribute("data-t", "mx-del");
+    del.onclick = () => { if (r._new || confirm("\"" + (r.name || "Item") + "\" menu se hatana hai? (Purane bills par asar nahi)")) { if (r._new) MI.edit.splice(MI.edit.indexOf(r), 1); else r._del = true; mxRender(); } };
+    td(del);
+    mark();
+    tb.appendChild(tr);
+  });
+  mxDirtyNote();
+}
+function mxDirtyNote() {
+  const d = MI.loaded && mxDirty();
+  const n = MI.edit.filter(r => r._new || r._del || JSON.stringify(mxStrip(r)) !== r._o).length;
+  document.getElementById("mxDirty").textContent = d ? "● " + n + " badlaav save nahi hue" : "";
+  document.getElementById("mxSave").disabled = !d || MI.busy;
+  document.getElementById("mxUndo").disabled = !d || MI.busy;
+}
+async function mxSave() {
+  if (MI.busy || !mxDirty()) return;
+  const keep = MI.edit.filter(r => !r._del);
+  const blank = keep.filter(r => !String(r.name || "").trim());
+  if (blank.length) { mxMsg("❌ " + blank.length + " item(s) ka naam khaali hai — naam likho ya 🗑️ se hatao.", "bad"); return; }
+  const noPrice = keep.filter(r => !(mxNum(r.price) > 0) && r.cat !== "🛎️ Services");
+  if (noPrice.length) { mxMsg("❌ In items ka Full ₹ daalo: " + noPrice.slice(0, 5).map(r => r.name).join(", ") + (noPrice.length > 5 ? "…" : ""), "bad"); return; }
+  const badHalf = keep.filter(r => mxNum(r.half) > 0 && mxNum(r.half) >= mxNum(r.price));
+  if (badHalf.length) { mxMsg("❌ Half ₹, Full ₹ se kam hona chahiye: " + badHalf.slice(0, 5).map(r => r.name).join(", "), "bad"); return; }
+  const seen = {}; const dup = keep.find(r => { const k = String(r.name).trim().toLowerCase(); if (seen[k]) return true; seen[k] = 1; return false; });
+  if (dup) { mxMsg("❌ \"" + dup.name + "\" do baar hai — ek ko badlo ya hatao.", "bad"); return; }
+  const next = keep.map(mxNorm);
+  const ids = {}; next.forEach(m => { while (ids[m.id]) m.id = m.id + "x"; ids[m.id] = 1; });
+  if (next.length > MI_MAX_ROWS) { mxMsg("Menu me " + MI_MAX_ROWS + " se zyada items nahi ho sakte.", "bad"); return; }
+  miBusy("⏳ Menu save ho raha hai…"); mxDirtyNote();
+  try {
+    const ref = window._db.collection("hotels").doc(MI.key).collection("data").doc("menu");
+    let clash = false; const ts = Date.now();
+    await window._db.runTransaction(async t => {
+      const s = await t.get(ref);
+      const cur = s.exists ? Number((s.data() || {}).ts) || 0 : 0;
+      if (cur !== MI.ts) { clash = true; return; }
+      t.set(ref, { value: next, ts });
+    });
+    miBusy("");
+    if (clash) { mxMsg("⚠️ Is beech hotel ke app se menu badla gaya hai. Aapke badlaav save nahi hue — menu dobara khol ke edit karo.", "bad"); return; }
+    MI.current = next; MI.ts = ts;
+    mxReset();
+    mxMsg("✅ Menu save ho gaya — " + next.length + " items. Hotel ke app aur QR menu me agli baar kholte hi dikhega.", "ok");
+  } catch (e) { miBusy(""); mxMsg("❌ Save nahi hua: " + e.message, "bad"); mxDirtyNote(); }
+}
+function miClose() { if (MI.busy) return; if (MI.loaded && mxDirty() && !confirm("Menu ke badlaav save nahi hue. Bina save kiye band karein?")) return; MI.loaded = false; document.getElementById("miModal").classList.remove("open"); }
 
 // ── CSV ──
 function miParseCSV(text) {
@@ -5401,14 +5611,17 @@ async function miParseXLSX(buf) {
 // Grid (from CSV/XLSX) → rows. Finds the header row by column names;
 // without one, assumes "name, price[, category][, veg]".
 function miGridToRows(grid) {
-  let h = -1, ci = { name: 0, price: 1, cat: -1, veg: -1 };
+  let h = -1, ci = { name: 0, price: 1, cat: -1, veg: -1, half: -1, grp: -1, rs: -1 };
   for (let r = 0; r < Math.min(grid.length, 10); r++) {
     const cells = grid[r].map(x => String(x).toLowerCase().trim());
     const name = cells.findIndex(c => /^(item|items|item name|name|dish|particulars|product)/.test(c));
-    const price = cells.findIndex(c => /(price|rate|amount|mrp|rs|₹)/.test(c));
+    const half = cells.findIndex(c => /half/.test(c));
+    const full = cells.findIndex(c => /full/.test(c));
+    const price = full >= 0 ? full : cells.findIndex((c, j) => j !== half && /(price|rate|amount|mrp|rs|₹)/.test(c));
     if (name >= 0 && price >= 0) {
       h = r;
-      ci = { name, price, cat: cells.findIndex(c => /(category|cat|type|section|group)/.test(c)), veg: cells.findIndex(c => /(veg)/.test(c)) };
+      const grp = cells.findIndex(c => /(food ?cat|section|group|course|menu ?cat)/.test(c));
+      ci = { name, price, half, grp, cat: cells.findIndex((c, j) => j !== grp && /(category|cat|type)/.test(c)), veg: cells.findIndex(c => /(veg)/.test(c)), rs: cells.findIndex(c => /(room ?service|kahan|where)/.test(c)) };
       break;
     }
   }
@@ -5419,7 +5632,8 @@ function miGridToRows(grid) {
     const price = Number(String(g[ci.price] == null ? "" : g[ci.price]).replace(/[^0-9.]/g, ""));
     if (!name || !isFinite(price) || price <= 0) continue;
     const catRaw = ci.cat >= 0 ? g[ci.cat] : name;
-    out.push(miClean({ name, price, cat: miCatFrom(catRaw), veg: ci.veg >= 0 ? miVegFrom(g[ci.veg]) : true }));
+    const rsRaw = ci.rs >= 0 ? String(g[ci.rs] || "").trim().toLowerCase() : "";
+    out.push(miClean({ name, price, cat: miCatFrom(catRaw), veg: ci.veg >= 0 ? miVegFrom(g[ci.veg]) : true, half: ci.half >= 0 ? g[ci.half] : 0, grp: ci.grp >= 0 ? g[ci.grp] : "", where: /^(y|yes|haan|ha|1|true|room|sirf room)/.test(rsRaw) ? "room" : /^(rest|restaurant)/.test(rsRaw) ? "rest" : "" }));
   }
   return out;
 }
@@ -5516,6 +5730,8 @@ function miRender() {
     if (ex) { tag.className = "mi-tag upd"; tag.textContent = Number(ex.price) === r.price ? "same" : "₹" + ex.price + " → ₹" + r.price; }
     else { tag.className = "mi-tag new"; tag.textContent = "new"; }
     c1.appendChild(tag);
+    const cH = td(); const hp = document.createElement("input"); hp.type = "number"; hp.min = "0"; hp.step = "0.5"; hp.value = r.half || ""; hp.placeholder = "—"; hp.setAttribute("aria-label", "Half rate");
+    hp.oninput = () => { MI.rows[i].half = hp.value; }; cH.appendChild(hp);
     const c2 = td(); const pr = document.createElement("input"); pr.type = "number"; pr.min = "0"; pr.step = "0.5"; pr.value = r.price; pr.setAttribute("aria-label", "Rate");
     pr.oninput = () => { MI.rows[i].price = pr.value; }; c2.appendChild(pr);
     const c3 = td(); const ct = document.createElement("select"); ct.setAttribute("aria-label", "Category");
@@ -5524,7 +5740,9 @@ function miRender() {
     const c4 = td(); const vg = document.createElement("select"); vg.setAttribute("aria-label", "Veg");
     [["v", "🟢 Veg"], ["nv", "🔴 Non-veg"]].forEach(([v, l]) => { const o = document.createElement("option"); o.value = v; o.textContent = l; if ((v === "v") === (r.veg !== false)) o.selected = true; vg.appendChild(o); });
     vg.onchange = () => { MI.rows[i].veg = vg.value === "v"; }; c4.appendChild(vg);
-    [c0, c1, c2, c3, c4].forEach(c => tr.appendChild(c));
+    const cG = td(); const gp = document.createElement("input"); gp.type = "text"; gp.maxLength = 30; gp.value = r.grp || ""; gp.placeholder = "jaise Starters"; gp.setAttribute("list", "mxGrpList"); gp.setAttribute("aria-label", "Food category");
+    gp.oninput = () => { MI.rows[i].grp = gp.value; }; cG.appendChild(gp);
+    [c0, c1, cH, c2, c3, cG, c4].forEach(c => tr.appendChild(c));
     tb.appendChild(tr);
   });
   document.getElementById("miReview").style.display = "block";
@@ -5534,7 +5752,7 @@ function miCount() {
   const on = MI.rows.filter(r => r.on).length;
   document.getElementById("miCount").textContent = on + " / " + MI.rows.length + " items select kiye";
 }
-function miAddRow() { MI.rows.unshift({ name: "", price: 0, cat: "🍛 Food", veg: true, on: true }); miRender(); }
+function miAddRow() { MI.rows.unshift({ name: "", price: 0, half: 0, grp: "", cat: "🍛 Food", veg: true, on: true }); miRender(); }
 function miToggleAll() { const all = MI.rows.every(r => r.on); MI.rows.forEach(r => { r.on = !all; }); miRender(); }
 function miNewId(i) { return "m" + Date.now().toString(36) + i.toString(36); }
 async function miSave() {
@@ -5544,26 +5762,29 @@ async function miSave() {
   if (!picked.length) { miMsg("Koi valid item select nahi hai (naam + rate dono chahiye).", "bad"); return; }
   if (bad > 0 && !confirm(bad + " row(s) me naam ya rate khaali hai — unhe chhod ke save karein?")) return;
   const mode = (document.querySelector('input[name="miMode"]:checked') || {}).value || "merge";
+  if (MI.loaded && mxDirty() && !confirm("Upar 'Abhi ka menu' me aapke kuch badlaav save nahi hue hain — upload save karne se wo hat jayenge. Aage badhein?")) return;
+  const extra = r => { const x = {}; if (r.half > 0) x.half = r.half; if (r.grp) x.grp = r.grp; if (r.where) x.where = r.where; return x; };
   let next;
   if (mode === "replace") {
     if (!confirm("Poora purana menu (" + MI.current.length + " items) hata kar sirf ye " + picked.length + " items rakhne hain?\nPurane menu ka backup file download ho jayega.")) return;
     if (MI.current.length) dmDownload("menu-backup-" + MI.key + "-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(MI.current, null, 2), "application/json");
-    next = picked.map((r, i) => ({ id: miNewId(i), cat: r.cat, name: r.name, price: r.price, sub: miSubFor(r.cat, r.name), active: true, veg: r.veg }));
+    next = picked.map((r, i) => ({ id: miNewId(i), cat: r.cat, name: r.name, price: r.price, sub: miSubFor(r.cat, r.name), active: true, veg: r.veg, ...extra(r) }));
   } else {
     next = MI.current.map(m => ({ ...m }));
     const byName = {};
     next.forEach((m, i) => { if (m && m.name) byName[String(m.name).toLowerCase()] = i; });
     picked.forEach((r, i) => {
       const at = byName[r.name.toLowerCase()];
-      if (at !== undefined) next[at] = { ...next[at], price: r.price, cat: r.cat, veg: r.veg, active: true, sub: next[at].sub || miSubFor(r.cat, r.name) };
-      else { next.push({ id: miNewId(i), cat: r.cat, name: r.name, price: r.price, sub: miSubFor(r.cat, r.name), active: true, veg: r.veg }); byName[r.name.toLowerCase()] = next.length - 1; }
+      if (at !== undefined) { const o = { ...next[at], price: r.price, cat: r.cat, veg: r.veg, active: true, sub: next[at].sub || miSubFor(r.cat, r.name), ...extra(r) }; if (o.half && o.half >= o.price) delete o.half; next[at] = o; }
+      else { next.push({ id: miNewId(i), cat: r.cat, name: r.name, price: r.price, sub: miSubFor(r.cat, r.name), active: true, veg: r.veg, ...extra(r) }); byName[r.name.toLowerCase()] = next.length - 1; }
     });
   }
   if (next.length > MI_MAX_ROWS) { miMsg("Menu me " + MI_MAX_ROWS + " se zyada items nahi ho sakte (abhi " + next.length + ").", "bad"); return; }
   miBusy("⏳ Save ho raha hai…");
   try {
-    await window._db.collection("hotels").doc(MI.key).collection("data").doc("menu").set({ value: next, ts: Date.now() });
-    MI.current = next;
+    const ts = Date.now();
+    await window._db.collection("hotels").doc(MI.key).collection("data").doc("menu").set({ value: next, ts });
+    MI.current = next; MI.ts = ts; mxReset();
     miBusy("");
     miMsg("✅ " + MI.hotel + " ka menu save ho gaya — " + next.length + " items. Hotel ke app me agli baar kholte hi dikhega.", "ok");
     document.getElementById("miReview").style.display = "none";
