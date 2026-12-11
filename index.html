@@ -2989,14 +2989,43 @@ function maskAadhaarNumberInImage(dataUrl) {
 //                              to the unmasked original.
 // v5.44 "unmasked": the number is still blacked out exactly like "masked"
 // (that masked photo is what the booking, the cloud and other devices get).
-// On an Owner/Manager device the full card photo is ALSO kept aside and used
-// only for the KYC copy saved on that device / its local folder.
+// The full card photo is ALSO kept aside (in memory) and used only for the
+// KYC copy saved on an Owner/Manager device / its local folder. From any
+// other device (check-in tablet, Receptionist) it travels only ENCRYPTED
+// with the Owner/Manager devices' own keys (KycKey) — the cloud can't read it.
 function aadhaarPolicyNow() {
   const p = (CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy) || "none";
   return p === "unmasked" ? "masked" : p;
 }
 function keepFullAadhaar() {
-  return !!(CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy === "unmasked" && CURRENT_USER && (CURRENT_USER.role === "Owner" || CURRENT_USER.role === "Manager"));
+  return !!(CURRENT_PROFILE && CURRENT_PROFILE.aadhaarPhotoPolicy === "unmasked" && CURRENT_USER);
+}
+const isKycBoss = () => !!(CURRENT_USER && (CURRENT_USER.role === "Owner" || CURRENT_USER.role === "Manager"));
+// v5.44.6: sideways ID photos. Turn an image by quarter turns clockwise,
+// and move number boxes (0-1 coordinates) the same way.
+async function rotateDataUrl(url, turns) {
+  turns = ((turns % 4) + 4) % 4;
+  if (!url || !turns) return url;
+  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+  const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement("canvas");
+  c.width = turns % 2 ? h : w; c.height = turns % 2 ? w : h;
+  const x = c.getContext("2d"); x.translate(c.width / 2, c.height / 2); x.rotate(turns * Math.PI / 2); x.drawImage(im, -w / 2, -h / 2);
+  return c.toDataURL("image/jpeg", 0.9);
+}
+function rotateBoxesCW(boxes, turns) {
+  turns = ((turns % 4) + 4) % 4;
+  let out = boxes || [];
+  for (let t = 0; t < turns; t++) out = out.map(b => ({ x: 1 - (b.y + b.h), y: b.x, w: b.h, h: b.w }));
+  return out;
+}
+// The Aadhaar number sits along the bottom of both sides of the card. If the
+// number box comes back standing upright, the card was photographed sideways:
+// turn it so the number ends up at the bottom (box on the left → turn
+// anticlockwise, on the right → clockwise). Upright photos are left alone.
+function idTurnsFromBoxes(boxes) {
+  const b = (boxes || []).slice().sort((p, q) => q.w * q.h - p.w * p.h)[0];
+  if (!b || !(b.h > b.w * 1.5)) return 0;
+  return (b.x + b.w / 2) < 0.5 ? 3 : 1;
 }
 async function applyAadhaarPhotoPolicy(dataUrl, isAadhaarDoc, numberBoxes) {
   if (!isAadhaarDoc) return dataUrl;
@@ -7581,7 +7610,8 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
         const fb = numberBoxes
           .filter(b => b && Number.isFinite(Number(b.x)) && Number(b.w) > 0 && Number(b.h) > 0)
           .map(b => ({ x: Number(b.x), y: Number(b.y), w: Number(b.w), h: Number(b.h) }));
-        setRedact({ dataUrl: photo, side, memberId: member._id, boxes: fb, draft: null });
+        const turns = idTurnsFromBoxes(fb);
+        setRedact({ dataUrl: await rotateDataUrl(photo, turns), side, memberId: member._id, boxes: rotateBoxesCW(fb, turns), draft: null, turns });
       }
       const famStored = isAadhaarDoc ? null : photo;
       const famField = side === "front" ? "photoFront" : "photoBack";
@@ -7804,6 +7834,9 @@ Return one box for EVERY place the 12-digit number appears, in normalized 0-1 co
     } else {
       (redact.side === "f" ? setPhotoF : setPhotoB)(out);
     }
+    // "Unmasked" setting: the full photo kept for this device's KYC copy gets the same turn
+    const fk = redact.memberId ? "fam:" + redact.memberId + ":" + redact.side : redact.side;
+    if (redact.turns && fullIdRef.current[fk]) fullIdRef.current[fk] = await rotateDataUrl(fullIdRef.current[fk], redact.turns);
     setRedact(null);
     setScanMsg("🔒 Photo saved with the number hidden.");
   };
@@ -8353,7 +8386,8 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
           const boxes = numberBoxes
             .filter(b => b && Number.isFinite(Number(b.x)) && Number(b.w) > 0 && Number(b.h) > 0)
             .map(b => ({ x: Number(b.x), y: Number(b.y), w: Number(b.w), h: Number(b.h) }));
-          setRedact({ dataUrl: photo, side, memberId: null, boxes, draft: null });
+          const turns = idTurnsFromBoxes(boxes);
+          setRedact({ dataUrl: await rotateDataUrl(photo, turns), side, memberId: null, boxes: rotateBoxesCW(boxes, turns), draft: null, turns });
           msg += " 👉 Now draw a box over the Aadhaar number to save the photo.";
         }
       } else {
@@ -8403,10 +8437,16 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     setKBusy(true);
     try {
       const id = "K" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
+      // "Unmasked" setting: full ID photos go along LOCKED (only an Owner/Manager device can open them)
+      let encSlots = [];
+      if (keepFullAadhaar() && form.docType === "Aadhaar Card") {
+        const fr = fullIdRef.current;
+        encSlots = await KycKey.sendSlots(id, kycSlotMap({ f: photoF ? fr.f : null, b: photoB ? fr.b : null, fam: family.map(m => ({ f: m.photoFront ? fr["fam:" + m._id + ":front"] : null, b: m.photoBack ? fr["fam:" + m._id + ":back"] : null })) }));
+      }
       const fam = [];
       for (const m of family) fam.push({ name: m.name, idNumber: m.idNumber, dob: m.dob, gender: m.gender, relation: m.relation, address: m.address || "", photoFront: await kioskShrink(m.photoFront, 700), photoBack: await kioskShrink(m.photoBack, 700) });
       const f = {}; ["name", "mobile", "docType", "aadhaar", "address", "dob", "gender", "fatherName", "adults", "children", "purpose", "isForeigner", "nationality", "visaNumber", "visaType", "arrivalDateIndia"].forEach(k => { f[k] = form[k]; });
-      await Kiosk.submitCheckin({ id, at: Date.now(), form: f, photoF: await kioskShrink(photoF, 900), photoB: await kioskShrink(photoB, 900), guestPhoto: guestPhoto || null, family: fam, signature: await kioskShrink(signature, 600), consent: true });
+      await Kiosk.submitCheckin({ id, at: Date.now(), ...(encSlots.length ? { enc: encSlots } : {}), form: f, photoF: await kioskShrink(photoF, 900), photoB: await kioskShrink(photoB, 900), guestPhoto: guestPhoto || null, family: fam, signature: await kioskShrink(signature, 600), consent: true });
       AuditLog.add("KIOSK_CHECKIN_SENT", id + " · " + form.name);
       setDone(true);
       setTimeout(() => { setDone(false); onKioskDone && onKioskDone(); }, 7000);
@@ -8490,6 +8530,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       ...(driverInfo ? { driver: driverInfo } : {}),
       _resId: prefill?.id || null,
       _kioskId: kReq ? kReq.id : null,
+      _kenc: kReq && Array.isArray(kReq.enc) && kReq.enc.length ? { ns: kReq.id, slots: kReq.enc } : null,
       _extraRooms: extras.map(x => ({ roomId: x.roomId, roomTotal: Math.round(Number(x.rate) * n), adults: String(Math.max(1, parseInt(x.adults, 10) || 1)) }))
     });
     setDone(true);
@@ -9030,7 +9071,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     style: { padding: "12px 16px", background: "#111", color: "#fff", fontSize: 13, lineHeight: 1.5 }
   }, /*#__PURE__*/React.createElement("b", null, "Hide Aadhaar number"), /*#__PURE__*/React.createElement("div", {
     style: { color: "#bbb", marginTop: 2 }
-  }, "Drag your finger to draw a box over the number. If the number appears in more than one place, draw a box over each.")),
+  }, "Drag your finger to draw a box over the number. If the number appears in more than one place, draw a box over each. If the card is sideways, tap ↻ Rotate.")),
     /*#__PURE__*/React.createElement("div", {
     style: { flex: 1, position: "relative", overflow: "auto", display: "flex", alignItems: "center", justifyContent: "center" }
   }, /*#__PURE__*/React.createElement("div", {
@@ -9055,7 +9096,11 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
   }, /*#__PURE__*/React.createElement("button", {
     onClick: () => setRedact(r => r ? { ...r, boxes: [], draft: null } : r),
     style: { flex: 1, padding: "12px", borderRadius: 10, border: "1px solid #555", background: "transparent", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }
-  }, "↺ Clear boxes"), /*#__PURE__*/React.createElement("button", {
+  }, "↺ Clear boxes"), React.createElement("button", {
+    "data-t": "redact-rotate",
+    onClick: async () => { const r = redact; if (!r) return; const d = await rotateDataUrl(r.dataUrl, 1); setRedact(x => x === r ? { ...r, dataUrl: d, boxes: rotateBoxesCW(r.boxes, 1), draft: null, turns: ((r.turns || 0) + 1) % 4 } : x); },
+    style: { flex: 0.8, padding: "12px", borderRadius: 10, border: "1px solid #555", background: "transparent", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }
+  }, "↻ Rotate"), /*#__PURE__*/React.createElement("button", {
     onClick: () => { setRedact(null); setScanMsg("🔒 Photo not saved — the details have been filled in."); },
     style: { flex: 1, padding: "12px", borderRadius: 10, border: "1px solid #555", background: "transparent", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }
   }, "Don't keep the photo"), /*#__PURE__*/React.createElement("button", {
@@ -9948,7 +9993,7 @@ function ProfileEditModal({
   }, React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: aadhaarPhotoPolicy === "unmasked" ? "#b91c1c" : "var(--muted)" } }, "Unmasked (this device only)"), React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 2 } }, "Masked as usual; the KYC copy saved on the Owner/Manager computer has the full photo"))), aadhaarPhotoPolicy === "unmasked" && React.createElement("div", {
     role: "alert", "data-t": "policy-unmasked-warn",
     style: { fontSize: 10.5, color: "#991b1b", marginTop: 6, background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 8, padding: "8px 10px", lineHeight: 1.5 }
-  }, "⚠️ Legal warning: UIDAI rules require the first 8 digits of the Aadhaar number to be hidden on any copy you keep. Keeping full Aadhaar photos can lead to penalties under the Aadhaar Act (sections 29 and 37). The hotel takes full responsibility for this choice.", React.createElement("br"), "How it works: the number is still blacked out on every device, just like Masked — the booking, the cloud and other devices only ever get the masked photo. Only for check-ins done on an Owner/Manager device, the KYC copy saved on that computer and its local folder uses the full (unmasked) card photo. Check-ins from Receptionist or the check-in tablet stay masked, because they reach this computer through the cloud."), aadhaarPhotoPolicy === "masked" && /*#__PURE__*/React.createElement("div", {
+  }, "⚠️ Legal warning: UIDAI rules require the first 8 digits of the Aadhaar number to be hidden on any copy you keep. Keeping full Aadhaar photos can lead to penalties under the Aadhaar Act (sections 29 and 37). The hotel takes full responsibility for this choice.", React.createElement("br"), "How it works: the number is still blacked out on every device, just like Masked — the booking and other devices only get the masked photo. The KYC copy saved on an Owner/Manager computer and its local folder gets the full card photo. From the check-in tablet or a Receptionist device the full photo travels LOCKED (encrypted) — the cloud can't read it, only an Owner/Manager device can open it. Open the app once on each Owner/Manager computer after choosing this, so that computer gets its key."), aadhaarPhotoPolicy === "masked" && /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 10, color: "#b45309", marginTop: 6, background: "#fffbeb", borderRadius: 8, padding: "8px 10px" }
   }, "⚠️ Masking is best-effort — if the card photo is tilted or cropped, the number may be missed. UIDAI prohibits storing photocopies, so 'Don't save' is the safest option."), /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 10, color: "var(--muted)", marginTop: 6 }
@@ -14777,11 +14822,12 @@ async function buildKycImage(b, inAt) {
   const P0 = CURRENT_PROFILE || {};
   const ids = [];
   const pf = await kycLoad(b.photoFront), pb = await kycLoad(b.photoBack);
-  if (pf || pb) ids.push({ label: b.name + " (guest)", f: pf, b: pb, guest: true });
-  for (const m of (b.family || [])) {
+  if (pf || pb) ids.push({ label: b.name + " (guest)", f: pf, b: pb, guest: true, key: "" });
+  for (const [mi, m] of (b.family || []).entries()) {
     const f = await kycLoad(m.photoFront), bk = await kycLoad(m.photoBack);
-    if (f || bk) ids.push({ label: (m.name || "Member") + (m.relation ? " (" + m.relation + ")" : ""), f, b: bk });
+    if (f || bk) ids.push({ label: (m.name || "Member") + (m.relation ? " (" + m.relation + ")" : ""), f, b: bk, key: "m" + mi });
   }
+  const slots = []; // where each ID photo sits (so a full photo can be put in later)
   const sig = await kycLoad(b.signature);
   const gp = await kycLoad(b.guestPhoto); // v5.42 guest's own photo
   const lines = [
@@ -14843,6 +14889,7 @@ async function buildKycImage(b, inAt) {
   const idRow = r => {
     x.font = "bold 14px Arial"; x.fillStyle = "#111"; x.fillText(String(r.label).slice(0, 50) + " · ID front", P, y + 16); x.fillText("ID back", P * 2 + half, y + 16);
     fit(r.f, P, y + 24, half, idH); fit(r.b, P * 2 + half, y + 24, half, idH);
+    slots.push({ k: r.key + "f", x: P, y: y + 24, w: half, h: idH }, { k: r.key + "b", x: P * 2 + half, y: y + 24, w: half, h: idH });
     y += rowH + 6;
   };
   // v5.44.5 order: main guest's ID → main guest's signatures → family IDs
@@ -14859,7 +14906,7 @@ async function buildKycImage(b, inAt) {
   y += 22 + sigH + 22;
   ids.filter(r => !r.guest).forEach(idRow);
   x.font = "12px Arial"; x.fillStyle = "#666"; x.fillText("Made by AtithiBook on " + kycFmt(Date.now()), P, H - 16);
-  return { img: kycEncode(c), w: W, h: H, outBox, outLine };
+  return { img: kycEncode(c), w: W, h: H, outBox, outLine, slots };
 }
 // write the check-out time and/or the check-out signature into the saved
 // image (old call form: addCheckoutToKyc(rec, sigUrl, at))
@@ -14888,6 +14935,122 @@ async function addCheckoutToKyc(rec, a, b) {
   return kycEncode(c);
 }
 // Owner / Manager device: local copies (IndexedDB) + Vault folder
+// ── v5.44.7 KycKey: end-to-end encryption for full (unmasked) ID photos ──
+// Every Owner/Manager device makes its own key pair. The private key never
+// leaves that device (stored non-exportable in its IndexedDB); the public
+// key is listed in the cloud doc "kyc_keys". A tablet / Receptionist device
+// encrypts a full photo with a fresh AES key, and locks that AES key with
+// each listed public key. The cloud only ever holds the locked data — only
+// an Owner/Manager device can open it.
+const KycKey = {
+  DOC: "kyc_keys",
+  _idb: null,
+  _open() {
+    if (this._idb) return this._idb;
+    this._idb = new Promise((res, rej) => { if (!window.indexedDB) return rej(new Error("IndexedDB not available")); const r = indexedDB.open("atithibook_kyckey", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    return this._idb;
+  },
+  async _get() { const db = await this._open(); return new Promise(res => { const q = db.transaction("k").objectStore("k").get("me"); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); },
+  async _put(v) { const db = await this._open(); return new Promise((res, rej) => { const t = db.transaction("k", "readwrite"); t.objectStore("k").put(v, "me"); t.oncomplete = () => res(true); t.onerror = () => rej(t.error); }); },
+  _b64(buf) { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); },
+  _unb64(b) { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; },
+  async mine(create) {
+    let k = await this._get().catch(() => null);
+    if (!k && create) {
+      const kp = await crypto.subtle.generateKey({ name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, false, ["encrypt", "decrypt"]);
+      const jwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+      k = { id: "D" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), priv: kp.privateKey, jwk };
+      await this._put(k);
+    }
+    return k;
+  },
+  // Owner/Manager device: make sure this device can open full photos
+  async publish() {
+    if (!isKycBoss() || !window.crypto || !crypto.subtle) return false;
+    const k = await this.mine(true);
+    const list = await Kiosk.read(this.DOC, []);
+    if (Array.isArray(list) && list.some(x => x && x.id === k.id)) return true;
+    const by = (CURRENT_USER && (CURRENT_USER.name || CURRENT_USER.u)) || "";
+    await Kiosk.txList(this.DOC, l => l.filter(x => x && x.id !== k.id).concat([{ id: k.id, jwk: k.jwk, at: Date.now(), by, role: CURRENT_USER.role }]).slice(-8));
+    return true;
+  },
+  async seal(dataUrl) {
+    if (!dataUrl || !window.crypto || !crypto.subtle) return null;
+    const keys = (await Kiosk.read(this.DOC, [])) || [];
+    if (!Array.isArray(keys) || !keys.length) return null;
+    const aes = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+    const raw = await crypto.subtle.exportKey("raw", aes);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, new TextEncoder().encode(dataUrl));
+    const locks = [];
+    for (const k of keys) {
+      try { const pub = await crypto.subtle.importKey("jwk", k.jwk, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]); locks.push({ id: k.id, wk: this._b64(await crypto.subtle.encrypt({ name: "RSA-OAEP" }, pub, raw)) }); } catch (e) {}
+    }
+    if (!locks.length) return null;
+    return { v: 1, iv: this._b64(iv), ct: this._b64(ct), keys: locks };
+  },
+  async unseal(sealed) {
+    if (!sealed || !sealed.keys) return null;
+    const k = await this.mine(false); if (!k) return null;
+    const lock = sealed.keys.find(x => x.id === k.id); if (!lock) return null;
+    try {
+      const raw = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, k.priv, this._unb64(lock.wk));
+      const aes = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"]);
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: this._unb64(sealed.iv) }, aes, this._unb64(sealed.ct));
+      return new TextDecoder().decode(pt);
+    } catch (e) { return null; }
+  },
+  // one cloud doc per photo (keeps each far below Firestore's 1 MiB)
+  slotDoc: (ns, slot) => "kenc_" + String(ns).replace(/[^A-Za-z0-9_-]/g, "") + "_" + slot,
+  async _write(k, v) {
+    const ref = WS._ref(k);
+    if (ref) await ref.set({ value: v, ts: Date.now() }); // cloud only — not kept in this device's storage
+    else throw new Error("offline");
+  },
+  // map {slot: dataUrl} → encrypted docs; returns the slots that were sent
+  async sendSlots(ns, map) {
+    const sent = [];
+    for (const slot of Object.keys(map || {})) {
+      if (!map[slot]) continue;
+      try { const small = await kioskShrink(map[slot], 1000); const sl = await this.seal(small); if (!sl) continue; await this._write(this.slotDoc(ns, slot), { s: sl, at: Date.now() }); sent.push(slot); } catch (e) { console.warn("KYC full photo send:", e.message); }
+    }
+    return sent;
+  },
+  async takeSlots(ns, slots) {
+    const out = {};
+    for (const slot of slots || []) {
+      try { const ref = WS._ref(this.slotDoc(ns, slot)); if (!ref) continue; const sn = await ref.get(); const v = sn.exists ? (sn.data() || {}).value : null; if (v && v.s) { const d = await this.unseal(v.s); if (d) out[slot] = d; } } catch (e) {}
+    }
+    return out;
+  },
+  async clearSlots(ns, slots) { for (const slot of slots || []) { try { await this._write(this.slotDoc(ns, slot), { cleared: true, at: Date.now() }); } catch (e) {} } }
+};
+// {f, b, fam:[{f,b}]} → {f, b, m0f, m0b, …} (the KYC copy's ID boxes)
+function kycSlotMap(full) {
+  const m = {};
+  if (!full) return m;
+  if (full.f) m.f = full.f; if (full.b) m.b = full.b;
+  (full.fam || []).forEach((x, i) => { if (x && x.f) m["m" + i + "f"] = x.f; if (x && x.b) m["m" + i + "b"] = x.b; });
+  return m;
+}
+// put full photos into the ID boxes of a (masked) KYC copy
+async function kycPaintFull(rec, map) {
+  const ks = Object.keys(map || {}).filter(k => map[k]);
+  if (!rec || !rec.slots || !ks.length) return null;
+  const base = await kycLoad(rec.img); if (!base) return null;
+  const c = document.createElement("canvas"); c.width = base.width; c.height = base.height;
+  const x = c.getContext("2d"); x.drawImage(base, 0, 0);
+  let n = 0;
+  for (const sl of rec.slots) {
+    if (!map[sl.k]) continue;
+    const img = await kycLoad(map[sl.k]); if (!img) continue;
+    x.fillStyle = "#fff"; x.fillRect(sl.x + 1, sl.y + 1, sl.w - 2, sl.h - 2);
+    const s = Math.min(sl.w / img.width, sl.h / img.height), w = img.width * s, h = img.height * s;
+    x.filter = "grayscale(1)"; x.drawImage(img, sl.x + (sl.w - w) / 2, sl.y + (sl.h - h) / 2, w, h); x.filter = "none";
+    n++;
+  }
+  return n ? kycEncode(c) : null;
+}
 const KycLocal = {
   _db: null,
   open() {
@@ -14924,7 +15087,14 @@ const KycLocal = {
         const rec = await Kiosk.getKyc(e.bid);
         if (rec) {
           const have = await this.get(e.bid).catch(() => null);
-          if (!have || (have.v || 0) < rec.v) { await this.put(e.bid, rec); await this.toFolder(rec); n++; }
+          let r2 = rec;
+          if (rec.enc && rec.enc.slots && rec.enc.slots.length) {
+            const { enc, ...plain } = rec; r2 = plain;
+            const opened = await KycKey.takeSlots(enc.ns, enc.slots);
+            const img = await kycPaintFull(plain, opened);
+            if (img) { r2 = { ...plain, img, full: true }; KycKey.clearSlots(enc.ns, Object.keys(opened)); }
+          }
+          if (!have || (have.v || 0) < r2.v) { await this.put(e.bid, r2); await this.toFolder(r2); n++; }
           await Kiosk.clearKyc(e.bid, by);
         }
         await Kiosk.putIndex({ bid: e.bid, img: "local" });
@@ -14951,27 +15121,42 @@ const KycLocal = {
   }
 };
 // staff device: make / store the KYC copy right after the check-in
-async function saveKycForBooking(b, full) {
+// full: {f, b, fam} full photos taken on THIS device ("Unmasked" setting)
+// kenc: {ns, slots} full photos a check-in tablet sent encrypted
+async function saveKycForBooking(b, full, kenc) {
   try {
     const at = Date.now();
-    const boss = CURRENT_USER && (CURRENT_USER.role === "Owner" || CURRENT_USER.role === "Manager");
-    // "Unmasked" setting: the copy kept on THIS Owner/Manager device uses the
-    // full card photos; anything that may go to the cloud stays masked.
-    let src = b;
-    if (boss && full && keepFullAadhaar()) {
-      src = { ...b, photoFront: full.f || b.photoFront, photoBack: full.b || b.photoBack,
-        family: (b.family || []).map((m, i) => { const ff = (full.fam || [])[i] || {}; return { ...m, photoFront: ff.f || m.photoFront, photoBack: ff.b || m.photoBack }; }) };
-    }
-    let k = await buildKycImage(src, at);
+    const boss = isKycBoss();
+    const unm = keepFullAadhaar();
+    // the cloud copy is always built from the masked photos
+    const k = await buildKycImage(b, at);
     const rec = { bid: b.id, name: b.name, room: b.roomId, in: at, out: null, v: 1, ...k };
     let local = false;
-    if (boss) { try { await KycLocal.put(b.id, rec); await KycLocal.toFolder(rec); local = true; } catch (e) {} }
+    if (boss) {
+      // "Unmasked": the copy kept on THIS Owner/Manager device gets the full photos
+      let localRec = rec;
+      if (unm) {
+        const map = kycSlotMap(full);
+        let opened = {};
+        if (kenc && kenc.ns && kenc.slots && kenc.slots.length) opened = await KycKey.takeSlots(kenc.ns, kenc.slots.filter(sl => !map[sl]));
+        const img = await kycPaintFull(rec, { ...opened, ...map });
+        if (img) localRec = { ...rec, img, full: true };
+        if (Object.keys(opened).length) KycKey.clearSlots(kenc.ns, Object.keys(opened));
+      }
+      try { await KycLocal.put(b.id, localRec); await KycLocal.toFolder(localRec); local = true; } catch (e) {}
+    }
     // Owner/Manager device: never goes to the cloud; other devices: waits there until one saves it
     if (local) await Kiosk.putIndex({ bid: b.id, name: b.name, room: b.roomId, in: at, out: null, v: 1, img: "local" });
     else {
-      // couldn't keep it locally → it travels through the cloud, so it must be the masked one
-      const cloudRec = src === b ? rec : { ...rec, ...(await buildKycImage(b, at)) };
-      await Kiosk.sendKyc(cloudRec);
+      // travels through the cloud: masked copy + (Unmasked setting) the full
+      // photos locked so that only an Owner/Manager device can open them
+      let enc = null;
+      if (unm) {
+        const sent = await KycKey.sendSlots(b.id, kycSlotMap(full));
+        if (sent.length) enc = { ns: b.id, slots: sent };
+        else if (kenc && kenc.ns && kenc.slots && kenc.slots.length) enc = kenc; // tablet's locked photos, passed on
+      }
+      await Kiosk.sendKyc(enc ? { ...rec, enc } : rec);
     }
     AuditLog.add("KYC_SAVED", b.id + " · " + Math.round(k.img.length * 0.75 / 1024) + " KB");
     return rec;
@@ -17304,6 +17489,7 @@ function App() {
       _photoB,
       _guestPhoto,
       _fullIds,
+      _kenc,
       _resId,
       _extraRooms,
       _kioskId,
@@ -17379,7 +17565,7 @@ function App() {
     // written by saveKycForBooking below) — no separate ID photos / JSON.
     // one small masked KYC copy for every stay (kept on the Owner/Manager device)
     if (_kioskId) Kiosk.finish(_kioskId).catch(e => console.warn("kiosk finish:", e.message));
-    saveKycForBooking(nb, _fullIds);
+    saveKycForBooking(nb, _fullIds, _kenc);
     setCIR(null);
     setResPrefill(null);
   };
@@ -17584,6 +17770,13 @@ function App() {
     const t0 = setTimeout(run, 4000), iv = setInterval(run, 180000);
     return () => { clearTimeout(t0); clearInterval(iv); };
   }, [user && user.u, enabledFeatures]);
+  // "Unmasked" setting: an Owner/Manager device lists its own key so check-in
+  // tablets / Receptionist devices can send it full ID photos, locked
+  useEffect(() => {
+    if (!user || (user.role !== "Owner" && user.role !== "Manager") || !profile || profile.aadhaarPhotoPolicy !== "unmasked") return;
+    const t = setTimeout(() => { CURRENT_USER = user; KycKey.publish().catch(e => console.warn("KYC key:", e.message)); }, 2500);
+    return () => clearTimeout(t);
+  }, [user && user.u, user && user.role, profile && profile.aadhaarPhotoPolicy]);
   useEffect(() => {
     const m = profile && profile.tableMeta, out = {};
     if (m && typeof m === "object") Object.keys(m).forEach(k => { if (m[k] && m[k].t) out[k] = String(m[k].t).replace(/[<>]/g, "").slice(0, 14); });
