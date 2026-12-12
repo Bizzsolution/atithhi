@@ -2790,16 +2790,23 @@ function kotNotify(res) {
 // GST for a walk-in restaurant bill: same "restaurant" rule the room bill
 // uses (5% at non-specified premises, 18% where any room tariff > ₹7,500),
 // inclusive/exclusive per the hotel's profile setting.
-function calcRestaurantBill(items) {
+// disc (v5.45, optional): { type: "amt" | "pct", v } — taken off the items
+// total BEFORE GST is worked out (GST is charged on the discounted value)
+function calcRestaurantBill(items, disc) {
   const specified = isSpecifiedPremises(CURRENT_ROOMS);
   const overrides = (CURRENT_PROFILE && CURRENT_PROFILE.gstOverrides) || null;
   const rule = resolveGSTRule("restaurant", { nightlyRate: 0, specifiedPremises: specified }, localDateStr(), overrides);
   const inclusive = (CURRENT_PROFILE && CURRENT_PROFILE.gstMode) === "inclusive";
-  const amtRaw = (items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+  const gross = (items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+  const dv = disc ? Math.max(0, Number(disc.v) || 0) : 0;
+  const discount = !dv ? 0 : Math.min(gross, Math.round(disc.type === "pct" ? gross * Math.min(dv, 100) / 100 : dv));
+  const amtRaw = gross - discount;
   const base = inclusive ? Math.round(amtRaw / (1 + rule.rate)) : amtRaw;
   const gst = inclusive ? Math.round(amtRaw - amtRaw / (1 + rule.rate)) : Math.round(amtRaw * rule.rate);
   const cs = splitCgstSgst(gst);
-  return { rate: rule.rate, sac: rule.sac, ruleId: rule.id, inclusive, taxable: base, gst, cgst: cs.cgst, sgst: cs.sgst, total: base + gst };
+  const out = { rate: rule.rate, sac: rule.sac, ruleId: rule.id, inclusive, taxable: base, gst, cgst: cs.cgst, sgst: cs.sgst, total: base + gst };
+  if (discount > 0) { out.gross = gross; out.discount = discount; out.discLabel = disc.type === "pct" ? Math.min(dv, 100) + "%" : ""; }
+  return out;
 }
 // Walk-in bills live in one document per day (hotels/<KEY>/data/
 // rbills_YYYY_MM_DD) — a month of a busy restaurant would exceed
@@ -2825,6 +2832,7 @@ const RestaurantBills = {
           return next;
         });
         try { localStorage.setItem("ab_" + k, JSON.stringify(all)); } catch (e) {}
+        StockOps.consume(bill.items, "Bill " + bill.id);
         return all;
       } catch (e) {
         console.warn("Restaurant bill transaction failed, saving via normal sync:", e.message);
@@ -2833,6 +2841,7 @@ const RestaurantBills = {
     const cur = await this.list(bill.date);
     const next = cur.concat([bill]);
     await WS.set(k, next);
+    StockOps.consume(bill.items, "Bill " + bill.id);
     return next;
   }
 };
@@ -2857,13 +2866,13 @@ function buildRestaurantBillHTML(bill) {
     "<div class=actbar><button class='actbtn p' onclick='window.print()'>🖨️ Print</button><button class='actbtn s' onclick='shareBill()'>📤 WhatsApp</button></div>" +
     "<div class=hd><div class=hn>" + escHtml(name) + "</div><div class=ad>" + escHtml(String(P.hotelAddr || "").replace(/\n/g, ", ")) + "</div>" +
     "<div class=ad>" + [P.hotelGstin ? "GSTIN: " + escHtml(P.hotelGstin) : "", P.hotelPhone ? "Ph: " + escHtml(P.hotelPhone) : ""].filter(Boolean).join(" · ") + "</div></div>" +
-    "<div class=tt><b>TAX INVOICE — RESTAURANT</b><span>Bill No: <b style='font-size:12px'>" + escHtml(bill.id) + "</b></span></div>" +
+    (bill.preview ? "<div class=tt><b>BILL (NOT PAID YET)</b><span>Preview — not a tax invoice</span></div>" : "<div class=tt><b>TAX INVOICE — RESTAURANT</b><span>Bill No: <b style='font-size:12px'>" + escHtml(bill.id) + "</b></span></div>") +
     "<div class=mt>Date: " + escHtml(fmtDate(bill.date)) + ", " + escHtml(fmtTime(bill.time)) + (bill.table ? " · Table " + escHtml(bill.table) : "") +
     (bill.cust ? "<br>Customer: " + escHtml(bill.cust) : "") + (bill.phone ? " · " + escHtml(bill.phone) : "") + "</div>" +
     "<table><tr><th>Item</th><th class=num>Qty</th><th class=num>Rate</th><th class=num>Amount</th></tr>" + rows + "</table>" +
-    "<div class=tot><div><span>Taxable value (SAC " + escHtml(bill.sac) + ")</span><b>₹" + escHtml(bill.taxable) + "</b></div>" +
+    "<div class=tot>" + (bill.discount > 0 ? "<div><span>Items total</span><b>₹" + escHtml(bill.gross) + "</b></div><div><span>Discount" + (bill.discLabel ? " (" + escHtml(bill.discLabel) + ")" : "") + "</span><b>− ₹" + escHtml(bill.discount) + "</b></div>" : "") + "<div><span>Taxable value (SAC " + escHtml(bill.sac) + ")</span><b>₹" + escHtml(bill.taxable) + "</b></div>" +
     "<div><span>CGST @ " + pct + "%</span><b>₹" + escHtml(bill.cgst) + "</b></div><div><span>SGST @ " + pct + "%</span><b>₹" + escHtml(bill.sgst) + "</b></div>" +
-    "<div class=g><span>Total</span><span>₹" + escHtml(bill.total) + "</span></div><div><span>Paid by</span><b>" + escHtml(bill.payMode) + "</b></div></div>" +
+    "<div class=g><span>Total</span><span>₹" + escHtml(bill.total) + "</span></div>" + (bill.preview ? "" : "<div><span>Paid by</span><b>" + escHtml(bill.payMode) + "</b></div>") + "</div>" +
     "<div class=ft>" + (bill.inclusive ? "Rates are inclusive of GST. " : "GST charged in addition to menu rates. ") + "Computer-generated invoice.<br>🙏 Dhanyavaad — phir padhariye!</div>" +
     "</div><script>function shareBill(){var t=" + jsonForScript(shareText) + ";if(navigator.share){navigator.share({title:'Bill',text:t}).catch(function(){})}else{window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank')}}<\/script></body></html>";
 }
@@ -3349,9 +3358,36 @@ const HotelAuth = {
 const CloudSync = {
   users(arr) { WS.set("users", arr).catch(() => {}); }, // fire-and-forget
   audit(logs) { WS.set("audit", logs).catch(() => {}); },
+  // v5.46 (#5): the staff list (logins + password hashes) straight from the
+  // cloud. {ok:true, users:[...]|null} — null = this hotel has no staff list
+  // yet; {ok:false} = couldn't reach the cloud (offline / slow).
+  async fetchUsers(ms) {
+    const ref = WS._ref("users");
+    if (!ref || !localStorage.getItem("ab_license_key")) return { ok: false };
+    try {
+      const snap = await Promise.race([ref.get({ source: "server" }), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms || 6000))]);
+      const v = snap.exists ? (snap.data() || {}).value : null;
+      return { ok: true, users: Array.isArray(v) && v.length ? v : null };
+    } catch (e) { return { ok: false, error: e.message }; }
+  },
+  // change ONE login in the cloud list (atomic — never overwrites others' changes)
+  async patchUser(un, patch) {
+    let out = await WS.txArray("users", cur => cur.map(x => x.u === un ? { ...x, ...patch } : x));
+    if (!out) { const cur = await this.freshUsers(); out = cur.map(x => x.u === un ? { ...x, ...patch } : x); if (out.length) await WS.set("users", out); }
+    else { try { localStorage.setItem("ab_users", JSON.stringify(out)); } catch (e) {} }
+    return out;
+  },
+  // latest list for a password change/reset (falls back to this device's copy offline)
+  async freshUsers() {
+    const c = await this.fetchUsers();
+    if (c.ok && c.users) { try { localStorage.setItem("ab_users", JSON.stringify(c.users)); } catch (e) {} return c.users; }
+    try { return JSON.parse(localStorage.getItem("ab_users") || "[]"); } catch (e) { return []; }
+  },
   async hydrateOnBoot() {
     try {
-      const [cloudUsers, cloudAudit] = await Promise.all([WS.get("users"), WS.get("audit")]);
+      // forceServer: the old local-first read never replaced a stale copy,
+      // so a password changed on another device kept failing here
+      const [cloudUsers, cloudAudit] = localStorage.getItem("ab_license_key") ? await Promise.all([WS.get("users", true), WS.get("audit")]) : [null, null];
       if (cloudUsers && Array.isArray(cloudUsers) && cloudUsers.length) {
         localStorage.setItem("ab_users", JSON.stringify(cloudUsers));
       }
@@ -4911,7 +4947,7 @@ function ChangePasswordScreen({
       setErr("Passwords do not match");
       return;
     }
-    const users = JSON.parse(localStorage.getItem("ab_users") || "[]");
+    const users = await CloudSync.freshUsers();
     const usr = users.find(x => x.u === user.u);
     // AUDIT-2 (F4): the current password is always verified. The old check
     // let "admin123" / "front123" through for ANY account.
@@ -5066,25 +5102,30 @@ function ForgotPasswordScreen({
   const [err, se] = useState("");
   const [ok, sok] = useState(false);
   const [busy, setBusy] = useState(false);
+  const ownerAcct = u.trim().toLowerCase() === "owner";
   // AUDIT-2 (F4): knowing the license key used to be enough to reset ANY
   // account — including the Owner — and the key is typed in front of
   // every staff member at setup. Reset now needs the key AND the hotel's
   // registered phone, checked SERVER-SIDE by /api/verify-access (the same
   // constant-time, rate-limited check that activates a device), so it
   // cannot be bypassed from this device's storage or devtools.
+  // v5.48: staff reset with username + the OWNER's (hotel's registered)
+  // phone — the license key of this device is used automatically. The
+  // Owner account still needs the license key too (the Owner's phone is on
+  // every bill, so the phone alone must not be enough to take over Owner).
   const verify = async () => {
     if (busy) return;
-    if (!u.trim() || !lk.trim() || !ph.trim()) {
+    if (!u.trim() || !ph.trim() || (ownerAcct && !lk.trim())) {
       se("Fill all fields");
       return;
     }
     const storedKey = (localStorage.getItem("ab_license_key") || "").trim().toUpperCase();
-    const typedKey = lk.trim().toUpperCase();
+    const typedKey = ownerAcct ? lk.trim().toUpperCase() : storedKey;
     if (!storedKey || typedKey !== storedKey) {
-      se("License key incorrect. Contact Vrindam Hospitality support.");
+      se(ownerAcct ? "License key incorrect. Contact Vrindam Hospitality support." : "This device is not set up for a hotel yet.");
       return;
     }
-    const users = JSON.parse(localStorage.getItem("ab_users") || "[]");
+    const users = await CloudSync.freshUsers();
     const found = users.find(x => x.u === u.trim());
     setBusy(true);
     se("");
@@ -5111,6 +5152,7 @@ function ForgotPasswordScreen({
         se("Username not found");
         return;
       }
+      if (found.role === "Owner" && !ownerAcct) { se("For the Owner account, also enter the license key."); return; }
       setStep(2);
     } catch (e) {
       se("Connection issue. Please check your internet and try again.");
@@ -5128,14 +5170,10 @@ function ForgotPasswordScreen({
       se("Passwords do not match");
       return;
     }
-    const users = JSON.parse(localStorage.getItem("ab_users") || "[]");
+    const users = await CloudSync.freshUsers();
+    if (!users.some(x => x.u === u.trim())) { se("No login named \"" + u.trim() + "\" was found for this hotel. Check the username (and that this device is online)."); return; }
     const hash = await SecUtils.hashPassword(np);
-    const updated = users.map(x => x.u === u.trim() ? {
-      ...x,
-      p: hash,
-      mustChange: false
-    } : x);
-    localStorage.setItem("ab_users", JSON.stringify(updated));CloudSync.users(updated);
+    await CloudSync.patchUser(u.trim(), { p: hash, mustChange: false });
     AuditLog.add("PASSWORD_RESET", u);
     sok(true);
     setTimeout(() => onBack(), 2000);
@@ -5221,8 +5259,9 @@ function ForgotPasswordScreen({
   }, "USERNAME"), /*#__PURE__*/React.createElement("input", {
     value: u,
     onChange: e => su(e.target.value),
+    "data-t": "fp-user",
     placeholder: "Enter your username"
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  })), ownerAcct && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 11,
       fontWeight: 600,
@@ -5230,8 +5269,9 @@ function ForgotPasswordScreen({
       display: "block",
       marginBottom: 5
     }
-  }, "LICENSE KEY (Verification)"), /*#__PURE__*/React.createElement("input", {
+  }, "LICENSE KEY (Owner account only)"), /*#__PURE__*/React.createElement("input", {
     value: lk,
+    "data-t": "fp-key",
     onChange: e => slk(e.target.value),
     placeholder: "ATITHI-XXXXXXXX"
   }), /*#__PURE__*/React.createElement("div", {
@@ -5248,12 +5288,13 @@ function ForgotPasswordScreen({
       display: "block",
       marginBottom: 5
     }
-  }, "REGISTERED PHONE NUMBER"), /*#__PURE__*/React.createElement("input", {
+  }, "OWNER'S PHONE NUMBER"), /*#__PURE__*/React.createElement("input", {
     value: ph,
+    "data-t": "fp-phone",
     onChange: e => sph(e.target.value),
     type: "tel",
     autoComplete: "off",
-    placeholder: "Number provided during hotel setup"
+    placeholder: "Hotel's registered (Owner) number"
   })), /*#__PURE__*/React.createElement("button", {
     className: "btn-p",
     onClick: verify,
@@ -5354,7 +5395,7 @@ function UpdatePasswordScreen({
       se("Passwords do not match");
       return;
     }
-    const users = JSON.parse(localStorage.getItem("ab_users") || "[]");
+    const users = await CloudSync.freshUsers();
     const found = users.find(x => x.u === user.u);
     const cur = found ? await SecUtils.verifyPassword(cp, found.p) : { ok: false };
     if (!cur.ok) {
@@ -5515,8 +5556,25 @@ function LoginScreen({
     try {
       // Brute force check
       const attempts = BruteForce.check();
-      // Init users with hashed passwords on first run
-      let users = JSON.parse(localStorage.getItem("ab_users") || "null");
+      // v5.46 (#5): always use the hotel's latest staff list from the cloud,
+      // so a password set/changed on another device works here too. (Before,
+      // a new device with no local list created the DEFAULT logins — and
+      // pushed them over the hotel's real ones in the cloud.)
+      let users = null;
+      try { users = JSON.parse(localStorage.getItem("ab_users") || "null"); } catch (e) { users = null; }
+      const localUsers = Array.isArray(users) ? users : null; // this device's own copy, before the cloud list replaces it
+      const cloud = await CloudSync.fetchUsers();
+      if (cloud.ok && cloud.users) {
+        users = cloud.users;
+        try { localStorage.setItem("ab_users", JSON.stringify(users)); } catch (e) { console.warn("Staff list save:", e.message); }
+      }
+      if (!users && !cloud.ok) {
+        se("This device needs the internet for its first login (to get your hotel's staff logins). Please connect and try again.");
+        sl(false);
+        return;
+      }
+      // Init users with hashed passwords on first run (brand-new hotel only:
+      // the cloud confirmed there is no staff list yet)
       if (!users) {
         users = await Promise.all(STAFF.map(async x => ({
           ...x,
@@ -5537,6 +5595,32 @@ function LoginScreen({
       const cand = users.find(x => x.u === u.trim());
       const pv = cand ? await SecUtils.verifyPassword(p, cand.p) : await SecUtils.burnPasswordWork(p);
       let found = pv.ok ? cand : null;
+      // v5.46.1 repair: an older app version on a NEW device pushed the
+      // DEFAULT logins over the hotel's real ones in the cloud. If the cloud
+      // still holds a default (must-change) entry for this user while THIS
+      // device has a real password the user just typed correctly, keep the
+      // real one and put it back in the cloud. Only a default entry is ever
+      // replaced — never a password someone changed.
+      if (!found && cand && cand.mustChange === true && localUsers) {
+        const mine = localUsers.find(x => x.u === cand.u);
+        // only the factory DEFAULT password counts as "bug-pushed" — never a
+        // password the Owner/admin set (even with "must change" ticked)
+        const def = STAFF.find(d => d.u === cand.u);
+        const isDefault = !!def && (await SecUtils.verifyPassword(def.p, cand.p)).ok;
+        if (isDefault && mine && mine.mustChange !== true && mine.p && mine.p !== cand.p) {
+          const lv = await SecUtils.verifyPassword(p, mine.p);
+          if (lv.ok) {
+            const fixed = { ...cand, p: mine.p, mustChange: false };
+            const repaired = await WS.txArray("users", cur => cur.map(x => x.u === cand.u && x.mustChange === true ? { ...x, p: mine.p, mustChange: false } : x));
+            users = (repaired && repaired.length ? repaired : users.map(x => x.u === cand.u ? fixed : x));
+            try { localStorage.setItem("ab_users", JSON.stringify(users)); } catch (e) {}
+            if (!repaired) CloudSync.users(users);
+            const now = users.find(x => x.u === cand.u);
+            found = now && now.p === mine.p ? now : null; // someone changed it meanwhile → normal rules
+            if (found) AuditLog.add("PASSWORD_RESTORED", cand.u + " — real password kept (cloud had the default one)");
+          }
+        }
+      }
       if (found && pv.upgrade) {
         // AUDIT-2 (F5): transparent upgrade of a legacy hash on a
         // successful login — the plaintext is only ever in memory here.
@@ -6326,7 +6410,7 @@ function DashboardView({
       height: "100%",
       paddingBottom: 20
     }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, hasFeature("stock") && user && (user.role === "Owner" || user.role === "Manager") && React.createElement("div", { style: { padding: "10px 16px 0" } }, React.createElement(StockLowBanner, { setView })), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: profile?.hotelBanner ? 0 : "20px 16px 12px",
       background: profile?.hotelBanner ? "transparent" : "linear-gradient(135deg,var(--navy),#2a4a7a)",
@@ -10558,7 +10642,7 @@ function RestaurantStaffLoginCard() {
   const save = async () => {
     if (pw.length < 8) { setMsg("❌ Password must be at least 8 characters"); return; }
     try {
-      const users = JSON.parse(localStorage.getItem("ab_users") || "[]");
+      const users = await CloudSync.freshUsers();
       const hash = await SecUtils.hashPassword(pw);
       const had = users.some(x => x.u === "restaurant");
       const next = had
@@ -10581,7 +10665,7 @@ function RestaurantStaffLoginCard() {
 }
 
 /* ── RESTAURANT COUNTER (paid add-on: "restaurant") ── */
-function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill }) {
+function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill, profile, onSaveTables }) {
   const _h = React.createElement;
   const isBoss = user && (user.role === "Owner" || user.role === "Manager");
   const [menu, setMenu] = useState(() => MenuStore.get());
@@ -10666,8 +10750,8 @@ function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill }) {
         _h("button", { "data-t": "stock-btn", onClick: () => setShowStock(!showStock), className: "btn-o", style: { padding: "8px 12px", fontSize: 12.5, width: "auto" } }, "🚫 Out of stock"),
         _h("button", { onClick: () => setEditMenu(true), className: "btn-o", style: { padding: "8px 12px", fontSize: 12.5, width: "auto" } }, "📋 Menu"))),
     isBoss && showStock && _h("div", { style: { padding: "0 14px" } }, _h(MenuStockPanel, { compact: true })),
-    _h("div", { style: { display: "flex", gap: 8, padding: "0 14px 10px" } }, seg("room", mode, setMode, "🛏️ Add to room bill"), seg("walkin", mode, setMode, "🚶 Walk-in bill"), hasFeature("table_qr") && seg("tables", mode, setMode, "🍽️ Tables")),
-    mode === "tables" && _h(TableTabsPanel, { user, openHtmlBill, onBilled: all => setBills(all.filter(x => x.date === localDateStr())) }),
+    _h("div", { style: { display: "flex", gap: 8, padding: "0 14px 10px" } }, seg("room", mode, setMode, "🛏️ Add to room bill"), seg("walkin", mode, setMode, "🚶 Walk-in bill"), seg("tables", mode, setMode, "🍽️ Tables")),
+    mode === "tables" && _h(TableFloor, { user, profile: profile || CURRENT_PROFILE, rooms, bookings, menu, openHtmlBill, onAddCharge, onSaveTables, onBilled: all => setBills(all.filter(x => x.date === localDateStr())) }),
     toast && _h("div", { role: "status", style: { margin: "0 14px 10px", padding: "10px 12px", borderRadius: 10, background: "#dcfce7", color: "#166534", fontSize: 13, fontWeight: 600 } }, toast),
     mode === "room" && _h("div", { style: { padding: "0 14px" } },
       active.length === 0
@@ -13890,9 +13974,11 @@ function AccessControlView({
 }
 // v5.41: top sections — Hotel | Restaurant | Banquet. The bottom bar shows only the
 // current section's tabs. Every view not listed here belongs to Hotel.
-const NAV_SECTIONS = [{ id: "hotel", icon: "🏨", label: "Hotel" }, { id: "rest", icon: "🍽️", label: "Restaurant" }, { id: "bq", icon: "🎉", label: "Banquet" }];
-const NAV_SECTION_OF = { restaurant: "rest", orders: "rest", kitchen: "rest", banquet: "bq" };
-const navSectionOf = v => NAV_SECTION_OF[v] || "hotel";
+const NAV_SECTIONS = [{ id: "hotel", icon: "🏨", label: "Hotel" }, { id: "rest", icon: "🍽️", label: "Restaurant" }, { id: "bq", icon: "🎉", label: "Banquet" }, { id: "office", icon: "📒", label: "Office" }];
+const NAV_SECTION_OF = { restaurant: "rest", orders: "rest", kitchen: "rest", banquet: "bq", staff: "office", stock: "office", expenses: "office", reports: "office" };
+// Reports sits in the Hotel section until one of the Office add-ons is on
+// (so a hotel without them doesn't get an extra section just for Reports)
+const navSectionOf = v => v === "reports" && !(hasFeature("staff_attendance") || hasFeature("stock") || hasFeature("expenses")) ? "hotel" : (NAV_SECTION_OF[v] || "hotel");
 const NAV_LAST = {};
 function navItemsFor(role, permissions) {
   const baseItems = [{
@@ -13955,7 +14041,7 @@ function navItemsFor(role, permissions) {
     id: "kitchen",
     icon: "👨‍🍳",
     label: "Kitchen"
-  }];
+  }, { id: "staff", icon: "👥", label: "Staff" }, { id: "stock", icon: "📦", label: "Stock" }, { id: "expenses", icon: "💸", label: "Expenses" }, { id: "reports", icon: "📈", label: "Reports" }];
   // Owner sees everything + Access Control. Manager/Receptionist see only
   // what Owner has allowed them via the permissions settings. Plan features
   // apply on top — a hotel without "history" or "storage" enabled on their
@@ -13963,7 +14049,7 @@ function navItemsFor(role, permissions) {
   const isOwner = role === "Owner";
   // the tablet screen belongs only to the fixed "checkin" login
   const allowed = isOwner ? baseItems.map(i => i.id).filter(v => v !== "kiosk") : permsFor(permissions, role);
-  const planGated = { history: hasFeature("history"), storage: hasFeature("storage"), restaurant: hasFeature("restaurant"), drivers: hasFeature("driver_commission"), orders: hasFeature("qr_any"), kitchen: hasFeature("qr_any"), banquet: hasFeature("banquet"), kiosk: hasFeature("kiosk") };
+  const planGated = { history: hasFeature("history"), storage: hasFeature("storage"), restaurant: hasFeature("restaurant"), drivers: hasFeature("driver_commission"), staff: hasFeature("staff_attendance"), stock: hasFeature("stock"), expenses: hasFeature("expenses"), orders: hasFeature("qr_any"), kitchen: hasFeature("qr_any"), banquet: hasFeature("banquet"), kiosk: hasFeature("kiosk") };
   let items = baseItems.filter(i => (allowed.includes(i.id) || (i.id === "reserve" && allowed.includes("checkin"))) && (planGated[i.id] === undefined || planGated[i.id]));
   if (isOwner && hasFeature("roles")) {
     items = [...items, { id: "access", icon: "🔐", label: "Access" }];
@@ -14087,12 +14173,12 @@ function BottomNav({
 // Default access — Owner always has everything; these control what
 // Manager/Receptionist can see. Owner can change this from Access Control.
 const DEFAULT_PERMISSIONS = {
-  Manager: ["dash", "rooms", "checkin", "billing", "history", "docs", "kyc", "storage", "restaurant", "orders", "kitchen", "banquet"],
+  Manager: ["dash", "rooms", "checkin", "billing", "history", "docs", "kyc", "storage", "restaurant", "orders", "kitchen", "banquet", "staff", "stock", "expenses", "reports"],
   // QR room ordering (paid add-on "qr_ordering")
   Captain: ["orders", "kitchen"],
   Chef: ["kitchen"],
   Kiosk: ["kiosk"],
-  Receptionist: ["dash", "rooms", "checkin", "billing", "restaurant"],
+  Receptionist: ["dash", "rooms", "checkin", "billing", "restaurant", "staff"],
   // Restaurant staff (paid "restaurant" add-on): only the order counter —
   // no room rates, revenue dashboard, guest IDs or registers.
   Restaurant: ["restaurant"]
@@ -14115,7 +14201,7 @@ function permsFor(permissions, role) {
   return p;
 }
 // Views that also need a plan feature / paid add-on.
-const FEATURE_GATED_VIEWS = { access: "roles", history: "history", storage: "storage", restaurant: "restaurant", drivers: "driver_commission", orders: "qr_any", kitchen: "qr_any", banquet: "banquet", kiosk: "kiosk" };
+const FEATURE_GATED_VIEWS = { access: "roles", history: "history", storage: "storage", restaurant: "restaurant", drivers: "driver_commission", orders: "qr_any", kitchen: "qr_any", staff: "staff_attendance", stock: "stock", expenses: "expenses", banquet: "banquet", kiosk: "kiosk" };
 const ALL_FEATURES = [
   { id: "dash", label: "Dashboard", icon: "📊" },
   { id: "rooms", label: "Rooms", icon: "🏨" },
@@ -14128,7 +14214,11 @@ const ALL_FEATURES = [
   { id: "drivers", label: "Drivers", icon: "🛺" },
   { id: "banquet", label: "Banquet", icon: "🎉" },
   { id: "orders", label: "Room Orders", icon: "🛎️" },
-  { id: "kitchen", label: "Kitchen", icon: "👨‍🍳" }
+  { id: "kitchen", label: "Kitchen", icon: "👨‍🍳" },
+  { id: "staff", label: "Staff & attendance (Receptionist: marking only)", icon: "👥" },
+  { id: "stock", label: "Stock", icon: "📦" },
+  { id: "expenses", label: "Expenses", icon: "💸" },
+  { id: "reports", label: "Reports", icon: "📈" }
 ];
 
 // ── QR ROOM ORDERING (paid add-on "qr_ordering") ─────────────────────
@@ -15903,12 +15993,38 @@ const TableTabs = {
       return d;
     });
   },
+  // v5.45.1: kitchen status of a waiter order (kot → preparing → ready → served)
+  setKitchen(qr, from, to) {
+    let ok = false;
+    return this.update(d => {
+      Object.keys(d.tabs || {}).forEach(t => (d.tabs[t].orders || []).forEach(o => {
+        if (o.qr === qr && (o.kst || "kot") === from) { o.kst = to; o.kstAt = Date.now(); ok = true; }
+      }));
+      return d;
+    }).then(d => ({ ok, d }));
+  },
+  // live view of the tabs doc (kitchen screen) — reads only when it changes
+  watch(cb) {
+    const ref = WS._ref(this.KEY);
+    if (!ref || !ref.onSnapshot) { this.get().then(cb).catch(() => {}); const iv = setInterval(() => { if (!document.hidden) this.get().then(cb).catch(() => {}); }, 15000); return () => clearInterval(iv); }
+    return ref.onSnapshot(sn => { const v = sn.exists ? (sn.data() || {}).value : null; cb(v && v.tabs ? v : { tabs: {} }); }, () => {});
+  },
+  // v5.45: guest moves to another table, or two tables become one bill
+  moveTo(from, to) {
+    return this.update(d => {
+      const a = d.tabs[from]; if (!a || from === to) return d;
+      const b = d.tabs[to];
+      d.tabs[to] = b ? { ...b, openedAt: Math.min(b.openedAt || Date.now(), a.openedAt || Date.now()), orders: b.orders.concat(a.orders.filter(o => !b.orders.some(x => x.qr === o.qr))), joined: (b.joined || []).concat([from]) } : { ...a };
+      delete d.tabs[from];
+      return d;
+    });
+  },
   // the bill lines of a tab: same dish at the same price is merged
   lines(tab) {
     const m = {};
     (tab && tab.orders || []).forEach(o => (o.items || []).forEach(i => {
       const k = i.id + "|" + i.price;
-      if (!m[k]) m[k] = { name: i.name, price: Number(i.price) || 0, qty: 0, cat: i.cat || "🍛 Food" };
+      if (!m[k]) m[k] = { id: i.id, name: i.name, price: Number(i.price) || 0, qty: 0, cat: i.cat || "🍛 Food" };
       m[k].qty += Number(i.qty) || 0;
     }));
     return Object.values(m).filter(l => l.qty > 0);
@@ -16037,6 +16153,229 @@ function TableTabsPanel({ user, openHtmlBill, onBilled }) {
     }));
 }
 
+// ── v5.45 Restaurant table management (Restaurant add-on) ─────────────
+// Floor of all tables: free / running (amount, time). Open a table to add
+// items (KOT), see its QR orders, take items off (Owner/Manager), print a
+// bill before payment, discount, move / join tables, split, or put the
+// whole table on a hotel room's bill. Uses the same running tabs as the
+// table QR orders (TableTabs), so QR and waiter orders sit on one bill.
+function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBilled, onAddCharge, onSaveTables }) {
+  const _h = React.createElement;
+  const boss = !!(user && (user.role === "Owner" || user.role === "Manager"));
+  const [data, setData] = useState({ tabs: {} });
+  const [sel, setSel] = useState("");
+  const [pane, setPane] = useState("items"); // items | add | bill | move | room
+  const [cart, setCart] = useState({});
+  const [note, setNote] = useState("");
+  const [kot, setKot] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [editT, setEditT] = useState(null);
+  // bill
+  const [take, setTake] = useState({});
+  const [dType, setDType] = useState("pct");
+  const [dVal, setDVal] = useState("");
+  const [payMode, setPayMode] = useState("Cash");
+  const [cust, setCust] = useState("");
+  const [phone, setPhone] = useState("");
+  const [roomBk, setRoomBk] = useState("");
+  const load = () => TableTabs.get().then(setData).catch(() => {});
+  useEffect(() => { load(); const iv = setInterval(() => { if (!document.hidden) { load(); setNow(Date.now()); } }, 10000); return () => clearInterval(iv); }, []);
+  const saved = Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : [];
+  const tabs = data.tabs || {};
+  const names = saved.concat(Object.keys(tabs).filter(t => saved.indexOf(t) < 0)).sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+  const label = t => (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t);
+  const tabOf = t => tabs[t] || null;
+  const linesOf = t => TableTabs.lines(tabOf(t));
+  const sum = ls => ls.reduce((s, l) => s + l.price * l.qty, 0);
+  const mins = t => { const tb = tabOf(t); return tb && tb.openedAt ? Math.max(0, Math.round((now - tb.openedAt) / 60000)) : 0; };
+  const ago = m => m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
+  const running = names.filter(t => linesOf(t).length);
+  const runningAmt = running.reduce((s, t) => s + sum(linesOf(t)), 0);
+  const by = String(user && (user.name || user.u) || "").slice(0, 40);
+  const field = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5 };
+  const openT = t => { setSel(t); setPane("items"); setCart({}); setNote(""); setTake({}); setDVal(""); setCust(""); setPhone(""); setRoomBk(""); };
+  const close = () => { setSel(""); setPane("items"); };
+  const run = async (fn) => { if (busy) return; setBusy(true); try { await fn(); } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); load(); } };
+
+  // ── actions ──
+  const sendItems = () => run(async () => {
+    const all = [].concat(...(menu || []).map(menuVariants)).filter(m => cart[m.id]);
+    const items = all.map(m => ({ id: m.id, name: m.name, price: Number(m.price) || 0, qty: cart[m.id], cat: m.cat }));
+    if (!items.length) return;
+    const food = items.filter(i => i.cat !== "🛎️ Services");
+    const kotNo = kot && food.length ? nextKotNumber() : "";
+    const id = "S" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
+    const d = await TableTabs.addOrder(sel, { qr: id, at: Date.now(), items, total: sum(items), by, kot: kotNo, note: note.trim().slice(0, 120), staff: true });
+    setData(d);
+    AuditLog.add("TABLE_ORDER", label(sel) + " · " + fmtMoney(sum(items)) + (kotNo ? " · " + kotNo : ""));
+    if (kotNo) printKOT({ kot: kotNo, date: localDateStr(), time: localTimeStr(), by, note: note.trim(), where: label(sel), items: food.map(i => ({ qty: i.qty, name: i.name })) }).then(kotNotify).catch(() => {});
+    setCart({}); setNote(""); setPane("items");
+  });
+  const voidOne = l => {
+    if (!boss) return;
+    const why = window.prompt("Remove 1 × " + l.name + " from " + label(sel) + "?\nReason (optional):", "");
+    if (why === null) return;
+    run(async () => {
+      const id = "V" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
+      const d = await TableTabs.addOrder(sel, { qr: id, at: Date.now(), items: [{ id: l.id, name: l.name, price: l.price, qty: -1, cat: l.cat }], by, void: true, reason: String(why || "").slice(0, 80) });
+      setData(d);
+      AuditLog.add("TABLE_ITEM_REMOVED", label(sel) + " · 1 × " + l.name + " · " + fmtMoney(l.price) + (why ? " · " + why : ""));
+    });
+  };
+  // bill lines chosen for this bill (split): default = everything
+  const billLines = () => linesOf(sel).map(l => { const k = l.id + "|" + l.price; const q = take[k] == null ? l.qty : Math.max(0, Math.min(l.qty, Number(take[k]) || 0)); return { ...l, qty: q }; }).filter(l => l.qty > 0);
+  const disc = () => (boss && Number(dVal) > 0) ? { type: dType, v: Number(dVal) } : null;
+  const draft = (lines, extra) => {
+    const g = calcRestaurantBill(lines, disc());
+    const n = new Date();
+    return { date: localDateStr(n), time: localTimeStr(n), cust: cust.trim().slice(0, 60), phone: phone.trim().slice(0, 20), table: sel,
+      items: lines.map(i => ({ name: i.name, price: i.price, qty: i.qty, cat: i.cat })), payMode,
+      rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
+      ...(g.discount ? { gross: g.gross, discount: g.discount, discLabel: g.discLabel } : {}),
+      by, kot: "", createdAt: n.toISOString(), ...(extra || {}) };
+  };
+  const preview = () => { const ls = billLines(); if (!ls.length) return; openHtmlBill({ ...draft(ls), id: "PREVIEW", preview: true }); AuditLog.add("TABLE_BILL_PREVIEW", label(sel)); };
+  const makeBill = () => run(async () => {
+    const tab = tabOf(sel); if (!tab) return;
+    const ls = billLines(); if (!ls.length) return;
+    const ph = phone.trim();
+    if (ph && ph.replace(/\D/g, "").length < 10) { alert("Enter a 10-digit phone number (or leave blank)"); return; }
+    const all = linesOf(sel);
+    const whole = ls.length === all.length && ls.every(l => { const a = all.find(x => x.id === l.id && x.price === l.price); return a && a.qty === l.qty; });
+    const id = await generateDocumentNumber("RB");
+    const b = { id, ...draft(ls, { source: "table" }) };
+    const saved = await RestaurantBills.append(b);
+    if (whole) await TableTabs.closeOrders(sel, tab.orders.map(o => o.qr));
+    else await TableTabs.addOrder(sel, { qr: "P" + id, at: Date.now(), items: ls.map(l => ({ id: l.id, name: l.name, price: l.price, qty: -l.qty, cat: l.cat })), by, paid: id });
+    AuditLog.add("TABLE_BILL", label(sel) + " · " + id + " · " + fmtMoney(b.total) + " · " + payMode + (b.discount ? " · discount " + fmtMoney(b.discount) : "") + (whole ? "" : " · part bill"));
+    if (onBilled) onBilled(saved);
+    if (whole) close(); else { setTake({}); setDVal(""); setCust(""); setPhone(""); setPane("items"); }
+    openHtmlBill(b);
+  });
+  const moveTo = t => run(async () => {
+    const joining = linesOf(t).length > 0;
+    if (!window.confirm(joining ? "Join " + label(sel) + " with " + label(t) + "? Both will be one bill on " + label(t) + "." : "Move " + label(sel) + "'s order to " + label(t) + "?")) return;
+    const d = await TableTabs.moveTo(sel, t); setData(d);
+    AuditLog.add(joining ? "TABLE_JOINED" : "TABLE_MOVED", label(sel) + " → " + label(t));
+    setSel(t); setPane("items");
+  });
+  const active = (bookings || []).filter(b => b.status === "active").sort((a, b) => String(a.roomId).localeCompare(String(b.roomId), undefined, { numeric: true }));
+  const toRoom = () => run(async () => {
+    const tab = tabOf(sel); const bk = active.find(b => b.id === roomBk); if (!tab || !bk) return;
+    const ls = linesOf(sel); if (!ls.length) return;
+    if (!window.confirm("Put " + fmtMoney(sum(ls)) + " from " + label(sel) + " on Room " + bk.roomId + " (" + bk.name + ")'s bill?")) return;
+    await onAddCharge(bk.id, makeChargeItems(ls, { src: "restaurant", table: sel, user }));
+    await TableTabs.closeOrders(sel, tab.orders.map(o => o.qr));
+    AuditLog.add("TABLE_TO_ROOM", label(sel) + " → Room " + bk.roomId + " · " + fmtMoney(sum(ls)));
+    close();
+  });
+  const saveTables = () => run(async () => {
+    const list = []; String(editT || "").split(/[,\n]+/).map(cleanTableName).forEach(t => { if (t && list.indexOf(t) < 0) list.push(t); });
+    if (!list.length) { alert("Enter at least one table, e.g. 1, 2, 3"); return; }
+    await onSaveTables(list.slice(0, 200)); setEditT(null);
+  });
+
+  // ── floor ──
+  const floor = _h("div", { "data-t": "tf-floor", style: { padding: "0 14px" } },
+    _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, margin: "2px 0 10px" } },
+      _h("div", { style: { fontSize: 12.5, color: "var(--muted)" } }, _h("b", { style: { color: "#b45309" } }, running.length + " running"), " · ", fmtMoney(runningAmt), " · ", (names.length - running.length) + " free"),
+      _h("div", { style: { display: "flex", gap: 6 } },
+        boss && _h("button", { className: "btn-s", "data-t": "tf-edit-tables", onClick: () => setEditT(saved.join(", ")), style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⚙️ Tables"),
+        _h("button", { className: "btn-s", onClick: load, "aria-label": "Refresh", style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "↻"))),
+    editT !== null && _h("div", { className: "card", style: { padding: 12, marginBottom: 10 } },
+      _h("div", { style: { fontSize: 12.5, fontWeight: 700, color: "var(--navy)", marginBottom: 6 } }, "Restaurant tables"),
+      _h("textarea", { "data-t": "tf-tables-input", value: editT, rows: 2, onChange: e => setEditT(e.target.value), placeholder: "e.g. 1, 2, 3, 4, G1, Roof-1", style: { ...field, fontFamily: "inherit" } }),
+      _h("div", { style: { fontSize: 11, color: "var(--muted)", margin: "4px 0 8px" } }, "Separate with commas. Letters, numbers and - only. The same list is used for table QR codes."),
+      _h("div", { style: { display: "flex", gap: 6 } }, _h("button", { className: "btn-p", "data-t": "tf-tables-save", disabled: busy, onClick: saveTables, style: { flex: 1 } }, "Save tables"), _h("button", { className: "btn-s", onClick: () => setEditT(null), style: { width: "auto" } }, "Cancel"))),
+    names.length === 0 && editT === null && _h("div", { className: "card", "data-t": "tf-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, boss ? "No tables yet. Tap ⚙️ Tables and enter your table numbers (e.g. 1, 2, 3)." : "No tables yet. Ask the Owner or Manager to add the restaurant tables."),
+    _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(112px, 1fr))", gap: 8 } },
+      names.map(t => {
+        const ls = linesOf(t), on = ls.length > 0, qrN = (tabOf(t) && tabOf(t).orders || []).filter(o => !o.staff && !o.void && !o.paid).length;
+        return _h("button", { key: t, "data-t": "tf-table", "data-state": on ? "running" : "free", onClick: () => openT(t),
+          style: { textAlign: "left", padding: "10px 10px 9px", borderRadius: 14, cursor: "pointer", minHeight: 86, border: "1.5px solid " + (on ? "#f59e0b" : "#bbf7d0"), background: on ? "#fffbeb" : "#f0fdf4", display: "flex", flexDirection: "column", gap: 2 } },
+          _h("div", { style: { fontWeight: 800, fontSize: 15, color: "var(--navy)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, label(t)),
+          on ? _h(React.Fragment, null,
+            _h("div", { style: { fontWeight: 800, fontSize: 16, color: "#b45309" } }, fmtMoney(sum(ls))),
+            _h("div", { style: { fontSize: 11, color: "#92400e" } }, ls.reduce((s, l) => s + l.qty, 0) + " items · " + ago(mins(t))),
+            qrN > 0 && _h("div", { style: { fontSize: 10.5, color: "#1d4ed8" } }, "📱 " + qrN + " QR order" + (qrN === 1 ? "" : "s")))
+            : _h("div", { style: { fontSize: 12, color: "#15803d", fontWeight: 700, marginTop: 6 } }, "Free"));
+      })));
+
+  if (!sel) return floor;
+
+  // ── one table ──
+  const ls = linesOf(sel), amt = sum(ls), tab = tabOf(sel);
+  const others = names.filter(t => t !== sel);
+  const head = _h("div", { style: { display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", background: "var(--navy)", color: "#fff" } },
+    _h("button", { onClick: pane === "items" ? close : () => setPane("items"), "data-t": "tf-back", style: { background: "transparent", border: "1px solid rgba(255,255,255,.4)", color: "#fff", borderRadius: 8, padding: "5px 10px", cursor: "pointer" } }, "←"),
+    _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 800, fontSize: 17 } }, label(sel)), _h("div", { style: { fontSize: 11.5, opacity: .8 } }, ls.length ? fmtMoney(amt) + " · " + ago(mins(sel)) + (tab && tab.joined && tab.joined.length ? " · joined: " + tab.joined.map(label).join(", ") : "") : "Free")));
+  let body;
+  if (pane === "add") {
+    const items = cartToItems(menu, cart);
+    body = _h("div", null,
+      _h(MenuPicker, { menu, cart, setCart, height: "48vh", ctx: "rest" }),
+      _h("div", { style: { padding: "8px 14px 14px" } },
+        _h("input", { value: note, onChange: e => setNote(e.target.value), placeholder: "Kitchen note (e.g. less spicy)", "aria-label": "Kitchen note", style: { ...field, marginBottom: 8 } }),
+        _h("label", { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, marginBottom: 8 } }, _h("input", { type: "checkbox", checked: kot, onChange: e => setKot(e.target.checked), style: { width: 18, height: 18, margin: 0 } }), "Print KOT for the kitchen"),
+        _h("button", { className: "btn-p", "data-t": "tf-send", disabled: busy || !items.length, onClick: sendItems, style: { width: "100%" } }, busy ? "Saving…" : items.length ? "➕ Add " + items.reduce((s, i) => s + i.qty, 0) + " items · " + fmtMoney(sum(items)) + " to " + label(sel) : "Choose items")));
+  } else if (pane === "bill") {
+    const bl = billLines(), g = bl.length ? calcRestaurantBill(bl, disc()) : null;
+    body = _h("div", { style: { padding: 14, display: "grid", gap: 8 } },
+      _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "To split the bill, lower the quantity of what this guest is NOT paying for now — it stays on the table."),
+      ls.map(l => { const k = l.id + "|" + l.price, q = take[k] == null ? l.qty : take[k];
+        return _h("div", { key: k, "data-t": "tf-split-row", style: { display: "flex", alignItems: "center", gap: 8, fontSize: 13 } },
+          _h("div", { style: { flex: 1, minWidth: 0 } }, l.name, _h("span", { style: { color: "var(--muted)" } }, " · " + fmtMoney(l.price))),
+          _h("button", { className: "btn-s", "aria-label": "Less " + l.name, onClick: () => setTake(x => ({ ...x, [k]: Math.max(0, q - 1) })), style: { width: 32, padding: "4px 0" } }, "−"),
+          _h("b", { "data-t": "tf-split-q", style: { minWidth: 34, textAlign: "center" } }, q + "/" + l.qty),
+          _h("button", { className: "btn-s", "aria-label": "More " + l.name, onClick: () => setTake(x => ({ ...x, [k]: Math.min(l.qty, q + 1) })), style: { width: 32, padding: "4px 0" } }, "+")); }),
+      boss && _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
+        _h("span", { style: { fontSize: 12.5, fontWeight: 700 } }, "Discount"),
+        _h("select", { "data-t": "tf-disc-type", "aria-label": "Discount type", value: dType, onChange: e => setDType(e.target.value), style: { ...field, width: 70 } }, _h("option", { value: "pct" }, "%"), _h("option", { value: "amt" }, "₹")),
+        _h("input", { "data-t": "tf-disc", "aria-label": "Discount", type: "number", min: 0, value: dVal, onChange: e => setDVal(e.target.value), placeholder: "0", style: { ...field, flex: 1 } })),
+      _h("div", { style: { display: "flex", gap: 6 } },
+        _h("input", { "aria-label": "Customer name", value: cust, maxLength: 60, onChange: e => setCust(e.target.value), placeholder: "Customer name (optional)", style: field }),
+        _h("input", { "aria-label": "Phone", value: phone, maxLength: 15, inputMode: "tel", onChange: e => setPhone(e.target.value), placeholder: "Phone (optional)", style: field })),
+      _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 } }, ["Cash", "UPI", "Card"].map(m => _h("button", { key: m, "data-t": "tf-pay-" + m, onClick: () => setPayMode(m), "aria-pressed": payMode === m, style: { padding: "9px 4px", borderRadius: 10, border: "1.5px solid " + (payMode === m ? "var(--navy)" : "var(--border)"), background: payMode === m ? "var(--navy)" : "#fff", color: payMode === m ? "#fff" : "var(--navy)", fontWeight: 700, cursor: "pointer" } }, m))),
+      g && _h("div", { "data-t": "tf-bill-sum", style: { fontSize: 13, background: "var(--cream)", borderRadius: 12, padding: 10 } },
+        g.discount > 0 && _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Items"), _h("b", null, fmtMoney(g.gross))),
+        g.discount > 0 && _h("div", { style: { display: "flex", justifyContent: "space-between", color: "#15803d" } }, _h("span", null, "Discount" + (g.discLabel ? " (" + g.discLabel + ")" : "")), _h("b", null, "− " + fmtMoney(g.discount))),
+        _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Taxable"), _h("b", null, fmtMoney(g.taxable))),
+        _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "GST @ " + (g.rate * 100).toFixed(0) + "%"), _h("b", null, fmtMoney(g.gst))),
+        _h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 16, marginTop: 4 } }, _h("b", null, "Total"), _h("b", { "data-t": "tf-total" }, fmtMoney(g.total)))),
+      _h("div", { style: { display: "flex", gap: 6 } },
+        _h("button", { className: "btn-s", "data-t": "tf-preview2", disabled: !bl.length, onClick: preview, style: { flex: 1 } }, "🖨️ Print bill"),
+        _h("button", { className: "btn-p", "data-t": "tf-confirm", disabled: busy || !bl.length, onClick: makeBill, style: { flex: 1.4 } }, busy ? "Making bill…" : "✅ Paid — make bill")));
+  } else if (pane === "move") {
+    body = _h("div", { style: { padding: 14 } },
+      _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 8 } }, "Pick a free table to move, or a running table to join both into one bill."),
+      _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(100px, 1fr))", gap: 8 } }, others.map(t => { const on = linesOf(t).length > 0;
+        return _h("button", { key: t, "data-t": "tf-move-to", onClick: () => moveTo(t), disabled: busy, style: { padding: 10, borderRadius: 12, border: "1.5px solid " + (on ? "#f59e0b" : "#bbf7d0"), background: on ? "#fffbeb" : "#f0fdf4", cursor: "pointer", textAlign: "left" } },
+          _h("div", { style: { fontWeight: 800, color: "var(--navy)" } }, label(t)), _h("div", { style: { fontSize: 11.5, color: on ? "#b45309" : "#15803d" } }, on ? "Join · " + fmtMoney(sum(linesOf(t))) : "Move here")); })));
+  } else if (pane === "room") {
+    body = _h("div", { style: { padding: 14, display: "grid", gap: 8 } },
+      active.length === 0 ? _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "No guests are checked in right now.")
+        : _h("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, active.map(b => _h("button", { key: b.id, "data-t": "tf-room-pick", onClick: () => setRoomBk(b.id), "aria-pressed": roomBk === b.id, style: { padding: "8px 10px", borderRadius: 10, border: "1.5px solid " + (roomBk === b.id ? "var(--gold)" : "var(--border)"), background: roomBk === b.id ? "#fff7e6" : "#fff", cursor: "pointer", textAlign: "left" } }, _h("div", { style: { fontWeight: 800, color: "var(--navy)" } }, "Room " + b.roomId), _h("div", { style: { fontSize: 11, color: "var(--muted)", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b.name)))),
+      _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "The whole table (" + fmtMoney(amt) + ") goes on the room's bill; GST is worked out on the room invoice at check-out."),
+      _h("button", { className: "btn-p", "data-t": "tf-room-confirm", disabled: busy || !roomBk || !ls.length, onClick: toRoom }, "🛏️ Put on room bill"));
+  } else {
+    body = _h("div", { style: { padding: 14 } },
+      ls.length === 0 ? _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: "8px 0 14px" } }, "This table is free. Tap ➕ Add items to start an order.")
+        : _h("div", { className: "card", style: { padding: "4px 12px", marginBottom: 10 } }, ls.map(l => _h("div", { key: l.id + "|" + l.price, "data-t": "tf-line", style: { display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border)", fontSize: 13.5 } },
+            _h("b", { style: { minWidth: 30 } }, l.qty + "×"), _h("span", { style: { flex: 1, minWidth: 0 } }, l.name), _h("b", null, fmtMoney(l.price * l.qty)),
+            boss && _h("button", { "data-t": "tf-void", "aria-label": "Remove one " + l.name, onClick: () => voidOne(l), disabled: busy, style: { border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: 8, padding: "2px 9px", fontWeight: 800, cursor: "pointer" } }, "−"))),
+          _h("div", { style: { display: "flex", justifyContent: "space-between", padding: "8px 0", fontSize: 15 } }, _h("b", null, "Running total"), _h("b", { "data-t": "tf-running" }, fmtMoney(amt)))),
+      _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+        _h("button", { className: "btn-p", "data-t": "tf-add", onClick: () => { setCart({}); setPane("add"); }, style: { gridColumn: ls.length ? "auto" : "1 / -1" } }, "➕ Add items"),
+        ls.length > 0 && _h("button", { className: "btn-p", "data-t": "tf-pay", onClick: () => setPane("bill"), style: { background: "#15803d" } }, "🧾 Bill"),
+        ls.length > 0 && _h("button", { className: "btn-s", "data-t": "tf-preview", onClick: preview }, "🖨️ Print bill"),
+        ls.length > 0 && others.length > 0 && _h("button", { className: "btn-s", "data-t": "tf-move", onClick: () => setPane("move") }, "🔀 Move / Join"),
+        ls.length > 0 && _h("button", { className: "btn-s", "data-t": "tf-room", onClick: () => setPane("room"), style: { gridColumn: "1 / -1" } }, "🛏️ Put on a room's bill")));
+  }
+  return _h("div", { "data-t": "tf-sheet", role: "dialog", "aria-label": label(sel), style: { position: "fixed", inset: 0, zIndex: 900, background: "var(--bg, #f8fafc)", display: "flex", flexDirection: "column" } },
+    head, _h("div", { className: "scrollable hs", style: { flex: 1, overflowY: "auto", paddingBottom: "calc(24px + env(safe-area-inset-bottom))" } }, body));
+}
+
 function roItemsText(o) { return roIsSvc(o) ? "Request: " + (o.items || []).map(i => i.name).join(", ") : (o.items || []).map(i => i.qty + " × " + i.name).join(", "); }
 
 // ── STAFF: Room Orders screen (Owner, Manager, Captain) ─────────────
@@ -16066,7 +16405,7 @@ function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onAppro
     printKOT({ kot: kotNo, date: localDateStr(), time: localTimeStr(), by: RoomOrderOps.by(user), note: o.note || "", where: roWhere(o.room) + " · QR order", items: (o.items || []).map(i => ({ qty: i.qty, name: i.name })) }).catch(() => {});
   });
   const served = o => act(o, () => RoomOrderOps.move(token, o, "ready", { status: "served", log: RoomOrderOps.log(o, "served", user) }));
-  const svcDone = o => act(o, () => RoomOrderOps.move(token, o, "approved", { status: "served", log: RoomOrderOps.log(o, "served", user) }));
+  const svcDone = o => act(o, async () => { const ok = await RoomOrderOps.move(token, o, "approved", { status: "served", log: RoomOrderOps.log(o, "served", user) }); if (ok) StockOps.consumeSvc(o.items, roWhere(o.room) + " request"); return ok; });
   const card = o => {
     const isT = roIsTable(o.room);
     const bk = isT ? null : (bookings || []).find(b => b.status === "active" && String(b.roomId) === String(o.room));
@@ -16112,15 +16451,891 @@ function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onAppro
 }
 
 // ── STAFF: Kitchen display (Chef; Owner/Manager/Captain may view) ───
+// ════════════════════════════════════════════════════════════════════
+// v5.47 BACK OFFICE — Staff & Attendance, Stock & Inventory, Expenses,
+// Reports. Three add-ons (staff_attendance, stock, expenses); Reports is
+// for every hotel and shows whatever is switched on. Data lives in small
+// monthly cloud documents (hotels/{KEY}/data/...), never one huge doc.
+// ════════════════════════════════════════════════════════════════════
+const BO = {
+  async list(k) {
+    try { const v = await WS.get(k, true); if (Array.isArray(v)) return v; } catch (e) {}
+    try { const l = JSON.parse(localStorage.getItem("ab_" + k) || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+  },
+  // atomic read-modify-write (falls back to a plain save offline)
+  async tx(k, fn) {
+    let out = await WS.txArray(k, cur => fn(cur.slice()));
+    if (out === null) { const cur = await this.list(k); out = fn(cur.slice()); await WS.set(k, out); }
+    else { try { localStorage.setItem("ab_" + k, JSON.stringify(out)); } catch (e) {} }
+    return out;
+  },
+  id(p) { return p + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase(); },
+  ym(d) { return String(d || localDateStr()).slice(0, 7); },
+  mk(prefix, ym) { return prefix + "_" + String(ym).replace("-", "_"); },
+  daysIn(ym) { const [y, m] = ym.split("-").map(Number); return new Date(y, m, 0).getDate(); },
+  ymAdd(ym, n) { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); },
+  ymLabel(ym) { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" }); },
+  by(user) { return String((user && (user.name || user.u)) || "").slice(0, 40); },
+  num(v) { const n = Number(v); return isFinite(n) ? n : 0; },
+  csvCell(v) { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; },
+  boss(user) { return !!(user && (user.role === "Owner" || user.role === "Manager")); }
+};
+const BO_FIELD = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5, background: "#fff" };
+const BO_LABEL = { fontSize: 11.5, fontWeight: 700, color: "var(--muted)", display: "block", margin: "8px 0 4px" };
+function boTabs(tabs, cur, set) {
+  return React.createElement("div", { role: "tablist", style: { display: "flex", gap: 6, overflowX: "auto", padding: "2px 0 10px" } }, tabs.map(([id, lb]) => React.createElement("button", {
+    key: id, role: "tab", "aria-selected": cur === id, "data-t": "bo-tab-" + id, onClick: () => set(id),
+    style: { flexShrink: 0, padding: "8px 14px", borderRadius: 20, border: "1.5px solid " + (cur === id ? "var(--navy)" : "var(--border)"), background: cur === id ? "var(--navy)" : "#fff", color: cur === id ? "#fff" : "var(--navy)", fontWeight: 700, fontSize: 12.5, cursor: "pointer" }
+  }, lb)));
+}
+function boMonthPicker(ym, setYm) {
+  const _h = React.createElement;
+  return _h("div", { style: { display: "flex", alignItems: "center", gap: 8, margin: "0 0 10px" } },
+    _h("button", { className: "btn-s", "aria-label": "Previous month", onClick: () => setYm(BO.ymAdd(ym, -1)), style: { width: 38, padding: "6px 0" } }, "‹"),
+    _h("div", { "data-t": "bo-month", style: { flex: 1, textAlign: "center", fontWeight: 800, color: "var(--navy)" } }, BO.ymLabel(ym)),
+    _h("button", { className: "btn-s", "aria-label": "Next month", onClick: () => setYm(BO.ymAdd(ym, 1)), disabled: ym >= BO.ym(), style: { width: 38, padding: "6px 0" } }, "›"));
+}
+function boPage(title, sub, children) {
+  const _h = React.createElement;
+  return _h("div", { className: "scrollable hs", style: { height: "100%", overflowY: "auto", padding: "14px 14px 40px", boxSizing: "border-box" } },
+    _h("div", { style: { maxWidth: 900, margin: "0 auto" } },
+      _h("h2", { style: { fontSize: 20, marginBottom: 2 } }, title),
+      sub && _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 10 } }, sub),
+      children));
+}
+
+// ── Expenses ───────────────────────────────────────────────────────────
+const EXP_CATS = ["Purchase", "Salary", "Staff advance", "Electricity", "Water", "Rent", "Maintenance / repair", "Laundry", "Gas / fuel", "Internet / phone", "Marketing", "OTA / agent commission", "Taxes / fees", "Other"];
+const ExpStore = {
+  key: ym => BO.mk("exp", ym),
+  list(ym) { return BO.list(this.key(ym)); },
+  async add(e) {
+    const rec = { id: e.id || BO.id("E"), date: e.date || localDateStr(), cat: String(e.cat || "Other").slice(0, 40), amt: Math.round(BO.num(e.amt) * 100) / 100, mode: String(e.mode || "Cash").slice(0, 12), to: String(e.to || "").slice(0, 60), note: String(e.note || "").slice(0, 140), ref: e.ref || "", auto: !!e.auto, by: String(e.by || "").slice(0, 40), at: Date.now() };
+    await BO.tx(this.key(BO.ym(rec.date)), l => l.filter(x => x.id !== rec.id).concat([rec]));
+    return rec;
+  },
+  async remove(ym, id) { return BO.tx(this.key(ym), l => l.filter(x => x.id !== id)); },
+  // other modules call this; it does nothing when the Expenses add-on is off
+  async auto(e) { if (!hasFeature("expenses") || !(BO.num(e.amt) > 0)) return null; try { return await this.add({ ...e, auto: true }); } catch (er) { console.warn("auto expense:", er.message); return null; } }
+};
+function ExpensesView({ user }) {
+  const _h = React.createElement;
+  const boss = BO.boss(user);
+  const [ym, setYm] = useState(BO.ym());
+  const [list, setList] = useState([]);
+  const [f, setF] = useState({ date: localDateStr(), cat: "Other", amt: "", mode: "Cash", to: "", note: "" });
+  const [custom, setCustom] = useState("");
+  const [fc, setFc] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => ExpStore.list(ym).then(setList);
+  useEffect(() => { load(); }, [ym]);
+  const cats = EXP_CATS.concat(list.map(e => e.cat).filter(c => EXP_CATS.indexOf(c) < 0)).filter((c, i, a) => a.indexOf(c) === i);
+  const save = async () => {
+    const cat = f.cat === "__new" ? custom.trim() : f.cat;
+    if (!cat) { alert("Enter the category name"); return; }
+    if (!(BO.num(f.amt) > 0)) { alert("Enter the amount"); return; }
+    setBusy(true);
+    try {
+      const r = await ExpStore.add({ ...f, cat, by: BO.by(user) });
+      AuditLog.add("EXPENSE_ADDED", cat + " · " + fmtMoney(r.amt) + " · " + r.date);
+      setF({ date: f.date, cat: f.cat === "__new" ? cat : f.cat, amt: "", mode: f.mode, to: "", note: "" }); setCustom("");
+      if (BO.ym(r.date) !== ym) setYm(BO.ym(r.date)); else load();
+    } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  const del = async e => {
+    if (!boss) return;
+    if (!window.confirm("Delete this expense?\n" + e.cat + " · " + fmtMoney(e.amt) + " · " + e.date + (e.auto ? "\n\n(Made automatically from a purchase/salary entry — that entry stays.)" : ""))) return;
+    await ExpStore.remove(ym, e.id); AuditLog.add("EXPENSE_DELETED", e.cat + " · " + fmtMoney(e.amt) + " · " + e.date); load();
+  };
+  const shown = list.filter(e => !fc || e.cat === fc).sort((a, b) => (b.date + b.at).localeCompare(a.date + a.at));
+  const total = list.reduce((s, e) => s + BO.num(e.amt), 0);
+  const byCat = {}; list.forEach(e => { byCat[e.cat] = (byCat[e.cat] || 0) + BO.num(e.amt); });
+  const exportCsv = () => downloadCSV(["Date,Category,Amount,Mode,Paid to,Note,Auto,By"].concat(shown.map(e => [e.date, e.cat, e.amt, e.mode, e.to, e.note, e.auto ? "yes" : "", e.by].map(BO.csvCell).join(","))).join("\n"), "AtithiBook_Expenses_" + ym + ".csv");
+  return boPage("💸 Expenses", "Every rupee spent — purchases and salary payments are added here automatically.", _h(React.Fragment, null,
+    _h("div", { className: "card", "data-t": "exp-form", style: { padding: 14, marginBottom: 12 } },
+      _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+        _h("div", null, _h("label", { style: BO_LABEL }, "Date"), _h("input", { type: "date", value: f.date, max: localDateStr(), onChange: e => setF({ ...f, date: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Amount (₹)"), _h("input", { "data-t": "exp-amt", type: "number", min: 0, inputMode: "decimal", value: f.amt, onChange: e => setF({ ...f, amt: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Category"), _h("select", { "data-t": "exp-cat", value: f.cat, onChange: e => setF({ ...f, cat: e.target.value }), style: BO_FIELD }, cats.map(c => _h("option", { key: c, value: c }, c)), _h("option", { value: "__new" }, "➕ New category…"))),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Paid by"), _h("select", { value: f.mode, onChange: e => setF({ ...f, mode: e.target.value }), style: BO_FIELD }, ["Cash", "UPI", "Card", "Bank"].map(m => _h("option", { key: m }, m)))),
+        f.cat === "__new" && _h("div", { style: { gridColumn: "1 / -1" } }, _h("input", { "data-t": "exp-newcat", value: custom, maxLength: 40, onChange: e => setCustom(e.target.value), placeholder: "New category name", style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Paid to"), _h("input", { value: f.to, maxLength: 60, onChange: e => setF({ ...f, to: e.target.value }), placeholder: "e.g. UPPCL, Sharma Traders", style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Note"), _h("input", { value: f.note, maxLength: 140, onChange: e => setF({ ...f, note: e.target.value }), placeholder: "optional", style: BO_FIELD }))),
+      _h("button", { className: "btn-p", "data-t": "exp-save", disabled: busy, onClick: save, style: { width: "100%", marginTop: 10 } }, busy ? "Saving…" : "➕ Add expense")),
+    boMonthPicker(ym, setYm),
+    _h("div", { className: "card", style: { padding: 12, marginBottom: 10 } },
+      _h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 15, marginBottom: 6 } }, _h("b", null, "Total"), _h("b", { "data-t": "exp-total" }, fmtMoney(Math.round(total)))),
+      Object.keys(byCat).sort((a, b) => byCat[b] - byCat[a]).map(c => _h("button", { key: c, onClick: () => setFc(fc === c ? "" : c), "aria-pressed": fc === c, style: { display: "flex", width: "100%", justifyContent: "space-between", fontSize: 12.5, padding: "4px 6px", border: "none", borderRadius: 6, background: fc === c ? "#eef2ff" : "transparent", cursor: "pointer" } }, _h("span", null, c), _h("span", null, fmtMoney(Math.round(byCat[c])))))),
+    _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", margin: "4px 0 6px" } }, _h("b", { style: { fontSize: 13 } }, (fc ? fc + " · " : "") + shown.length + " entries"), _h("button", { className: "btn-s", onClick: exportCsv, disabled: !shown.length, style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⬇️ CSV")),
+    shown.length === 0 && _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: 8 } }, "No expenses this month."),
+    shown.map(e => _h("div", { key: e.id, className: "card", "data-t": "exp-row", style: { padding: "10px 12px", marginBottom: 6, display: "flex", gap: 10, alignItems: "center" } },
+      _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 700, fontSize: 13.5 } }, e.cat, e.auto && _h("span", { style: { fontSize: 10.5, color: "#1d4ed8", marginLeft: 6 } }, "auto")), _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, [e.date, e.mode, e.to, e.note].filter(Boolean).join(" · "))),
+      _h("b", null, fmtMoney(e.amt)),
+      boss && _h("button", { "aria-label": "Delete expense", "data-t": "exp-del", onClick: () => del(e), style: { border: "none", background: "transparent", cursor: "pointer", fontSize: 15 } }, "🗑️")))));
+}
+
+// ── Stock & Inventory ──────────────────────────────────────────────────
+const STOCK_UNITS = ["pcs", "kg", "g", "litre", "ml", "packet", "box", "bottle", "dozen", "set"];
+const StockStore = {
+  ITEMS: "stock_items", RECIPES: "stock_recipes", SVC: "stock_svc",
+  mvKey: ym => BO.mk("stock_mv", ym),
+  items() { return BO.list(this.ITEMS); },
+  recipes() { return BO.list(this.RECIPES); },   // [{mid, parts:[{item, qty}]}]
+  svc() { return BO.list(this.SVC); },           // [{svc, parts:[{item, qty}]}]
+  low(items) { return (items || []).filter(i => i.active !== false && BO.num(i.min) > 0 && BO.num(i.qty) <= BO.num(i.min)); }
+};
+const StockOps = {
+  // changes: [{item, qty(+/-), cost?}] → stock + one movement line each
+  async move(changes, type, ref, user, note) {
+    const ch = (changes || []).filter(c => c && c.item && BO.num(c.qty) !== 0);
+    if (!ch.length) return [];
+    const by = BO.by(user || CURRENT_USER);
+    await BO.tx(StockStore.ITEMS, l => l.map(it => {
+      const mine = ch.filter(c => c.item === it.id); if (!mine.length) return it;
+      const q = Math.round((BO.num(it.qty) + mine.reduce((s, c) => s + BO.num(c.qty), 0)) * 1000) / 1000;
+      const cost = mine.map(c => BO.num(c.cost)).filter(x => x > 0).pop();
+      return { ...it, qty: q, ...(cost ? { cost } : {}), upd: Date.now() };
+    }));
+    const t = Date.now(), ym = BO.ym();
+    const lines = ch.map(c => ({ id: BO.id("M"), t, d: localDateStr(), item: c.item, qty: Math.round(BO.num(c.qty) * 1000) / 1000, type, ref: String(ref || "").slice(0, 60), note: String(note || "").slice(0, 80), cost: BO.num(c.cost) || undefined, by }));
+    await BO.tx(StockStore.mvKey(ym), l => l.concat(lines));
+    return lines;
+  },
+  // menu items sold (restaurant bill / room bill) → take their recipe out of stock
+  async consume(items, ref) {
+    if (!hasFeature("stock") || !(items || []).length) return;
+    try {
+      const [recipes, menu] = await Promise.all([StockStore.recipes(), MenuStore.refresh().catch(() => [])]);
+      if (!recipes.length) return;
+      const byMid = {}; recipes.forEach(r => { if (r && r.mid) byMid[r.mid] = r.parts || []; });
+      const findMenu = it => {
+        let id = String(it.id || ""), half = /__h$/.test(id);
+        let base = id.replace(/__h$/, "");
+        let m = base ? (menu || []).find(x => x.id === base) : null;
+        if (!m) {
+          const nm = String(it.name || "").trim(); half = / \(Half\)$/i.test(nm);
+          const clean = nm.replace(/ \((Half|Full)\)$/i, "").toLowerCase();
+          m = (menu || []).find(x => String(x.name || "").trim().toLowerCase() === clean);
+        }
+        return m ? { m, f: half ? 0.5 : 1 } : null;
+      };
+      const agg = {};
+      items.forEach(it => {
+        const q = BO.num(it.qty); if (!(q > 0)) return;
+        const hit = findMenu(it); if (!hit) return;
+        (byMid[hit.m.id] || []).forEach(p => { agg[p.item] = (agg[p.item] || 0) - BO.num(p.qty) * q * hit.f; });
+      });
+      const ch = Object.keys(agg).map(item => ({ item, qty: agg[item] }));
+      if (ch.length) await this.move(ch, "sale", ref);
+    } catch (e) { console.warn("stock consume:", e.message); }
+  },
+  // room service request done (towel, water…) → linked stock out
+  async consumeSvc(items, ref) {
+    if (!hasFeature("stock") || !(items || []).length) return;
+    try {
+      const map = await StockStore.svc();
+      const agg = {};
+      items.forEach(it => { const row = map.find(r => r.svc === it.id); if (!row) return; const q = Math.max(1, BO.num(it.qty) || 1); (row.parts || []).forEach(p => { agg[p.item] = (agg[p.item] || 0) - BO.num(p.qty) * q; }); });
+      const ch = Object.keys(agg).map(item => ({ item, qty: agg[item] }));
+      if (ch.length) await this.move(ch, "service", ref);
+    } catch (e) { console.warn("stock service:", e.message); }
+  }
+};
+function StockLowBanner({ setView }) {
+  const [low, setLow] = useState([]);
+  useEffect(() => { if (hasFeature("stock")) StockStore.items().then(l => setLow(StockStore.low(l))).catch(() => {}); }, []);
+  if (!low.length) return null;
+  return React.createElement("button", { "data-t": "stock-low-banner", onClick: () => setView && setView("stock"), style: { display: "block", width: "100%", textAlign: "left", margin: "0 0 12px", padding: "10px 14px", borderRadius: 12, border: "1.5px solid #fca5a5", background: "#fef2f2", color: "#991b1b", fontSize: 13, cursor: "pointer" } },
+    React.createElement("b", null, "📦 Low stock: " + low.length + " item" + (low.length === 1 ? "" : "s")), " — " + low.slice(0, 4).map(i => i.name + " (" + i.qty + " " + i.unit + ")").join(", ") + (low.length > 4 ? "…" : ""));
+}
+function PartsEditor({ parts, items, onChange }) {
+  const _h = React.createElement;
+  const p = parts || [];
+  return _h("div", { style: { display: "grid", gap: 6 } },
+    p.map((x, i) => _h("div", { key: i, style: { display: "flex", gap: 6 } },
+      _h("select", { "aria-label": "Stock item", value: x.item, onChange: e => onChange(p.map((y, j) => j === i ? { ...y, item: e.target.value } : y)), style: { ...BO_FIELD, flex: 2 } }, items.map(it => _h("option", { key: it.id, value: it.id }, it.name + " (" + it.unit + ")"))),
+      _h("input", { "aria-label": "Quantity used", type: "number", min: 0, step: "any", value: x.qty, onChange: e => onChange(p.map((y, j) => j === i ? { ...y, qty: e.target.value } : y)), style: { ...BO_FIELD, flex: 1 } }),
+      _h("button", { "aria-label": "Remove", onClick: () => onChange(p.filter((_, j) => j !== i)), className: "btn-s", style: { width: 36, padding: 0 } }, "✕"))),
+    items.length > 0 && _h("button", { className: "btn-s", "data-t": "parts-add", onClick: () => onChange(p.concat([{ item: items[0].id, qty: "" }])), style: { width: "auto", justifySelf: "start", padding: "6px 10px", fontSize: 12 } }, "➕ Add stock item"));
+}
+function StockView({ user }) {
+  const _h = React.createElement;
+  const boss = BO.boss(user);
+  const [tab, setTab] = useState("items");
+  const [items, setItems] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState(null);
+  const [adj, setAdj] = useState(null);
+  const [q, setQ] = useState("");
+  const load = () => StockStore.items().then(setItems);
+  useEffect(() => { load(); }, []);
+  const active = items.filter(i => i.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+  const low = StockStore.low(items);
+  const value = active.reduce((s, i) => s + Math.max(0, BO.num(i.qty)) * BO.num(i.cost), 0);
+  const saveItem = async () => {
+    const it = edit; if (!it.name.trim()) { alert("Enter the item name"); return; }
+    setBusy(true);
+    try {
+      const rec = { id: it.id || BO.id("I"), name: it.name.trim().slice(0, 50), unit: it.unit || "pcs", cat: String(it.cat || "").slice(0, 30), min: BO.num(it.min), cost: BO.num(it.cost), qty: it.id ? BO.num(it.qty) : BO.num(it.open), active: it.active !== false };
+      if (!it.id && items.some(x => x.active !== false && x.name.toLowerCase() === rec.name.toLowerCase())) { alert(rec.name + " is already in the list"); setBusy(false); return; }
+      await BO.tx(StockStore.ITEMS, l => it.id ? l.map(x => x.id === it.id ? { ...x, name: rec.name, unit: rec.unit, cat: rec.cat, min: rec.min, cost: rec.cost, active: rec.active } : x) : l.concat([rec]));
+      if (!it.id && rec.qty) await BO.tx(StockStore.mvKey(BO.ym()), l => l.concat([{ id: BO.id("M"), t: Date.now(), d: localDateStr(), item: rec.id, qty: rec.qty, type: "opening", by: BO.by(user) }]));
+      AuditLog.add(it.id ? "STOCK_ITEM_EDITED" : "STOCK_ITEM_ADDED", rec.name);
+      setEdit(null); load();
+    } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  const saveAdj = async () => {
+    // fresh numbers: sales on other devices may have changed the stock since this screen opened
+    const fresh = await StockStore.items(); setItems(fresh);
+    const it = fresh.find(x => x.id === adj.id); if (!it) return;
+    const target = BO.num(adj.count); const diff = Math.round((target - BO.num(it.qty)) * 1000) / 1000;
+    if (!diff) { setAdj(null); return; }
+    setBusy(true);
+    try { await StockOps.move([{ item: it.id, qty: diff }], "adjust", "Stock count", user, adj.note || ""); AuditLog.add("STOCK_ADJUSTED", it.name + " " + it.qty + " → " + target + (adj.note ? " · " + adj.note : "")); setAdj(null); load(); }
+    catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  const list = active.filter(i => !q || i.name.toLowerCase().indexOf(q.toLowerCase()) >= 0);
+  let body = null;
+  if (tab === "items") body = _h(React.Fragment, null,
+    _h("div", { style: { display: "flex", gap: 8, marginBottom: 10 } },
+      _h("input", { value: q, onChange: e => setQ(e.target.value), placeholder: "🔎 Search stock", "aria-label": "Search stock", style: { ...BO_FIELD, flex: 1 } }),
+      boss && _h("button", { className: "btn-p", "data-t": "stock-new", onClick: () => setEdit({ name: "", unit: "pcs", cat: "", min: "", cost: "", open: "" }), style: { width: "auto" } }, "➕ Item")),
+    _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 8 } }, active.length + " items · stock value " + fmtMoney(Math.round(value)) + (low.length ? " · " : ""), low.length > 0 && _h("b", { style: { color: "#b91c1c" } }, low.length + " low")),
+    edit && _h("div", { className: "card", "data-t": "stock-edit", style: { padding: 14, marginBottom: 10 } },
+      _h("div", { style: { display: "grid", gridTemplateColumns: "2fr 1fr", gap: 8 } },
+        _h("div", null, _h("label", { style: BO_LABEL }, "Item name"), _h("input", { "data-t": "stock-name", value: edit.name, maxLength: 50, onChange: e => setEdit({ ...edit, name: e.target.value }), placeholder: "e.g. Paneer, Bath soap, Towel", style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Unit"), _h("select", { "data-t": "stock-unit", value: edit.unit, onChange: e => setEdit({ ...edit, unit: e.target.value }), style: BO_FIELD }, STOCK_UNITS.map(u => _h("option", { key: u }, u)))),
+        !edit.id && _h("div", null, _h("label", { style: BO_LABEL }, "Stock now"), _h("input", { "data-t": "stock-open", type: "number", min: 0, step: "any", value: edit.open, onChange: e => setEdit({ ...edit, open: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Alert below"), _h("input", { "data-t": "stock-min", type: "number", min: 0, step: "any", value: edit.min, onChange: e => setEdit({ ...edit, min: e.target.value }), placeholder: "0 = no alert", style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Cost per unit (₹)"), _h("input", { type: "number", min: 0, step: "any", value: edit.cost, onChange: e => setEdit({ ...edit, cost: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Group"), _h("input", { value: edit.cat, maxLength: 30, onChange: e => setEdit({ ...edit, cat: e.target.value }), placeholder: "Kitchen / Housekeeping", style: BO_FIELD }))),
+      edit.id && _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, marginTop: 8 } }, _h("input", { type: "checkbox", checked: edit.active === false, onChange: e => setEdit({ ...edit, active: !e.target.checked }), style: { width: 18, height: 18, margin: 0 } }), "Stop using this item (hide it)"),
+      _h("div", { style: { display: "flex", gap: 6, marginTop: 10 } }, _h("button", { className: "btn-p", "data-t": "stock-save", disabled: busy, onClick: saveItem, style: { flex: 1 } }, "Save"), _h("button", { className: "btn-s", onClick: () => setEdit(null), style: { width: "auto" } }, "Cancel"))),
+    list.length === 0 && _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: 8 } }, boss ? "No stock items yet. Tap ➕ Item to add (rice, oil, paneer, soap, towels…)." : "No stock items yet."),
+    list.map(i => { const isLow = BO.num(i.min) > 0 && BO.num(i.qty) <= BO.num(i.min);
+      return _h("div", { key: i.id, className: "card", "data-t": "stock-row", "data-low": isLow ? "1" : "0", style: { padding: "10px 12px", marginBottom: 6, borderLeft: "4px solid " + (isLow ? "#dc2626" : "#16a34a") } },
+        _h("div", { style: { display: "flex", alignItems: "center", gap: 10 } },
+          _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 700 } }, i.name), _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, [i.cat, BO.num(i.min) > 0 ? "alert below " + i.min : "", BO.num(i.cost) ? fmtMoney(i.cost) + "/" + i.unit : ""].filter(Boolean).join(" · "))),
+          _h("b", { "data-t": "stock-qty", style: { fontSize: 16, color: isLow ? "#b91c1c" : "var(--navy)" } }, i.qty + " " + i.unit),
+          boss && _h("button", { className: "btn-s", "aria-label": "Edit " + i.name, onClick: () => setEdit({ ...i }), style: { width: "auto", padding: "5px 8px" } }, "✏️"),
+          boss && _h("button", { className: "btn-s", "data-t": "stock-count", onClick: () => setAdj({ id: i.id, count: i.qty, note: "" }), style: { width: "auto", padding: "5px 8px", fontSize: 11.5 } }, "Count")),
+        adj && adj.id === i.id && _h("div", { style: { display: "flex", gap: 6, marginTop: 8 } },
+          _h("input", { "data-t": "stock-count-input", "aria-label": "Actual count", type: "number", step: "any", value: adj.count, onChange: e => setAdj({ ...adj, count: e.target.value }), style: { ...BO_FIELD, flex: 1 } }),
+          _h("input", { "aria-label": "Reason", value: adj.note, maxLength: 80, onChange: e => setAdj({ ...adj, note: e.target.value }), placeholder: "reason (damaged, counted…)", style: { ...BO_FIELD, flex: 2 } }),
+          _h("button", { className: "btn-p", "data-t": "stock-count-save", disabled: busy, onClick: saveAdj, style: { width: "auto" } }, "Save"))); }));
+  if (tab === "purchase") body = _h(StockPurchase, { user, items: active, onDone: () => { load(); } });
+  if (tab === "recipes") body = _h(StockRecipes, { user, items: active });
+  if (tab === "history") body = _h(StockHistory, { items });
+  return boPage("📦 Stock", "What you have, what came in, what got used — sales and room service take it out automatically.", _h(React.Fragment, null,
+    boTabs([["items", "Items"], ["purchase", "Purchase"], ["recipes", "Usage links"], ["history", "History"]], tab, setTab), body));
+}
+function StockPurchase({ user, items, onDone }) {
+  const _h = React.createElement;
+  const blank = () => ({ item: items[0] ? items[0].id : "", qty: "", rate: "" });
+  const [f, setF] = useState({ date: localDateStr(), vendor: "", bill: "", mode: "Cash", note: "" });
+  const [lines, setLines] = useState([blank()]);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState("");
+  useEffect(() => { if (!lines[0].item && items[0]) setLines([blank()]); }, [items.length]);
+  const total = lines.reduce((s, l) => s + BO.num(l.qty) * BO.num(l.rate), 0);
+  const save = async () => {
+    const ls = lines.filter(l => l.item && BO.num(l.qty) > 0);
+    if (!ls.length) { alert("Add at least one item with quantity"); return; }
+    setBusy(true);
+    try {
+      const id = BO.id("PUR");
+      await StockOps.move(ls.map(l => ({ item: l.item, qty: BO.num(l.qty), cost: BO.num(l.rate) })), "purchase", id + (f.bill ? " · bill " + f.bill : "") + (f.vendor ? " · " + f.vendor : ""), user, f.note);
+      const amt = Math.round(total * 100) / 100;
+      const names = ls.map(l => { const it = items.find(x => x.id === l.item); return it ? it.name + " " + l.qty + it.unit : ""; }).filter(Boolean).join(", ");
+      const exp = await ExpStore.auto({ date: f.date, cat: "Purchase", amt, mode: f.mode, to: f.vendor, note: (f.bill ? "Bill " + f.bill + " · " : "") + names.slice(0, 110), ref: id, by: BO.by(user) });
+      AuditLog.add("STOCK_PURCHASE", id + " · " + fmtMoney(amt) + (f.vendor ? " · " + f.vendor : ""));
+      setDone("✅ Saved — stock updated" + (exp ? " and " + fmtMoney(amt) + " added to Expenses" : "") + ".");
+      setLines([blank()]); setF({ ...f, vendor: "", bill: "", note: "" }); onDone && onDone();
+    } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  if (!items.length) return _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: 8 } }, "Add stock items first (Items tab).");
+  return _h("div", { className: "card", "data-t": "pur-form", style: { padding: 14 } },
+    _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+      _h("div", null, _h("label", { style: BO_LABEL }, "Date"), _h("input", { type: "date", value: f.date, max: localDateStr(), onChange: e => setF({ ...f, date: e.target.value }), style: BO_FIELD })),
+      _h("div", null, _h("label", { style: BO_LABEL }, "Paid by"), _h("select", { value: f.mode, onChange: e => setF({ ...f, mode: e.target.value }), style: BO_FIELD }, ["Cash", "UPI", "Card", "Bank", "Credit (not paid yet)"].map(m => _h("option", { key: m }, m)))),
+      _h("div", null, _h("label", { style: BO_LABEL }, "Vendor / shop"), _h("input", { "data-t": "pur-vendor", value: f.vendor, maxLength: 60, onChange: e => setF({ ...f, vendor: e.target.value }), style: BO_FIELD })),
+      _h("div", null, _h("label", { style: BO_LABEL }, "Bill no."), _h("input", { value: f.bill, maxLength: 30, onChange: e => setF({ ...f, bill: e.target.value }), style: BO_FIELD }))),
+    _h("label", { style: BO_LABEL }, "Items"),
+    lines.map((l, i) => _h("div", { key: i, "data-t": "pur-line", style: { display: "flex", gap: 6, marginBottom: 6 } },
+      _h("select", { "aria-label": "Item", value: l.item, onChange: e => setLines(lines.map((x, j) => j === i ? { ...x, item: e.target.value } : x)), style: { ...BO_FIELD, flex: 2 } }, items.map(it => _h("option", { key: it.id, value: it.id }, it.name + " (" + it.unit + ")"))),
+      _h("input", { "aria-label": "Quantity", "data-t": "pur-qty", type: "number", min: 0, step: "any", placeholder: "Qty", value: l.qty, onChange: e => setLines(lines.map((x, j) => j === i ? { ...x, qty: e.target.value } : x)), style: { ...BO_FIELD, flex: 1 } }),
+      _h("input", { "aria-label": "Rate", "data-t": "pur-rate", type: "number", min: 0, step: "any", placeholder: "₹/unit", value: l.rate, onChange: e => setLines(lines.map((x, j) => j === i ? { ...x, rate: e.target.value } : x)), style: { ...BO_FIELD, flex: 1 } }),
+      lines.length > 1 && _h("button", { className: "btn-s", "aria-label": "Remove line", onClick: () => setLines(lines.filter((_, j) => j !== i)), style: { width: 36, padding: 0 } }, "✕"))),
+    _h("button", { className: "btn-s", "data-t": "pur-addline", onClick: () => setLines(lines.concat([blank()])), style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "➕ Line"),
+    _h("input", { value: f.note, maxLength: 80, onChange: e => setF({ ...f, note: e.target.value }), placeholder: "Note (optional)", style: { ...BO_FIELD, marginTop: 8 } }),
+    _h("div", { style: { display: "flex", justifyContent: "space-between", margin: "10px 0", fontSize: 15 } }, _h("b", null, "Total"), _h("b", { "data-t": "pur-total" }, fmtMoney(Math.round(total * 100) / 100))),
+    _h("button", { className: "btn-p", "data-t": "pur-save", disabled: busy, onClick: save, style: { width: "100%" } }, busy ? "Saving…" : "✅ Save purchase"),
+    done && _h("div", { role: "status", "data-t": "pur-done", style: { fontSize: 12.5, color: "#15803d", marginTop: 8 } }, done),
+    _h("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 6 } }, hasFeature("expenses") ? "The total is added to Expenses (category Purchase) automatically." : "Tip: with the Expenses add-on, purchases are added to your expenses automatically."));
+}
+function StockRecipes({ user, items }) {
+  const _h = React.createElement;
+  const [menu, setMenu] = useState([]);
+  const [rec, setRec] = useState([]);
+  const [svc, setSvc] = useState([]);
+  const [open, setOpen] = useState("");
+  const [draft, setDraft] = useState([]);
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { MenuStore.refresh().then(m => setMenu((m || []).filter(x => x.active !== false))).catch(() => {}); StockStore.recipes().then(setRec); StockStore.svc().then(setSvc); }, []);
+  if (!items.length) return _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: 8 } }, "Add stock items first (Items tab).");
+  const partsOf = key => { if (key.indexOf("svc:") === 0) { const r = svc.find(x => x.svc === key.slice(4)); return r ? r.parts : []; } const r = rec.find(x => x.mid === key); return r ? r.parts : []; };
+  const nameOf = id => { const it = items.find(x => x.id === id); return it ? it.name : "?"; };
+  const unitOf = id => { const it = items.find(x => x.id === id); return it ? it.unit : ""; };
+  const openRow = key => { setOpen(open === key ? "" : key); setDraft(partsOf(key).map(p => ({ ...p }))); };
+  const saveRow = async key => {
+    const parts = draft.filter(p => p.item && BO.num(p.qty) > 0).map(p => ({ item: p.item, qty: BO.num(p.qty) }));
+    setBusy(true);
+    try {
+      if (key.indexOf("svc:") === 0) { const s = key.slice(4); const out = await BO.tx(StockStore.SVC, l => l.filter(x => x.svc !== s).concat(parts.length ? [{ svc: s, parts }] : [])); setSvc(out); }
+      else { const out = await BO.tx(StockStore.RECIPES, l => l.filter(x => x.mid !== key).concat(parts.length ? [{ mid: key, parts }] : [])); setRec(out); }
+      setOpen("");
+    } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  const row = (key, title, sub) => { const parts = partsOf(key);
+    return _h("div", { key, className: "card", "data-t": "rcp-row", style: { padding: "10px 12px", marginBottom: 6 } },
+      _h("button", { onClick: () => openRow(key), style: { display: "flex", width: "100%", gap: 8, alignItems: "center", border: "none", background: "transparent", cursor: "pointer", textAlign: "left", padding: 0 } },
+        _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 700, fontSize: 13.5 } }, title), _h("div", { style: { fontSize: 11.5, color: parts.length ? "#15803d" : "var(--muted)" } }, parts.length ? parts.map(p => p.qty + " " + unitOf(p.item) + " " + nameOf(p.item)).join(", ") : sub)),
+        _h("span", { style: { fontSize: 12, color: "var(--navy)" } }, open === key ? "▲" : "✏️")),
+      open === key && _h("div", { style: { marginTop: 8 } }, _h(PartsEditor, { parts: draft, items, onChange: setDraft }),
+        _h("button", { className: "btn-p", "data-t": "rcp-save", disabled: busy, onClick: () => saveRow(key), style: { width: "100%", marginTop: 8 } }, "Save"))); };
+  const shown = menu.filter(m => !q || String(m.name).toLowerCase().indexOf(q.toLowerCase()) >= 0);
+  return _h(React.Fragment, null,
+    _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 8 } }, "Link what each sale uses. Example: 1 Paneer Tikka = 0.15 kg Paneer + 0.02 litre Oil. Half plates use half automatically."),
+    _h("h3", { style: { fontSize: 14, margin: "6px 0" } }, "🛎️ Room service requests"),
+    _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginBottom: 6 } }, "When a guest's request is marked Done, these items go out of stock. Example: Fresh towels = 2 Towel."),
+    RO_SVC.filter(s => s.id !== "svc_other" && s.id !== "svc_clean").map(s => row("svc:" + s.id, s.icon + " " + s.name, "Not linked — tap to link")),
+    _h("h3", { style: { fontSize: 14, margin: "14px 0 6px" } }, "🍽️ Menu items"),
+    _h("input", { value: q, onChange: e => setQ(e.target.value), placeholder: "🔎 Search menu", "aria-label": "Search menu items", style: { ...BO_FIELD, marginBottom: 8 } }),
+    shown.length === 0 && _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "No menu items."),
+    shown.map(m => row(m.id, m.name, "Not linked")));
+}
+function StockHistory({ items }) {
+  const _h = React.createElement;
+  const [ym, setYm] = useState(BO.ym());
+  const [mv, setMv] = useState([]);
+  useEffect(() => { BO.list(StockStore.mvKey(ym)).then(setMv); }, [ym]);
+  const nm = id => { const i = items.find(x => x.id === id); return i ? i.name : "(removed item)"; };
+  const un = id => { const i = items.find(x => x.id === id); return i ? i.unit : ""; };
+  const TL = { purchase: "Purchase", sale: "Sale", service: "Room service", adjust: "Count", opening: "Opening" };
+  const sorted = mv.slice().sort((a, b) => b.t - a.t);
+  const exportCsv = () => downloadCSV(["Date,Item,Qty,Unit,Type,Reference,Note,By"].concat(sorted.map(m => [m.d, nm(m.item), m.qty, un(m.item), TL[m.type] || m.type, m.ref, m.note, m.by].map(BO.csvCell).join(","))).join("\n"), "AtithiBook_Stock_" + ym + ".csv");
+  return _h(React.Fragment, null, boMonthPicker(ym, setYm),
+    _h("div", { style: { textAlign: "right", marginBottom: 6 } }, _h("button", { className: "btn-s", onClick: exportCsv, disabled: !sorted.length, style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⬇️ CSV")),
+    sorted.length === 0 && _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "Nothing this month."),
+    sorted.slice(0, 400).map(m => _h("div", { key: m.id, "data-t": "mv-row", style: { display: "flex", gap: 8, fontSize: 12.5, padding: "6px 4px", borderBottom: "1px solid var(--border)" } },
+      _h("span", { style: { width: 78, color: "var(--muted)" } }, m.d), _h("span", { style: { flex: 1, minWidth: 0 } }, nm(m.item), _h("span", { style: { color: "var(--muted)" } }, " · " + (TL[m.type] || m.type) + (m.ref ? " · " + m.ref : ""))),
+      _h("b", { style: { color: m.qty < 0 ? "#b91c1c" : "#15803d" } }, (m.qty > 0 ? "+" : "") + m.qty + " " + un(m.item)))));
+}
+
+// ── Staff & Attendance ─────────────────────────────────────────────────
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const StaffStore = {
+  K: "staff_list",
+  list() { return BO.list(this.K); },
+  async pinHash(sid, pin) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ab-staff:" + sid + ":" + pin)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, "0")).join(""); }
+};
+const AttStore = {
+  key: ym => BO.mk("att", ym),         // punches [{id,sid,t,d,type,src,by}]
+  mkey: ym => BO.mk("attm", ym),       // day marks by Owner/Manager [{sid,d,v,by,at}]
+  list(ym) { return BO.list(this.key(ym)); },
+  marks(ym) { return BO.list(this.mkey(ym)); },
+  async add(p) { return BO.tx(this.key(BO.ym(p.d)), l => l.some(x => x.id === p.id) ? l : l.concat([p])); },
+  // machine CSV: skip punches already there (same staff, same minute, same type)
+  async addMany(ps) {
+    const byM = {}; ps.forEach(p => { (byM[BO.ym(p.d)] = byM[BO.ym(p.d)] || []).push(p); });
+    let added = 0;
+    for (const ym of Object.keys(byM)) {
+      await BO.tx(this.key(ym), l => { const seen = {}; l.forEach(x => { seen[x.sid + "|" + Math.floor(x.t / 60000) + "|" + x.type] = 1; }); const add = byM[ym].filter(p => !seen[p.sid + "|" + Math.floor(p.t / 60000) + "|" + p.type]); added += add.length; return l.concat(add); });
+    }
+    return added;
+  },
+  async mark(ym, sid, d, v, by) { return BO.tx(this.mkey(ym), l => l.filter(x => !(x.sid === sid && x.d === d)).concat(v ? [{ sid, d, v, by, at: Date.now() }] : [])); },
+  // selfies: one small doc per day, cloud only (not kept in local storage)
+  async putSelfie(d, id, thumb) { const ref = WS._ref("attsf_" + d.replace(/-/g, "_")); if (ref && thumb) await ref.set({ ["p_" + id]: thumb, ts: Date.now() }, { merge: true }); },
+  async selfies(d) { try { const ref = WS._ref("attsf_" + d.replace(/-/g, "_")); if (!ref) return {}; const s = await ref.get(); return s.exists ? (s.data() || {}) : {}; } catch (e) { return {}; } }
+};
+const PayStore = {
+  key: ym => BO.mk("spay", ym),        // [{id,sid,type:"advance"|"salary",amt,mode,date,note,by,at}]
+  list(ym) { return BO.list(this.key(ym)); },
+  async add(p) { return BO.tx(this.key(BO.ym(p.date)), l => l.concat([p])); },
+  async remove(ym, id) { return BO.tx(this.key(ym), l => l.filter(x => x.id !== id)); }
+};
+// day status for one staff: P / H / A / L (leave, paid) / W (weekly off) / "" (future)
+function attDay(st, d, punches, marks, today) {
+  const m = marks.find(x => x.sid === st.id && x.d === d);
+  if (m) return m.v;
+  const ps = punches.filter(p => p.sid === st.id && p.d === d).sort((a, b) => a.t - b.t);
+  if (ps.length) {
+    const i = ps.find(p => p.type === "in"), o = ps.filter(p => p.type === "out").pop();
+    if (i && o && o.t > i.t && (o.t - i.t) < 4.5 * 3600000) return "H";
+    return "P";
+  }
+  if (st.join && d < st.join) return "";
+  const wd = new Date(d + "T12:00:00").getDay();
+  if (st.off !== "" && st.off != null && Number(st.off) === wd) return "W";
+  return d < today ? "A" : "";
+}
+function attMonth(staff, ym, punches, marks, pays) {
+  const n = BO.daysIn(ym), today = localDateStr();
+  return staff.map(st => {
+    const days = []; const c = { P: 0, H: 0, A: 0, L: 0, W: 0 };
+    for (let i = 1; i <= n; i++) { const d = ym + "-" + String(i).padStart(2, "0"); const v = attDay(st, d, punches, marks, today); days.push(v); if (c[v] != null) c[v]++; }
+    const paidDays = c.P + c.H * 0.5 + c.L + c.W;
+    const salary = BO.num(st.salary);
+    const earned = Math.round(salary / n * paidDays);
+    const adv = pays.filter(p => p.sid === st.id && p.type === "advance").reduce((s, p) => s + BO.num(p.amt), 0);
+    const paid = pays.filter(p => p.sid === st.id && p.type === "salary").reduce((s, p) => s + BO.num(p.amt), 0);
+    return { st, days, c, paidDays, earned, adv, paid, due: earned - adv - paid };
+  });
+}
+function SelfieCam({ onShot }) {
+  const _h = React.createElement;
+  const vRef = useRef(null), sRef = useRef(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("no camera");
+        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 } }, audio: false });
+        if (!live) { s.getTracks().forEach(t => t.stop()); return; }
+        sRef.current = s; if (vRef.current) { vRef.current.srcObject = s; vRef.current.play().catch(() => {}); }
+      } catch (e) { setErr("Camera not available — take a photo instead."); }
+    })();
+    return () => { live = false; if (sRef.current) sRef.current.getTracks().forEach(t => t.stop()); };
+  }, []);
+  const snap = () => {
+    const v = vRef.current; if (!v || !v.videoWidth) return;
+    const w = 240, h = Math.round(240 * v.videoHeight / v.videoWidth), c = document.createElement("canvas"); c.width = w; c.height = h;
+    const x = c.getContext("2d"); x.translate(w, 0); x.scale(-1, 1); x.drawImage(v, 0, 0, w, h);
+    onShot(c.toDataURL("image/jpeg", 0.6));
+  };
+  const file = e => { const f = e.target.files && e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => onShot(await kioskShrink(r.result, 240)); r.readAsDataURL(f); };
+  return _h("div", { style: { textAlign: "center" } },
+    !err && _h("video", { ref: vRef, playsInline: true, muted: true, "data-t": "att-video", style: { width: "100%", maxWidth: 320, borderRadius: 14, transform: "scaleX(-1)", background: "#000" } }),
+    !err && _h("button", { className: "btn-p", "data-t": "att-snap", onClick: snap, style: { width: "100%", maxWidth: 320, marginTop: 8 } }, "📸 Take selfie"),
+    err && _h("div", { style: { fontSize: 12.5, color: "#b45309", marginBottom: 6 } }, err),
+    _h("label", { className: "btn-s", style: { display: "inline-block", marginTop: 8, padding: "8px 12px", cursor: "pointer", fontSize: 12.5 } }, "📷 Use phone camera", _h("input", { type: "file", accept: "image/*", capture: "user", "data-t": "att-file", onChange: file, style: { display: "none" } })));
+}
+function StaffView({ user }) {
+  const _h = React.createElement;
+  const boss = BO.boss(user);
+  const [tab, setTab] = useState("punch");
+  const [staff, setStaff] = useState([]);
+  const load = () => StaffStore.list().then(setStaff);
+  useEffect(() => { load(); }, []);
+  const active = staff.filter(s => s.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+  const tabs = [["punch", "Mark attendance"], ["today", "Today"]].concat(boss ? [["month", "Month & salary"], ["pay", "Advance / pay"], ["staff", "Staff list"]] : []);
+  let body = null;
+  if (tab === "punch") body = _h(AttPunch, { user, staff: active });
+  if (tab === "today") body = _h(AttToday, { user, staff: active });
+  if (tab === "month" && boss) body = _h(AttMonthView, { user, staff });
+  if (tab === "pay" && boss) body = _h(StaffPay, { user, staff: active });
+  if (tab === "staff" && boss) body = _h(StaffList, { user, staff, onSaved: load });
+  return boPage("👥 Staff", "Selfie attendance, monthly salary, advances.", _h(React.Fragment, null, boTabs(tabs, tab, setTab), body));
+}
+function AttPunch({ user, staff }) {
+  const _h = React.createElement;
+  const [sel, setSel] = useState(null);
+  const [pin, setPin] = useState("");
+  const [ok, setOk] = useState(false);
+  const [shot, setShot] = useState("");
+  const [today, setToday] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { AttStore.list(BO.ym()).then(l => setToday(l.filter(p => p.d === localDateStr()))); }, [msg]);
+  const reset = () => { setSel(null); setPin(""); setOk(false); setShot(""); };
+  const pick = s => { setMsg(""); setSel(s); setPin(""); setShot(""); setOk(!s.pin); };
+  const checkPin = async () => { if ((await StaffStore.pinHash(sel.id, pin)) === sel.pin) setOk(true); else { alert("Wrong PIN"); setPin(""); } };
+  const last = s => today.filter(p => p.sid === s.id).sort((a, b) => b.t - a.t)[0];
+  const punch = async type => {
+    if (!shot) { alert("Take the selfie first"); return; }
+    setBusy(true);
+    try {
+      const now = new Date(), id = BO.id("A");
+      const p = { id, sid: sel.id, t: now.getTime(), d: localDateStr(now), type, src: "selfie", by: BO.by(user) };
+      await AttStore.add(p);
+      AttStore.putSelfie(p.d, id, shot).catch(() => {});
+      AuditLog.add("ATTENDANCE_" + type.toUpperCase(), sel.name + " · " + localTimeStr(now));
+      setMsg("✅ " + sel.name + " — " + (type === "in" ? "IN" : "OUT") + " at " + localTimeStr(now));
+      reset();
+    } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  if (!staff.length) return _h("div", { className: "card", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, "No staff added yet. The Owner/Manager can add staff in the Staff list tab.");
+  if (!sel) return _h(React.Fragment, null,
+    msg && _h("div", { role: "status", "data-t": "att-msg", style: { padding: "10px 12px", borderRadius: 10, background: "#f0fdf4", color: "#15803d", fontWeight: 700, marginBottom: 10 } }, msg),
+    _h("div", { style: { fontSize: 13, color: "var(--muted)", marginBottom: 8 } }, "Tap your name"),
+    _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 8 } }, staff.map(s => { const l = last(s);
+      return _h("button", { key: s.id, "data-t": "att-staff", onClick: () => pick(s), style: { padding: 12, borderRadius: 14, border: "1.5px solid " + (l && l.type === "in" ? "#86efac" : "var(--border)"), background: l && l.type === "in" ? "#f0fdf4" : "#fff", textAlign: "left", cursor: "pointer" } },
+        _h("div", { style: { fontWeight: 800, color: "var(--navy)" } }, s.name), _h("div", { style: { fontSize: 11, color: "var(--muted)" } }, s.role || ""), _h("div", { style: { fontSize: 11, color: l ? (l.type === "in" ? "#15803d" : "#b45309") : "var(--muted)", marginTop: 3 } }, l ? (l.type === "in" ? "IN " : "OUT ") + localTimeStr(new Date(l.t)) : "Not marked today")); })));
+  const l = last(sel), next = l && l.type === "in" ? "out" : "in";
+  return _h("div", { className: "card", "data-t": "att-card", style: { padding: 14, maxWidth: 420, margin: "0 auto" } },
+    _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 } }, _h("b", { style: { fontSize: 17 } }, sel.name), _h("button", { className: "btn-s", onClick: reset, style: { width: "auto", padding: "5px 10px" } }, "✕")),
+    !ok ? _h("div", null, _h("label", { style: BO_LABEL }, "Your 4-digit PIN"), _h("input", { "data-t": "att-pin", type: "password", inputMode: "numeric", maxLength: 4, value: pin, onChange: e => setPin(e.target.value.replace(/\D/g, "")), style: { ...BO_FIELD, fontSize: 20, letterSpacing: 8, textAlign: "center" } }),
+        _h("button", { className: "btn-p", "data-t": "att-pin-ok", disabled: pin.length !== 4, onClick: checkPin, style: { width: "100%", marginTop: 8 } }, "Next"))
+      : !shot ? _h(SelfieCam, { onShot: setShot })
+      : _h("div", { style: { textAlign: "center" } },
+        _h("img", { src: shot, alt: "Selfie", "data-t": "att-shot", style: { width: 160, borderRadius: 14 } }),
+        _h("div", { style: { fontSize: 12, color: "var(--muted)", margin: "6px 0 10px" } }, new Date().toLocaleString("en-IN")),
+        _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+          _h("button", { className: "btn-p", "data-t": "att-in", disabled: busy, onClick: () => punch("in"), style: { background: next === "in" ? "#15803d" : "#94a3b8" } }, "🟢 IN"),
+          _h("button", { className: "btn-p", "data-t": "att-out", disabled: busy, onClick: () => punch("out"), style: { background: next === "out" ? "#b91c1c" : "#94a3b8" } }, "🔴 OUT")),
+        _h("button", { className: "btn-s", onClick: () => setShot(""), style: { marginTop: 8, width: "auto", padding: "5px 10px", fontSize: 12 } }, "Retake")));
+}
+function AttToday({ user, staff }) {
+  const _h = React.createElement;
+  const boss = BO.boss(user);
+  const [d, setD] = useState(localDateStr());
+  const [ps, setPs] = useState([]);
+  const [sf, setSf] = useState({});
+  const [man, setMan] = useState(null);
+  const [big, setBig] = useState("");
+  const load = () => { AttStore.list(BO.ym(d)).then(l => setPs(l.filter(p => p.d === d))); AttStore.selfies(d).then(setSf); };
+  useEffect(() => { load(); }, [d]);
+  const saveManual = async () => {
+    if (!man.sid || !man.time) return;
+    const t = new Date(d + "T" + man.time + ":00").getTime();
+    await AttStore.add({ id: BO.id("A"), sid: man.sid, t, d, type: man.type, src: "manual", by: BO.by(user), note: String(man.note || "").slice(0, 60) });
+    const s = staff.find(x => x.id === man.sid); AuditLog.add("ATTENDANCE_MANUAL", (s ? s.name : man.sid) + " · " + man.type + " " + d + " " + man.time + (man.note ? " · " + man.note : ""));
+    setMan(null); load();
+  };
+  return _h(React.Fragment, null,
+    _h("div", { style: { display: "flex", gap: 8, marginBottom: 10 } }, _h("input", { type: "date", value: d, max: localDateStr(), onChange: e => setD(e.target.value), "aria-label": "Date", style: { ...BO_FIELD, flex: 1 } }),
+      boss && _h("button", { className: "btn-s", "data-t": "att-manual", onClick: () => setMan({ sid: staff[0] ? staff[0].id : "", type: "in", time: "09:00", note: "" }), style: { width: "auto" } }, "➕ Manual entry")),
+    man && _h("div", { className: "card", style: { padding: 12, marginBottom: 10, display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 6 } },
+      _h("select", { "aria-label": "Staff", value: man.sid, onChange: e => setMan({ ...man, sid: e.target.value }), style: BO_FIELD }, staff.map(s => _h("option", { key: s.id, value: s.id }, s.name))),
+      _h("select", { "aria-label": "In or out", value: man.type, onChange: e => setMan({ ...man, type: e.target.value }), style: BO_FIELD }, _h("option", { value: "in" }, "IN"), _h("option", { value: "out" }, "OUT")),
+      _h("input", { "aria-label": "Time", type: "time", value: man.time, onChange: e => setMan({ ...man, time: e.target.value }), style: BO_FIELD }),
+      _h("input", { "aria-label": "Reason", value: man.note, maxLength: 60, onChange: e => setMan({ ...man, note: e.target.value }), placeholder: "Reason (forgot to punch…)", style: { ...BO_FIELD, gridColumn: "1 / 3" } }),
+      _h("button", { className: "btn-p", "data-t": "att-manual-save", onClick: saveManual }, "Save")),
+    staff.map(s => { const mine = ps.filter(p => p.sid === s.id).sort((a, b) => a.t - b.t); const i = mine.find(p => p.type === "in"), o = mine.filter(p => p.type === "out").pop();
+      const hrs = i && o && o.t > i.t ? ((o.t - i.t) / 3600000).toFixed(1) + " h" : "";
+      return _h("div", { key: s.id, className: "card", "data-t": "att-today-row", style: { padding: "10px 12px", marginBottom: 6, display: "flex", gap: 10, alignItems: "center" } },
+        _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 700 } }, s.name), _h("div", { style: { fontSize: 11.5, color: mine.length ? "var(--navy)" : "#b91c1c" } }, mine.length ? mine.map(p => (p.type === "in" ? "IN " : "OUT ") + localTimeStr(new Date(p.t)) + (p.src === "manual" ? " (manual)" : p.src === "csv" ? " (machine)" : "")).join(" · ") + (hrs ? " · " + hrs : "") : "Absent / not marked")),
+        mine.filter(p => sf["p_" + p.id]).map(p => _h("img", { key: p.id, src: sf["p_" + p.id], alt: s.name + " selfie", onClick: () => setBig(sf["p_" + p.id]), style: { width: 40, height: 40, objectFit: "cover", borderRadius: 8, cursor: "zoom-in" } }))); }),
+    big && _h("div", { onClick: () => setBig(""), style: { position: "fixed", inset: 0, background: "rgba(0,0,0,.8)", zIndex: 950, display: "flex", alignItems: "center", justifyContent: "center" } }, _h("img", { src: big, alt: "Selfie", style: { maxWidth: "90vw", maxHeight: "80vh", borderRadius: 14 } })));
+}
+// machine CSV → punches. Columns are found by their names: ID / Emp code,
+// Name, Date, Time (or one Date-time column), In/Out (optional — without it
+// the first punch of a day is IN and the last is OUT).
+function parseAttCsv(text, staff) {
+  const rows = String(text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => { const out = []; let cur = "", q = false; for (const ch of l) { if (ch === '"') q = !q; else if ((ch === "," || ch === ";" || ch === "\t") && !q) { out.push(cur.trim()); cur = ""; } else cur += ch; } out.push(cur.trim()); return out; });
+  if (rows.length < 2) return { punches: [], unknown: [], bad: 0 };
+  const H = rows[0].map(h => h.toLowerCase());
+  const used = [];
+  const col = re => { const i = H.findIndex((h, k) => used.indexOf(k) < 0 && re.test(h)); if (i >= 0) used.push(i); return i; };
+  const cName = col(/name/), cDT = col(/date.?time|timestamp|punch.?time|log.?time|check.?time|att.?time/), cD = cDT >= 0 ? -1 : col(/date/), cT = cDT >= 0 ? -1 : col(/time/);
+  const cTy = col(/(in.?out|type|status|state|direction|punch)/), cId = col(/(^|\b)(id|emp|code|user|enroll|badge|ac-?no|no\.?$)/);
+  const toISO = s => { s = String(s || "").trim(); let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/); if (m) return m[1] + "-" + m[2].padStart(2, "0") + "-" + m[3].padStart(2, "0"); m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/); if (m) { const y = m[3].length === 2 ? "20" + m[3] : m[3]; return y + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0"); } return ""; };
+  const toHM = s => { const m = String(s || "").match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?/i); if (!m) return ""; let h = Number(m[1]); if (m[3]) { const pm = /p/i.test(m[3]); if (pm && h < 12) h += 12; if (!pm && h === 12) h = 0; } return String(h).padStart(2, "0") + ":" + m[2]; };
+  const byMachine = {}, byName = {};
+  staff.forEach(s => { if (s.machineId) byMachine[String(s.machineId).trim().toLowerCase()] = s; byName[s.name.trim().toLowerCase()] = s; });
+  const raw = [], unknown = {}; let bad = 0;
+  rows.slice(1).forEach(r => {
+    const idv = cId >= 0 ? String(r[cId] || "").trim().toLowerCase() : "", nmv = cName >= 0 ? String(r[cName] || "").trim().toLowerCase() : "";
+    const st = (idv && byMachine[idv]) || (nmv && byName[nmv]);
+    const dtS = cDT >= 0 ? r[cDT] : (r[cD] || "") + " " + (r[cT] || "");
+    const d = toISO(dtS), hm = toHM(cDT >= 0 ? String(r[cDT] || "").replace(/^\S+\s*/, "") : r[cT]);
+    if (!d || !hm) { bad++; return; }
+    if (!st) { unknown[r[cName] || r[cId] || "?"] = 1; return; }
+    const tv = cTy >= 0 ? String(r[cTy] || "").toLowerCase() : "";
+    const type = /out|exit|c\/out|checkout|^1$|^o$/.test(tv) ? "out" : /in|entry|c\/in|checkin|^0$|^i$/.test(tv) ? "in" : "";
+    raw.push({ sid: st.id, d, t: new Date(d + "T" + hm + ":00").getTime(), type });
+  });
+  const groups = {}; raw.forEach(p => { (groups[p.sid + "|" + p.d] = groups[p.sid + "|" + p.d] || []).push(p); });
+  const punches = [];
+  Object.values(groups).forEach(g => { g.sort((a, b) => a.t - b.t); g.forEach((p, i) => { const type = p.type || (i === 0 ? "in" : i === g.length - 1 ? "out" : ""); if (type) punches.push({ id: BO.id("A"), sid: p.sid, t: p.t, d: p.d, type, src: "csv" }); }); });
+  return { punches, unknown: Object.keys(unknown), bad };
+}
+function AttMonthView({ user, staff }) {
+  const _h = React.createElement;
+  const [ym, setYm] = useState(BO.ym());
+  const [ps, setPs] = useState([]);
+  const [mk, setMk] = useState([]);
+  const [pays, setPays] = useState([]);
+  const [msg, setMsg] = useState("");
+  const load = () => Promise.all([AttStore.list(ym), AttStore.marks(ym), PayStore.list(ym)]).then(([a, b, c]) => { setPs(a); setMk(b); setPays(c); });
+  useEffect(() => { load(); }, [ym]);
+  const list = staff.filter(s => s.active !== false || ps.some(p => p.sid === s.id));
+  const rows = attMonth(list, ym, ps, mk, pays);
+  const n = BO.daysIn(ym);
+  const CYCLE = ["P", "H", "L", "A"]; // tap: absent → present → half → leave → absent
+  const COL = { P: "#16a34a", H: "#d97706", A: "#dc2626", L: "#2563eb", W: "#94a3b8", "": "#e5e7eb" };
+  const cell = async (st, i, v) => {
+    const d = ym + "-" + String(i + 1).padStart(2, "0");
+    if (d > localDateStr()) return;
+    const nv = CYCLE.indexOf(v) < 0 ? "P" : CYCLE[(CYCLE.indexOf(v) + 1) % CYCLE.length];
+    await AttStore.mark(ym, st.id, d, nv, BO.by(user)); AuditLog.add("ATTENDANCE_MARK", st.name + " · " + d + " · " + (nv || "auto")); load();
+  };
+  const importCsv = e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return; e.target.value = "";
+    const r = new FileReader();
+    r.onload = async () => {
+      const res = parseAttCsv(r.result, staff);
+      if (!res.punches.length) { setMsg("❌ No punches found. " + (res.unknown.length ? "Names/IDs not in the staff list: " + res.unknown.slice(0, 8).join(", ") + ". Add their machine ID in the Staff list." : "Check the file has Date and Time columns.")); return; }
+      const added = await AttStore.addMany(res.punches);
+      AuditLog.add("ATTENDANCE_CSV", added + " punches from " + f.name);
+      setMsg("✅ " + added + " punches added" + (res.punches.length - added ? " (" + (res.punches.length - added) + " were already there)" : "") + (res.unknown.length ? ". Not matched: " + res.unknown.slice(0, 8).join(", ") : "") + (res.bad ? ". " + res.bad + " rows skipped (no date/time)" : "") + ".");
+      load();
+    };
+    r.readAsText(f);
+  };
+  const exportCsv = () => {
+    const head = ["Staff", "Role"].concat(Array.from({ length: n }, (_, i) => String(i + 1))).concat(["Present", "Half", "Leave", "Week off", "Absent", "Paid days", "Monthly salary", "Earned", "Advance", "Paid", "Balance"]);
+    downloadCSV([head.join(",")].concat(rows.map(r => [r.st.name, r.st.role || ""].concat(r.days).concat([r.c.P, r.c.H, r.c.L, r.c.W, r.c.A, r.paidDays, BO.num(r.st.salary), r.earned, r.adv, r.paid, r.due]).map(BO.csvCell).join(","))).join("\n"), "AtithiBook_Attendance_" + ym + ".csv");
+  };
+  return _h(React.Fragment, null, boMonthPicker(ym, setYm),
+    _h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 } },
+      _h("label", { className: "btn-s", "data-t": "att-csv-label", style: { width: "auto", padding: "6px 10px", fontSize: 12, cursor: "pointer" } }, "⬆️ Machine CSV", _h("input", { type: "file", accept: ".csv,.txt,text/csv", "data-t": "att-csv", onChange: importCsv, style: { display: "none" } })),
+      _h("button", { className: "btn-s", onClick: exportCsv, style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⬇️ CSV")),
+    msg && _h("div", { role: "status", "data-t": "att-csv-msg", style: { fontSize: 12.5, margin: "0 0 8px", color: /^✅/.test(msg) ? "#15803d" : "#b91c1c" } }, msg),
+    _h("div", { style: { fontSize: 11, color: "var(--muted)", marginBottom: 6 } }, "P present · H half day (under 4½ h) · A absent · L paid leave · W weekly off. Tap a day to change it (A → P → H → L → A)."),
+    _h("div", { style: { overflowX: "auto" } }, _h("table", { "data-t": "att-table", style: { borderCollapse: "collapse", fontSize: 11, minWidth: 600 } },
+      _h("thead", null, _h("tr", null, _h("th", { style: { textAlign: "left", padding: "4px 6px", position: "sticky", left: 0, background: "var(--bg, #fff)" } }, "Staff"), Array.from({ length: n }, (_, i) => _h("th", { key: i, style: { padding: 2, fontWeight: 600, color: "var(--muted)" } }, i + 1)))),
+      _h("tbody", null, rows.map(r => _h("tr", { key: r.st.id }, _h("td", { style: { padding: "4px 6px", fontWeight: 700, whiteSpace: "nowrap", position: "sticky", left: 0, background: "var(--bg, #fff)" } }, r.st.name),
+        r.days.map((v, i) => _h("td", { key: i, style: { padding: 1 } }, _h("button", { "data-t": "att-cell", "aria-label": r.st.name + " day " + (i + 1) + " " + (v || "not set"), onClick: () => cell(r.st, i, v), style: { width: 22, height: 22, border: "none", borderRadius: 4, background: COL[v] || "#e5e7eb", color: v ? "#fff" : "#94a3b8", fontWeight: 800, fontSize: 10, cursor: "pointer", padding: 0 } }, v || "·")))))))),
+    _h("h3", { style: { fontSize: 14, margin: "14px 0 6px" } }, "Salary for " + BO.ymLabel(ym)),
+    rows.map(r => _h("div", { key: r.st.id, className: "card", "data-t": "sal-row", style: { padding: "10px 12px", marginBottom: 6 } },
+      _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("b", null, r.st.name), _h("b", { "data-t": "sal-due", style: { color: r.due > 0 ? "#b45309" : "#15803d" } }, r.due > 0 ? "Due " + fmtMoney(r.due) : r.due < 0 ? "Paid extra " + fmtMoney(-r.due) : "Settled")),
+      _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, "P " + r.c.P + " · H " + r.c.H + " · L " + r.c.L + " · W " + r.c.W + " · A " + r.c.A + " → " + r.paidDays + " paid days × " + fmtMoney(Math.round(BO.num(r.st.salary) / n)) + "/day = " + fmtMoney(r.earned) + (r.adv ? " · advance " + fmtMoney(r.adv) : "") + (r.paid ? " · paid " + fmtMoney(r.paid) : "")))));
+}
+function StaffPay({ user, staff }) {
+  const _h = React.createElement;
+  const [ym, setYm] = useState(BO.ym());
+  const [list, setList] = useState([]);
+  const [f, setF] = useState({ sid: "", type: "advance", amt: "", mode: "Cash", date: localDateStr(), note: "" });
+  const [busy, setBusy] = useState(false);
+  const load = () => PayStore.list(ym).then(setList);
+  useEffect(() => { load(); }, [ym]);
+  useEffect(() => { if (!f.sid && staff[0]) setF(x => ({ ...x, sid: staff[0].id })); }, [staff.length]);
+  const nm = id => { const s = staff.find(x => x.id === id); return s ? s.name : "(removed)"; };
+  const save = async () => {
+    if (!f.sid || !(BO.num(f.amt) > 0)) { alert("Pick the staff and enter the amount"); return; }
+    setBusy(true);
+    try {
+      const p = { id: BO.id("SP"), sid: f.sid, type: f.type, amt: BO.num(f.amt), mode: f.mode, date: f.date, note: String(f.note || "").slice(0, 80), by: BO.by(user), at: Date.now() };
+      await PayStore.add(p);
+      await ExpStore.auto({ date: p.date, cat: p.type === "advance" ? "Staff advance" : "Salary", amt: p.amt, mode: p.mode, to: nm(p.sid), note: p.note, ref: p.id, by: p.by });
+      AuditLog.add(p.type === "advance" ? "STAFF_ADVANCE" : "SALARY_PAID", nm(p.sid) + " · " + fmtMoney(p.amt));
+      setF({ ...f, amt: "", note: "" }); if (BO.ym(p.date) !== ym) setYm(BO.ym(p.date)); else load();
+    } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  const del = async p => { if (!window.confirm("Delete this entry? " + nm(p.sid) + " · " + fmtMoney(p.amt) + "\n(The matching expense line, if any, stays — delete it in Expenses.)")) return; await PayStore.remove(ym, p.id); AuditLog.add("STAFF_PAY_DELETED", nm(p.sid) + " · " + fmtMoney(p.amt)); load(); };
+  if (!staff.length) return _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "Add staff first.");
+  return _h(React.Fragment, null,
+    _h("div", { className: "card", style: { padding: 14, marginBottom: 10 } },
+      _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+        _h("div", null, _h("label", { style: BO_LABEL }, "Staff"), _h("select", { "data-t": "pay-staff", value: f.sid, onChange: e => setF({ ...f, sid: e.target.value }), style: BO_FIELD }, staff.map(s => _h("option", { key: s.id, value: s.id }, s.name)))),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Type"), _h("select", { "data-t": "pay-type", value: f.type, onChange: e => setF({ ...f, type: e.target.value }), style: BO_FIELD }, _h("option", { value: "advance" }, "Advance"), _h("option", { value: "salary" }, "Salary payment"))),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Amount (₹)"), _h("input", { "data-t": "pay-amt", type: "number", min: 0, value: f.amt, onChange: e => setF({ ...f, amt: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Paid by"), _h("select", { value: f.mode, onChange: e => setF({ ...f, mode: e.target.value }), style: BO_FIELD }, ["Cash", "UPI", "Bank"].map(m => _h("option", { key: m }, m)))),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Date"), _h("input", { type: "date", value: f.date, max: localDateStr(), onChange: e => setF({ ...f, date: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Note"), _h("input", { value: f.note, maxLength: 80, onChange: e => setF({ ...f, note: e.target.value }), style: BO_FIELD }))),
+      _h("button", { className: "btn-p", "data-t": "pay-save", disabled: busy, onClick: save, style: { width: "100%", marginTop: 10 } }, "Save")),
+    boMonthPicker(ym, setYm),
+    list.length === 0 && _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "No entries this month."),
+    list.slice().sort((a, b) => b.at - a.at).map(p => _h("div", { key: p.id, className: "card", "data-t": "pay-row", style: { padding: "10px 12px", marginBottom: 6, display: "flex", gap: 10, alignItems: "center" } },
+      _h("div", { style: { flex: 1 } }, _h("b", null, nm(p.sid)), _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, (p.type === "advance" ? "Advance" : "Salary") + " · " + p.date + " · " + p.mode + (p.note ? " · " + p.note : ""))),
+      _h("b", null, fmtMoney(p.amt)), _h("button", { "aria-label": "Delete", onClick: () => del(p), style: { border: "none", background: "transparent", cursor: "pointer" } }, "🗑️"))));
+}
+function StaffList({ user, staff, onSaved }) {
+  const _h = React.createElement;
+  const [ed, setEd] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!ed.name.trim()) { alert("Enter the name"); return; }
+    if (ed.newPin && !/^\d{4}$/.test(ed.newPin)) { alert("PIN must be 4 digits"); return; }
+    setBusy(true);
+    try {
+      const id = ed.id || BO.id("ST");
+      const rec = { id, name: ed.name.trim().slice(0, 40), role: String(ed.role || "").slice(0, 30), mobile: String(ed.mobile || "").replace(/[^\d+]/g, "").slice(0, 13), salary: BO.num(ed.salary), off: ed.off === "" ? "" : Number(ed.off), machineId: String(ed.machineId || "").trim().slice(0, 20), join: ed.join || "", active: ed.active !== false };
+      if (ed.newPin) rec.pin = await StaffStore.pinHash(id, ed.newPin); else if (ed.pin && !ed.clearPin) rec.pin = ed.pin;
+      await BO.tx(StaffStore.K, l => ed.id ? l.map(x => x.id === id ? rec : x) : l.concat([rec]));
+      AuditLog.add(ed.id ? "STAFF_EDITED" : "STAFF_ADDED", rec.name);
+      setEd(null); onSaved();
+    } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  return _h(React.Fragment, null,
+    _h("button", { className: "btn-p", "data-t": "staff-new", onClick: () => setEd({ name: "", role: "", mobile: "", salary: "", off: "", machineId: "", join: localDateStr(), newPin: "" }), style: { width: "auto", marginBottom: 10 } }, "➕ Add staff"),
+    ed && _h("div", { className: "card", "data-t": "staff-edit", style: { padding: 14, marginBottom: 10 } },
+      _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+        _h("div", null, _h("label", { style: BO_LABEL }, "Name"), _h("input", { "data-t": "staff-name", value: ed.name, maxLength: 40, onChange: e => setEd({ ...ed, name: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Job"), _h("input", { value: ed.role, maxLength: 30, onChange: e => setEd({ ...ed, role: e.target.value }), placeholder: "Cook, Housekeeping…", style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Monthly salary (₹)"), _h("input", { "data-t": "staff-salary", type: "number", min: 0, value: ed.salary, onChange: e => setEd({ ...ed, salary: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Weekly off"), _h("select", { "data-t": "staff-off", value: ed.off, onChange: e => setEd({ ...ed, off: e.target.value }), style: BO_FIELD }, _h("option", { value: "" }, "None"), WEEKDAYS.map((w, i) => _h("option", { key: i, value: String(i) }, w)))),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Mobile"), _h("input", { value: ed.mobile, maxLength: 13, inputMode: "tel", onChange: e => setEd({ ...ed, mobile: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Joined on"), _h("input", { type: "date", value: ed.join, onChange: e => setEd({ ...ed, join: e.target.value }), style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Attendance PIN (4 digits)"), _h("input", { "data-t": "staff-pin", type: "password", inputMode: "numeric", maxLength: 4, value: ed.newPin, onChange: e => setEd({ ...ed, newPin: e.target.value.replace(/\D/g, "") }), placeholder: ed.pin ? "•••• (set) — type to change" : "optional", style: BO_FIELD })),
+        _h("div", null, _h("label", { style: BO_LABEL }, "Biometric machine ID"), _h("input", { "data-t": "staff-machine", value: ed.machineId, maxLength: 20, onChange: e => setEd({ ...ed, machineId: e.target.value }), placeholder: "for machine CSV", style: BO_FIELD }))),
+      ed.id && ed.pin && _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, marginTop: 8 } }, _h("input", { type: "checkbox", checked: !!ed.clearPin, onChange: e => setEd({ ...ed, clearPin: e.target.checked }), style: { width: 18, height: 18, margin: 0 } }), "Remove PIN"),
+      ed.id && _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, marginTop: 8 } }, _h("input", { type: "checkbox", checked: ed.active === false, onChange: e => setEd({ ...ed, active: !e.target.checked }), style: { width: 18, height: 18, margin: 0 } }), "Left the job (hide from attendance)"),
+      _h("div", { style: { display: "flex", gap: 6, marginTop: 10 } }, _h("button", { className: "btn-p", "data-t": "staff-save", disabled: busy, onClick: save, style: { flex: 1 } }, "Save"), _h("button", { className: "btn-s", onClick: () => setEd(null), style: { width: "auto" } }, "Cancel"))),
+    staff.length === 0 && _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "No staff yet."),
+    staff.slice().sort((a, b) => (a.active === false) - (b.active === false) || a.name.localeCompare(b.name)).map(s => _h("div", { key: s.id, className: "card", "data-t": "staff-row", style: { padding: "10px 12px", marginBottom: 6, display: "flex", gap: 10, alignItems: "center", opacity: s.active === false ? .55 : 1 } },
+      _h("div", { style: { flex: 1, minWidth: 0 } }, _h("b", null, s.name), _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, [s.role, s.salary ? fmtMoney(s.salary) + "/month" : "", s.off !== "" && s.off != null ? "off " + WEEKDAYS[s.off] : "", s.machineId ? "machine " + s.machineId : "", s.pin ? "PIN set" : "", s.active === false ? "left" : ""].filter(Boolean).join(" · "))),
+      _h("button", { className: "btn-s", "aria-label": "Edit " + s.name, onClick: () => setEd({ ...s, off: s.off === "" || s.off == null ? "" : String(s.off), newPin: "" }), style: { width: "auto", padding: "5px 8px" } }, "✏️"))));
+}
+
+// ── Reports ────────────────────────────────────────────────────────────
+async function boLoadMonth(ym, bookings, rooms) {
+  const n = BO.daysIn(ym), days = Array.from({ length: n }, (_, i) => ym + "-" + String(i + 1).padStart(2, "0"));
+  // room bills: checked out in this month (live list + this & last month's archive)
+  const arch = [];
+  for (const k of [ym, BO.ymAdd(ym, -1)]) { try { const v = await WS.get("bookings_archive_" + k.replace("-", "_"), true); if (Array.isArray(v)) arch.push(...v); } catch (e) {} }
+  const seen = {}, all = [];
+  (bookings || []).concat(arch).forEach(b => { if (b && b.id && !seen[b.id]) { seen[b.id] = 1; all.push(b); } });
+  const outs = all.filter(b => b.status === "checkedout" && String(b.checkOutActual || "").slice(0, 7) === ym);
+  const roomRows = outs.map(b => { const room = (rooms || []).find(r => r.id === b.roomId); const G = calcBillGST(b, room, rooms); return { d: String(b.checkOutActual).slice(0, 10), b, room: BO.num(G.roomAmt), food: BO.num(G.foodAmt), other: BO.num(G.subtotal) - BO.num(G.roomAmt) - BO.num(G.foodAmt), gst: BO.num(G.totalGST), total: BO.num(G.grandTotal) }; });
+  const rb = []; const today = localDateStr();
+  for (const d of days) { if (d > today) break; try { const l = await RestaurantBills.list(d); (l || []).forEach(x => { if (x && !x.voided && !x.cancelled) rb.push(x); }); } catch (e) {} }
+  const exp = hasFeature("expenses") ? await ExpStore.list(ym) : [];
+  let stock = null;
+  if (hasFeature("stock")) { const [items, mv] = await Promise.all([StockStore.items(), BO.list(StockStore.mvKey(ym))]); stock = { items, mv }; }
+  let staff = null;
+  if (hasFeature("staff_attendance")) { const [st, ps, mk, pays] = await Promise.all([StaffStore.list(), AttStore.list(ym), AttStore.marks(ym), PayStore.list(ym)]); staff = attMonth(st.filter(s => s.active !== false || ps.some(p => p.sid === s.id)), ym, ps, mk, pays); }
+  // v5.47.1 banquet (only with the Banquet add-on)
+  let bq = null;
+  if (hasFeature("banquet")) {
+    const [evs, cfg] = await Promise.all([BQ.events().catch(() => []), BQ.cfg().catch(() => BQ_DEFAULT_CFG)]);
+    const seenE = {}, list = (evs || []).filter(e => e && e.id && !seenE[e.id] && (seenE[e.id] = 1));
+    const withC = list.map(e => ({ e, c: bqCalc(e, cfg) }));
+    const billed = withC.filter(x => x.e.status === "done" && String((x.e.final && x.e.final.date) || x.e.date || "").slice(0, 7) === ym).map(x => ({ ...x, d: String((x.e.final && x.e.final.date) || x.e.date).slice(0, 10) }));
+    const inMonth = withC.filter(x => String(x.e.date || "").slice(0, 7) === ym);
+    const pays = []; list.forEach(e => (e.payments || []).forEach(p => { if (String(p.date || "").slice(0, 7) === ym) pays.push({ ...p, ev: e }); }));
+    const dues = withC.filter(x => (x.e.status === "booked" || x.e.status === "done") && x.c.due > 0).sort((a, b) => String(a.e.date).localeCompare(String(b.e.date)));
+    bq = { cfg, billed, inMonth, pays, dues };
+  }
+  return { days, roomRows, rb, exp, stock, staff, bq };
+}
+function ReportsView({ user, bookings, rooms }) {
+  const _h = React.createElement;
+  const [ym, setYm] = useState(BO.ym());
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { let live = true; setBusy(true); setData(null); boLoadMonth(ym, bookings, rooms).then(d => { if (live) setData(d); }).catch(e => console.warn("report:", e.message)).finally(() => live && setBusy(false)); return () => { live = false; }; }, [ym]);
+  const r = data;
+  const sum = (a, f) => (a || []).reduce((s, x) => s + BO.num(f(x)), 0);
+  const R = r ? (() => {
+    const roomNet = sum(r.roomRows, x => x.total - x.gst), roomGst = sum(r.roomRows, x => x.gst), roomTot = sum(r.roomRows, x => x.total);
+    const rbNet = sum(r.rb, x => x.taxable), rbGst = sum(r.rb, x => BO.num(x.cgst) + BO.num(x.sgst)), rbTot = sum(r.rb, x => x.total);
+    const expTot = sum(r.exp, x => x.amt);
+    const byCat = {}; r.exp.forEach(e => { byCat[e.cat] = (byCat[e.cat] || 0) + BO.num(e.amt); });
+    const byMode = {}; r.rb.forEach(b => { byMode[b.payMode || "—"] = (byMode[b.payMode || "—"] || 0) + BO.num(b.total); });
+    const items = {}; r.rb.forEach(b => (b.items || []).forEach(i => { const k = i.name; items[k] = items[k] || { q: 0, a: 0 }; items[k].q += BO.num(i.qty); items[k].a += BO.num(i.qty) * BO.num(i.price); }));
+    const top = Object.keys(items).map(k => ({ k, ...items[k] })).sort((a, b) => b.a - a.a).slice(0, 10);
+    const daily = r.days.map(d => ({ d, room: sum(r.roomRows.filter(x => x.d === d), x => x.total), rest: sum(r.rb.filter(x => x.date === d), x => x.total), exp: sum(r.exp.filter(x => x.date === d), x => x.amt) }));
+    let stock = null;
+    if (r.stock) { const act = r.stock.items.filter(i => i.active !== false); const nm = id => { const i = r.stock.items.find(x => x.id === id); return i ? i.name + " (" + i.unit + ")" : "?"; };
+      const used = {}; r.stock.mv.filter(m => m.type === "sale" || m.type === "service").forEach(m => { used[m.item] = (used[m.item] || 0) - BO.num(m.qty); });
+      stock = { value: act.reduce((s, i) => s + Math.max(0, BO.num(i.qty)) * BO.num(i.cost), 0), low: StockStore.low(act), used: Object.keys(used).map(k => ({ k: nm(k), q: Math.round(used[k] * 1000) / 1000 })).sort((a, b) => b.q - a.q).slice(0, 10), bought: sum(r.stock.mv.filter(m => m.type === "purchase"), m => BO.num(m.qty) * BO.num(m.cost)) }; }
+    let bq = null;
+    if (r.bq) {
+      const B = r.bq, st = {}; B.inMonth.forEach(x => { st[x.e.status] = (st[x.e.status] || 0) + 1; });
+      const byHall = {}, byType = {}, payMode = {};
+      B.billed.forEach(x => { const h = bqHallName(B.cfg, x.e.hallId); byHall[h] = (byHall[h] || 0) + x.c.total; byType[x.e.type || "Other"] = (byType[x.e.type || "Other"] || 0) + x.c.total; });
+      B.pays.forEach(p => { payMode[p.mode || "—"] = (payMode[p.mode || "—"] || 0) + BO.num(p.amt); });
+      bq = { st, byHall, byType, payMode, billedTot: sum(B.billed, x => x.c.total), billedNet: sum(B.billed, x => x.c.taxable), billedGst: sum(B.billed, x => x.c.gst), guests: sum(B.billed, x => x.c.billedPax), received: sum(B.pays, p => p.amt), dueTot: sum(B.dues, x => x.c.due), dues: B.dues.slice(0, 15), events: B.inMonth.length, nBilled: B.billed.length };
+      daily.forEach(dd => { dd.bq = sum(B.billed.filter(x => x.d === dd.d), x => x.c.total); });
+    }
+    const bqNet = bq ? bq.billedNet : 0, bqGst = bq ? bq.billedGst : 0, bqTot = bq ? bq.billedTot : 0;
+    return { roomNet, roomGst, roomTot, rbNet, rbGst, rbTot, bq, bqNet, bqGst, bqTot, expTot, byCat, byMode, top, daily, stock, net: roomNet + rbNet + bqNet - expTot, rooms: r.roomRows.length, bills: r.rb.length };
+  })() : null;
+  const money = v => (v < 0 ? "− " : "") + fmtMoney(Math.abs(Math.round(v)));
+  const line = (k, v, strong, color) => _h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: strong ? 15 : 13, padding: "3px 0", fontWeight: strong ? 800 : 400, color: color || "inherit" } }, _h("span", null, k), _h("span", null, v));
+  const card = (title, kids, dt) => _h("div", { className: "card", "data-t": dt, style: { padding: 14, marginBottom: 10 } }, _h("div", { style: { fontWeight: 800, color: "var(--navy)", marginBottom: 6 } }, title), kids);
+  const exportCsv = () => {
+    const L = [];
+    L.push("AtithiBook report," + BO.ymLabel(ym));
+    L.push(""); L.push("SUMMARY"); L.push("Rooms (bills checked out)," + R.rooms); L.push("Room bills total (incl. GST)," + Math.round(R.roomTot)); L.push("Restaurant bills," + R.bills); L.push("Restaurant total (incl. GST)," + Math.round(R.rbTot));
+    if (R.bq) { L.push("Banquet bills," + R.bq.nBilled); L.push("Banquet total (incl. GST)," + Math.round(R.bqTot)); }
+    L.push("GST collected," + Math.round(R.roomGst + R.rbGst + R.bqGst)); L.push("Revenue excl. GST," + Math.round(R.roomNet + R.rbNet + R.bqNet));
+    if (hasFeature("expenses")) { L.push("Expenses," + Math.round(R.expTot)); L.push("Revenue excl. GST minus expenses," + Math.round(R.net)); }
+    L.push(""); L.push("DAILY"); L.push("Date,Room bills,Restaurant,Banquet,Expenses"); R.daily.forEach(x => L.push([x.d, Math.round(x.room), Math.round(x.rest), Math.round(x.bq || 0), Math.round(x.exp)].join(",")));
+    if (R.bq) { L.push(""); L.push("BANQUET"); L.push("Events this month," + R.bq.events); L.push("Billed events," + R.bq.nBilled); L.push("Guests billed," + R.bq.guests); L.push("Money received this month," + Math.round(R.bq.received)); Object.keys(R.bq.payMode).forEach(m => L.push("  " + BO.csvCell(m) + "," + Math.round(R.bq.payMode[m]))); Object.keys(R.bq.byType).forEach(t => L.push("Type: " + BO.csvCell(t) + "," + Math.round(R.bq.byType[t]))); L.push("Balance due (all events)," + Math.round(R.bq.dueTot)); L.push("Event date,Client,Type,Due"); R.bq.dues.forEach(x => L.push([x.e.date, BO.csvCell((x.e.client && x.e.client.name) || ""), BO.csvCell(x.e.type || ""), x.c.due].join(","))); }
+    if (hasFeature("expenses")) { L.push(""); L.push("EXPENSES BY CATEGORY"); Object.keys(R.byCat).forEach(c => L.push(BO.csvCell(c) + "," + Math.round(R.byCat[c]))); }
+    L.push(""); L.push("RESTAURANT TOP ITEMS"); L.push("Item,Qty,Amount"); R.top.forEach(t => L.push([BO.csvCell(t.k), t.q, Math.round(t.a)].join(",")));
+    if (R.stock) { L.push(""); L.push("STOCK"); L.push("Stock value now," + Math.round(R.stock.value)); L.push("Purchased this month," + Math.round(R.stock.bought)); L.push("Most used,Qty"); R.stock.used.forEach(u => L.push(BO.csvCell(u.k) + "," + u.q)); }
+    if (r.staff) { L.push(""); L.push("STAFF"); L.push("Staff,Paid days,Earned,Advance,Paid,Balance"); r.staff.forEach(s => L.push([BO.csvCell(s.st.name), s.paidDays, s.earned, s.adv, s.paid, s.due].join(","))); }
+    downloadCSV(L.join("\n"), "AtithiBook_Report_" + ym + ".csv");
+  };
+  return boPage("📈 Reports", "Month summary — rooms, restaurant" + (hasFeature("banquet") ? ", banquet" : "") + (hasFeature("expenses") ? ", expenses" : "") + (hasFeature("stock") ? ", stock" : "") + (hasFeature("staff_attendance") ? ", staff" : "") + ".", _h(React.Fragment, null,
+    boMonthPicker(ym, setYm),
+    busy && _h("div", { "data-t": "rep-loading", style: { fontSize: 13, color: "var(--muted)", padding: 10 } }, "Loading the month…"),
+    R && _h(React.Fragment, null,
+      _h("div", { style: { display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 8 } }, _h("button", { className: "btn-s", "data-t": "rep-csv", onClick: exportCsv, style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⬇️ CSV (Excel)")),
+      card("💰 Money in", _h(React.Fragment, null,
+        line("Room bills (" + R.rooms + " check-outs)", money(R.roomTot)),
+        line("Restaurant bills (" + R.bills + ")", money(R.rbTot)),
+        R.bq && line("Banquet bills (" + R.bq.nBilled + ")", money(R.bqTot)),
+        line("Total billed (incl. GST)", money(R.roomTot + R.rbTot + R.bqTot), true),
+        line("GST in that", money(R.roomGst + R.rbGst + R.bqGst)),
+        line("Revenue without GST", money(R.roomNet + R.rbNet + R.bqNet), true)), "rep-income"),
+      hasFeature("expenses") && card("💸 Money out", _h(React.Fragment, null,
+        Object.keys(R.byCat).sort((a, b) => R.byCat[b] - R.byCat[a]).map(c => _h(React.Fragment, { key: c }, line(c, money(R.byCat[c])))),
+        line("Total expenses", money(R.expTot), true),
+        _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 6, paddingTop: 6 } }, line("Revenue without GST − expenses", money(R.net), true, R.net >= 0 ? "#15803d" : "#b91c1c"))), "rep-expense"),
+      card("🍽️ Restaurant", _h(React.Fragment, null,
+        Object.keys(R.byMode).map(m => _h(React.Fragment, { key: m }, line(m, money(R.byMode[m])))),
+        R.top.length > 0 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "Top items"),
+        R.top.map(t => _h(React.Fragment, { key: t.k }, line(t.k + " × " + t.q, money(t.a))))), "rep-rest"),
+      R.bq && card("🎉 Banquet", _h(React.Fragment, null,
+        line("Events this month", R.bq.events + (R.bq.events ? " (" + Object.keys(R.bq.st).map(k => (BQ_STATUS[k] ? BQ_STATUS[k][0] : k) + " " + R.bq.st[k]).join(", ") + ")" : "")),
+        line("Billed (" + R.bq.nBilled + (R.bq.nBilled === 1 ? " event" : " events") + " · " + R.bq.guests + " guests)", money(R.bq.billedTot)),
+        line("GST in that", money(R.bq.billedGst)),
+        line("Money received this month (advance + balance)", money(R.bq.received), true),
+        Object.keys(R.bq.payMode).map(m => _h(React.Fragment, { key: m }, line("  " + m, money(R.bq.payMode[m])))),
+        Object.keys(R.bq.byHall).length > 1 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "By hall"),
+        Object.keys(R.bq.byHall).length > 1 && Object.keys(R.bq.byHall).map(h => _h(React.Fragment, { key: h }, line(h, money(R.bq.byHall[h])))),
+        Object.keys(R.bq.byType).length > 0 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "By event type"),
+        Object.keys(R.bq.byType).map(t => _h(React.Fragment, { key: t }, line(t, money(R.bq.byType[t])))),
+        _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 6, paddingTop: 6 } }, line("Balance due (all events)", money(R.bq.dueTot), true, R.bq.dueTot > 0 ? "#b45309" : "#15803d")),
+        R.bq.dues.map(x => _h(React.Fragment, { key: x.e.id }, line(bqFmtDate(x.e.date) + " · " + ((x.e.client && x.e.client.name) || "") + " · " + (x.e.type || ""), money(x.c.due), false, "#92400e")))), "rep-bq"),
+      R.stock && card("📦 Stock", _h(React.Fragment, null,
+        line("Stock value now", money(R.stock.value)), line("Bought this month", money(R.stock.bought)),
+        R.stock.low.length > 0 && line("Low stock", R.stock.low.map(i => i.name).join(", "), false, "#b91c1c"),
+        R.stock.used.length > 0 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "Most used"),
+        R.stock.used.map(u => _h(React.Fragment, { key: u.k }, line(u.k, String(u.q))))), "rep-stock"),
+      r.staff && card("👥 Staff salary", _h(React.Fragment, null,
+        r.staff.map(s => _h(React.Fragment, { key: s.st.id }, line(s.st.name + " · " + s.paidDays + " days", (s.due > 0 ? "due " : "") + money(s.due > 0 ? s.due : s.earned)))),
+        line("Total earned", money(sum(r.staff, s => s.earned)), true)), "rep-staff"),
+      card("📅 Day by day", _h("div", { style: { overflowX: "auto" } }, _h("table", { style: { width: "100%", fontSize: 12, borderCollapse: "collapse" } },
+        _h("thead", null, _h("tr", null, ["Date", "Rooms", "Restaurant"].concat(R.bq ? ["Banquet"] : []).concat(hasFeature("expenses") ? ["Expenses"] : []).map(h => _h("th", { key: h, style: { textAlign: h === "Date" ? "left" : "right", padding: "4px 6px", borderBottom: "1px solid var(--border)" } }, h)))),
+        _h("tbody", null, R.daily.filter(x => x.room || x.rest || x.exp || x.bq).map(x => _h("tr", { key: x.d }, _h("td", { style: { padding: "3px 6px" } }, x.d.slice(8) + " " + BO.ymLabel(ym).split(" ")[0].slice(0, 3)), _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.room ? money(x.room) : "—"), _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.rest ? money(x.rest) : "—"), R.bq && _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.bq ? money(x.bq) : "—"), hasFeature("expenses") && _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.exp ? money(x.exp) : "—")))))), "rep-daily"))));
+}
+
 function KitchenView({ user, orders, token }) {
   const _h = React.createElement;
   const [busy, setBusy] = useState("");
   const [, tick] = useState(0);
   useEffect(() => { const iv = setInterval(() => tick(x => x + 1), 30000); return () => clearInterval(iv); }, []);
-  const list = (orders || []).filter(o => ["kot", "preparing", "ready"].indexOf(o.status) >= 0).sort((a, b) => (a.kotAt || a.createdAt || 0) - (b.kotAt || b.createdAt || 0));
+  // v5.45.1: waiter orders from the restaurant table screen (they live on
+  // the table's running tab, not in the QR orders)
+  const [tabs, setTabs] = useState({ tabs: {} });
+  useEffect(() => TableTabs.watch(setTabs), []);
+  const staff = [];
+  Object.keys(tabs.tabs || {}).forEach(t => (tabs.tabs[t].orders || []).forEach(o => {
+    if (!o.staff || !o.kot) return;
+    const st = o.kst || "kot"; if (st === "served") return;
+    const items = (o.items || []).filter(i => Number(i.qty) > 0 && i.cat !== "🛎️ Services");
+    if (!items.length) return;
+    staff.push({ id: "tab:" + o.qr, qr: o.qr, staffOrder: true, status: st, kot: o.kot, kotAt: o.at, where: (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t), items, note: o.note || "", by: o.by || "" });
+  }));
+  const list = (orders || []).filter(o => ["kot", "preparing", "ready"].indexOf(o.status) >= 0).concat(staff).sort((a, b) => (a.kotAt || a.createdAt || 0) - (b.kotAt || b.createdAt || 0));
   const go = async (o, from, to) => {
     setBusy(o.id);
     try {
+      if (o.staffOrder) {
+        const r = await TableTabs.setKitchen(o.qr, from, to);
+        setTabs(r.d);
+        if (!r.ok) alert("This order was changed (maybe the bill was already made).");
+        return;
+      }
       const ok = await RoomOrderOps.move(token, o, from, { status: to, log: RoomOrderOps.log(o, to, user) });
       if (!ok) alert("This order was changed (maybe cancelled by the guest).");
     } catch (e) { alert("Could not update: " + e.message); } finally { setBusy(""); }
@@ -16131,12 +17346,14 @@ function KitchenView({ user, orders, token }) {
       _h("div", { style: { fontSize: 13, fontWeight: 800, color, margin: "4px 2px 8px" } }, title + " (" + arr.length + ")"),
       arr.length === 0 && _h("div", { style: { fontSize: 12, color: "var(--muted)", padding: "6px 2px" } }, "—"),
       arr.map(o => _h("div", { key: o.id, className: "card", "data-t": "kds-ticket", style: { padding: "12px 14px", marginBottom: 8, borderTop: "4px solid " + color } },
-        _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8 } }, _h("b", { style: { fontSize: 16 } }, (o.kot || "KOT") + " · " + roWhere(o.room)), _h("span", { style: { fontSize: 11.5, color: "var(--muted)" } }, roTimeAgo(o.kotAt || o.createdAt))),
+        _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8 } }, _h("b", { style: { fontSize: 16 } }, (o.kot || "KOT") + " · " + (o.staffOrder ? o.where : roWhere(o.room))), _h("span", { style: { fontSize: 11.5, color: "var(--muted)" } }, roTimeAgo(o.kotAt || o.createdAt))),
         _h("div", { style: { marginTop: 6 } }, (o.items || []).map((i, k) => _h("div", { key: k, style: { fontSize: 15, fontWeight: 700, padding: "2px 0" } }, i.qty + " × " + i.name))),
         o.note && _h("div", { style: { fontSize: 13, color: "#b45309", marginTop: 4, fontWeight: 700 } }, "Note: " + o.note),
         s === "kot" && _h("button", { className: "btn-p", "data-t": "kds-start", disabled: busy === o.id, onClick: () => go(o, "kot", "preparing"), style: { marginTop: 10, width: "100%", background: "#c2410c" } }, "👨‍🍳 Start preparing"),
         s === "preparing" && _h("button", { className: "btn-p", "data-t": "kds-ready", disabled: busy === o.id, onClick: () => go(o, "preparing", "ready"), style: { marginTop: 10, width: "100%", background: "#15803d" } }, "✅ Ready"),
-        s === "ready" && _h("div", { style: { marginTop: 8, fontSize: 12, color: "#15803d", fontWeight: 700 } }, "Waiting for the Captain to serve"))));
+        o.staffOrder && _h("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 4 } }, "🧑‍🍳 Waiter order" + (o.by ? " · " + o.by : "")),
+        s === "ready" && !o.staffOrder && _h("div", { style: { marginTop: 8, fontSize: 12, color: "#15803d", fontWeight: 700 } }, "Waiting for the Captain to serve"),
+        s === "ready" && o.staffOrder && _h("button", { className: "btn-s", "data-t": "kds-served", disabled: busy === o.id, onClick: () => go(o, "ready", "served"), style: { marginTop: 10, width: "100%" } }, "🍽️ Served — remove"))));
   };
   return _h("div", { className: "scrollable hs", "data-t": "kitchen-view", style: { height: "100%", padding: "14px 14px 30px", boxSizing: "border-box", overflowY: "auto" } },
     _h("h2", { style: { fontSize: 20, marginBottom: 2 } }, "👨‍🍳 Kitchen"),
@@ -16146,6 +17363,45 @@ function KitchenView({ user, orders, token }) {
       col("NEW KOT", "kot", "#7c3aed"), col("PREPARING", "preparing", "#c2410c"), col("READY", "ready", "#15803d")));
 }
 
+// v5.48: the Owner can set a new password for ANY login of the hotel
+// (Manager, Receptionist, Restaurant, Captain, Chef, Check-in desk, own).
+const ROLE_ICON = { Owner: "👑", Manager: "🧑‍💼", Receptionist: "🛎️", Restaurant: "🍽️", Captain: "🧑‍✈️", Chef: "👨‍🍳", Kiosk: "📲" };
+function StaffPasswordsCard({ user }) {
+  const _h = React.createElement;
+  const [list, setList] = useState(null);
+  const [ed, setEd] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => CloudSync.freshUsers().then(l => setList((l || []).map(({ p, ...rest }) => rest)));
+  useEffect(() => { load(); }, []);
+  const save = async () => {
+    if (ed.pw.length < 8) { setMsg("❌ Password must be at least 8 characters"); return; }
+    if (ed.pw !== ed.pw2) { setMsg("❌ Passwords do not match"); return; }
+    setBusy(true);
+    try {
+      const hash = await SecUtils.hashPassword(ed.pw);
+      await CloudSync.patchUser(ed.u, { p: hash, mustChange: !!ed.force });
+      AuditLog.add("PASSWORD_SET_BY_OWNER", ed.u + (ed.force ? " (must change at next login)" : ""));
+      setMsg("✅ New password set for " + ed.u + " — it works on every device now." + (ed.force ? " They will be asked to make their own at the next login." : ""));
+      setEd(null); load();
+    } catch (e) { setMsg("❌ Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  const field = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5 };
+  return _h("div", { className: "card", "data-t": "pw-card", style: { padding: 16, marginBottom: 12 } },
+    _h("div", { style: { fontWeight: 800, color: "var(--navy)", marginBottom: 4 } }, "🔑 Staff passwords"),
+    _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 10 } }, "Set a new password for any login (if someone forgot it, or left). Staff can still change their own later."),
+    msg && _h("div", { role: "status", "data-t": "pw-msg", style: { fontSize: 12.5, marginBottom: 8, color: /^✅/.test(msg) ? "#15803d" : "#b91c1c" } }, msg),
+    !list ? _h("div", { style: { fontSize: 12.5, color: "var(--muted)" } }, "Loading…") : list.map(x => _h("div", { key: x.u, "data-t": "pw-row", style: { borderTop: "1px solid var(--border)", padding: "8px 0" } },
+      _h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+        _h("span", { style: { fontSize: 18 } }, ROLE_ICON[x.role] || "👤"),
+        _h("div", { style: { flex: 1, minWidth: 0 } }, _h("b", null, x.name || x.u), _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, "username " + x.u + " · " + x.role + (x.mustChange ? " · must change at next login" : ""))),
+        _h("button", { className: "btn-s", "data-t": "pw-change", onClick: () => { setMsg(""); setEd(ed && ed.u === x.u ? null : { u: x.u, pw: "", pw2: "", force: false }); }, style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "Change")),
+      ed && ed.u === x.u && _h("div", { style: { display: "grid", gap: 6, marginTop: 8 } },
+        _h("input", { "data-t": "pw-new", type: "password", autoComplete: "new-password", value: ed.pw, onChange: e => setEd({ ...ed, pw: e.target.value }), placeholder: "New password (min 8)", "aria-label": "New password", style: field }),
+        _h("input", { "data-t": "pw-new2", type: "password", autoComplete: "new-password", value: ed.pw2, onChange: e => setEd({ ...ed, pw2: e.target.value }), placeholder: "Type it again", "aria-label": "Confirm new password", style: field }),
+        x.u !== user.u && _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 12.5 } }, _h("input", { type: "checkbox", checked: ed.force, onChange: e => setEd({ ...ed, force: e.target.checked }), style: { width: 18, height: 18, margin: 0 } }), "Ask them to set their own password at the next login"),
+        _h("button", { className: "btn-p", "data-t": "pw-save", disabled: busy, onClick: save }, busy ? "Saving…" : "Save new password")))));
+}
 // Fixed-username staff login (Owner sets the password) — used for the
 // restaurant counter, the Captain and the Chef.
 function StaffLoginCard({ username, role, title, desc }) {
@@ -16156,7 +17412,7 @@ function StaffLoginCard({ username, role, title, desc }) {
   const save = async () => {
     if (pw.length < 8) { setMsg("❌ Password must be at least 8 characters"); return; }
     try {
-      const users = JSON.parse(localStorage.getItem("ab_users") || "[]");
+      const users = await CloudSync.freshUsers();
       const hash = await SecUtils.hashPassword(pw);
       const had = users.some(x => x.u === username);
       const next = had ? users.map(x => x.u === username ? { ...x, p: hash, role, mustChange: false } : x)
@@ -17688,6 +18944,7 @@ function App() {
       return { ...b, charges: merged };
     });
     await saveBk(nb);
+    { const bk = bookings.find(x => x.id === bid); StockOps.consume(items, "Room " + (bk ? bk.roomId : "") + " bill"); }
     if (modal?.b?.id === bid && merged) setModal(p => ({
       ...p,
       b: {
@@ -18216,6 +19473,7 @@ function App() {
   }), hasFeature("restaurant") && /*#__PURE__*/React.createElement("div", {
     style: { padding: "0 16px 32px", maxWidth: 400, margin: "0 auto" }
   }, /*#__PURE__*/React.createElement(KotPrinterCard, null), user.role === "Owner" && /*#__PURE__*/React.createElement(RestaurantStaffLoginCard, null),
+    user.role === "Owner" && React.createElement(StaffPasswordsCard, { user }),
     user.role === "Owner" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(StaffLoginCard, { username: "captain", role: "Captain", title: "🧑‍✈️ Captain login", desc: "sees approved room orders, prints the KOT and marks orders served (Room Orders + Kitchen only)." }),
     user.role === "Owner" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(StaffLoginCard, { username: "chef", role: "Chef", title: "👨‍🍳 Chef login", desc: "sees only the Kitchen screen and updates the order status." })), (user.role === "Owner" || user.role === "Manager") && React.createElement("div", {
     "data-t": "kiosk-settings", style: { padding: "0 16px 32px", maxWidth: 400, margin: "0 auto" }
@@ -18429,7 +19687,9 @@ function App() {
     bookings: viewBookings,
     user: user,
     onAddCharge: handleAddCharge,
-    openHtmlBill: bill => setInvoiceView({ kind: "rbill", bill, label: bill.id, html: buildRestaurantBillHTML(bill) })
+    profile: profile,
+    onSaveTables: list => saveProfile({ ...profile, restaurantTables: list }),
+    openHtmlBill: bill => setInvoiceView({ kind: "rbill", bill, label: bill.preview ? "Bill preview" : bill.id, html: buildRestaurantBillHTML(bill) })
   }), view === "kiosk" && hasFeature("kiosk") && user.role === "Kiosk" && React.createElement(KioskView, {
     user: user, rooms: rooms, bookings: viewBookings
   }), view === "banquet" && hasFeature("banquet") && /*#__PURE__*/React.createElement(BanquetView, {
@@ -18442,7 +19702,11 @@ function App() {
     onApprove: handleRoomOrderApprove,
     onSaveToken: t => saveProfile({ ...profile, roomOrderToken: t }),
     onSaveTables: (list, tok) => saveProfile({ ...profile, restaurantTables: list, ...(tok ? { roomOrderToken: tok } : {}) })
-  }), view === "kitchen" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(KitchenView, {
+  }), view === "staff" && hasFeature("staff_attendance") && React.createElement(StaffView, { user }),
+  view === "stock" && hasFeature("stock") && React.createElement(StockView, { user }),
+  view === "expenses" && hasFeature("expenses") && React.createElement(ExpensesView, { user }),
+  view === "reports" && React.createElement(ReportsView, { user, bookings, rooms }),
+  view === "kitchen" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(KitchenView, {
     user: user, orders: roomOrders, token: profile.roomOrderToken || ""
   }), view === "none" && /*#__PURE__*/React.createElement("div", {
     style: { padding: 28, textAlign: "center", color: "var(--muted)", fontSize: 14 }

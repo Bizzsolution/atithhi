@@ -1549,6 +1549,7 @@ function renderDashboard() {
           <button class="btn" style="background:#1e3a5f;color:#bae6fd" onclick="openRoomManager(${i})">🛏️ Rooms</button>
           <button class="btn" style="background:#14532d;color:#bbf7d0" onclick="openBillSettings(${i})">🧾 Bill Settings</button>
           <button class="btn" style="background:#134e4a;color:#5eead4" onclick="openDataManager(${i})">🗂️ Data</button>
+          <button class="btn" style="background:#4c1d95;color:#ddd6fe" onclick="openPwReset(${i})">🔑 Passwords</button>
           <button class="btn" style="background:#3b1d0b;color:#fdba74" onclick="openMenuImport(${i})">🍽️ Menu</button>
           ${l.plan !== "TRIAL" ? `<button class="btn" style="background:#78350f;color:#fcd34d" onclick="generateInvoiceForLicense(${i})">🧾 Invoice</button>` : ''}
           ${l.active
@@ -1595,7 +1596,10 @@ const ADDON_CATALOG = [
   { id: "kiosk", label: "Check-in Desk (Tablet)", desc: "Reception pe tablet: guest khud Aadhaar scan + details + signature kare, staff room de; checkout pe guest sign kare. Har stay ki ek chhoti masked KYC JPEG (Aadhaar + check-in/out sign) cloud backup + Owner/Manager device pe save." },
   { id: "guest_photo", label: "Guest Photo", desc: "Check-in pe Aadhaar ke saath guest ki apni photo (webcam / camera / upload) — KYC copy me bhi aati hai; photo sirf hotel ke device pe rehti hai" },
   { id: "id_crop", label: "ID Card Crop (background hatao)", desc: "Aadhaar / ID ki photo me se sirf card kaat ke seedha karta hai — camera me card ka frame, card apne-aap dhundhna, aur 4 kone haath se theek karne ka option. KYC copy saaf aur chhoti" },
-  { id: "bulk_booking", label: "Bulk / Group Booking", desc: "Ek guest ke naam par ek booking ID me multiple rooms; checkout par combined bill ya har room ka alag bill" }
+  { id: "bulk_booking", label: "Bulk / Group Booking", desc: "Ek guest ke naam par ek booking ID me multiple rooms; checkout par combined bill ya har room ka alag bill" },
+  { id: "staff_attendance", label: "Staff & Attendance", desc: "Staff list + monthly salary, selfie + time se IN/OUT (PIN optional), biometric machine ka CSV upload, mahine ka attendance (P/H/A/L/W) + salary hisaab, advance / salary payment (Expenses me apne aap)" },
+  { id: "stock", label: "Stock & Inventory", desc: "Item list + purchase + current stock, menu item bikne pe recipe ke hisaab se stock apne aap ghate (restaurant + room bill), room service request (towel/water) pe stock ghate, kam stock alert" },
+  { id: "expenses", label: "Expenses", desc: "Kharche category ke saath (bijli, kiraya, repair…), mahine ka total; stock purchase aur salary/advance apne aap expense me; Reports me profit" }
 ];
 const PLAN_DEFAULT_FEATURES = {
   TRIAL: [],
@@ -5805,5 +5809,101 @@ async function miSave() {
 })();
 </script>
 
+
+<!-- v5.48 hotel-wise staff password reset (Vrindam admin) -->
+<div class="dm-ov" id="pwModal" style="z-index:265" role="dialog" aria-modal="true" aria-labelledby="pwTitle">
+  <div class="dm-box" style="max-width:560px">
+    <div class="dm-head">
+      <div class="dm-title" id="pwTitle">🔑 Passwords</div>
+      <button class="dm-x" onclick="pwClose()" aria-label="Close">×</button>
+    </div>
+    <div id="pwSub" style="font-size:12px;color:#94a3b8;margin:4px 0 10px"></div>
+    <div class="dm-note warn" style="margin-bottom:10px">Is hotel ke kisi bhi login (Owner, Manager, Receptionist…) ka naya password set karo. Naya password hotel ke <b>har device</b> pe turant chalega, purana band ho jayega. Owner ko naya password WhatsApp/phone pe batao.</div>
+    <div id="pwMsg" style="font-size:13px;margin-bottom:8px"></div>
+    <div id="pwList"></div>
+  </div>
+</div>
+<script>
+// Same password format as the hotel app (SecUtils.hashPassword):
+// pbkdf2-sha256$<iterations>$<salt b64>$<key b64>
+const PW_ITER = 310000;
+function pwB64(u8){ let s = ""; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); }
+async function pwHash(pw){
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const km = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pw)), { name: "PBKDF2" }, false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: PW_ITER, hash: "SHA-256" }, km, 256);
+  return "pbkdf2-sha256$" + PW_ITER + "$" + pwB64(salt) + "$" + pwB64(new Uint8Array(bits));
+}
+const PW = { key: "", hotel: "", users: [], open: "" };
+function pwRef(){ return window._db.collection("hotels").doc(PW.key).collection("data").doc("users"); }
+function pwMsg(t, ok){ const el = document.getElementById("pwMsg"); el.textContent = t || ""; el.style.color = ok ? "#4ade80" : "#fca5a5"; }
+async function openPwReset(i){
+  const l = licenses[i]; if (!l) return;
+  if (!window._db) { showMsg("❌ Firebase connected nahi hai.", "error"); return; }
+  const key = String(l.key || "").toUpperCase().replace(/[^A-Z0-9-]/g, "");
+  if (!/^ATITHI-[A-Z0-9]+$/.test(key)) { showMsg("❌ Is license ki key format galat hai.", "error"); return; }
+  Object.assign(PW, { key, hotel: l.hotel || "", users: [], open: "" });
+  document.getElementById("pwTitle").textContent = "🔑 " + (l.hotel || "Hotel") + " — Passwords";
+  document.getElementById("pwSub").textContent = key + (l.owner ? " · " + l.owner : "") + (l.phone ? " · " + l.phone : "");
+  pwMsg("");
+  document.getElementById("pwList").innerHTML = "<div style='color:#94a3b8;font-size:13px'>Loading…</div>";
+  document.getElementById("pwModal").classList.add("open");
+  document.body.style.overflow = "hidden";
+  await pwLoad();
+}
+function pwClose(){ document.getElementById("pwModal").classList.remove("open"); document.body.style.overflow = ""; }
+async function pwLoad(){
+  try {
+    const sn = await pwRef().get();
+    const v = sn.exists ? (sn.data() || {}).value : null;
+    PW.users = Array.isArray(v) ? v : [];
+  } catch (e) { PW.users = []; pwMsg("❌ Load nahi hua: " + e.message); }
+  pwRender();
+}
+function pwRender(){
+  const el = document.getElementById("pwList");
+  if (!PW.users.length) { el.innerHTML = "<div style='color:#94a3b8;font-size:13px'>Is hotel ki staff list cloud me nahi mili (hotel ne abhi tak login nahi kiya). Pehli login pe default passwords ban jaate hain.</div>"; return; }
+  el.innerHTML = PW.users.map((x, k) => `
+    <div class="pw-row" style="border-top:1px solid #263248;padding:10px 0">
+      <div style="display:flex;align-items:center;gap:8px">
+        <div style="flex:1;min-width:0"><b style="color:#e2e8f0">${escHtml(x.name || x.u)}</b>
+          <div style="font-size:11.5px;color:#94a3b8">username <b>${escHtml(x.u)}</b> · ${escHtml(x.role || "")}${x.mustChange ? " · must change at next login" : ""}</div></div>
+        <button class="dm-b sm pri" onclick="pwToggle(${k})">Reset</button>
+      </div>
+      ${PW.open === x.u ? `<div style="display:grid;gap:6px;margin-top:8px">
+        <input id="pwNew" type="text" autocomplete="off" placeholder="Naya password (min 8)" style="padding:10px;border-radius:10px;border:1px solid #334155;background:#0b1220;color:#fff"/>
+        <label class="bl-check"><input type="checkbox" id="pwForce" checked/><span>Login ke baad apna password khud banane ko bole (recommended)</span></label>
+        <button class="dm-b grn" id="pwGo" onclick="pwSave(${k})">✅ Password set karo</button></div>` : ""}
+    </div>`).join("");
+}
+function pwToggle(k){ const u = PW.users[k] && PW.users[k].u; PW.open = PW.open === u ? "" : u; pwMsg(""); pwRender(); }
+async function pwSave(k){
+  const target = PW.users[k]; if (!target) return;
+  const pw = (document.getElementById("pwNew").value || "").trim();
+  const force = document.getElementById("pwForce").checked;
+  if (pw.length < 8) { pwMsg("❌ Password kam se kam 8 characters ka ho"); return; }
+  const btn = document.getElementById("pwGo"); btn.disabled = true; btn.textContent = "⏳ Saving…";
+  try {
+    const hash = await pwHash(pw);
+    let found = false;
+    await window._db.runTransaction(async t => {
+      const sn = await t.get(pwRef());
+      const cur = sn.exists && Array.isArray((sn.data() || {}).value) ? sn.data().value : [];
+      found = false;
+      const next = cur.map(x => { if (x.u !== target.u) return x; found = true; return { ...x, p: hash, mustChange: !!force }; });
+      if (!found) throw new Error("ye login ab list me nahi hai");
+      t.set(pwRef(), { value: next, ts: Date.now() }, { merge: true });
+    });
+    try { // hotel's own audit trail
+      const aref = window._db.collection("hotels").doc(PW.key).collection("data").doc("audit");
+      await window._db.runTransaction(async t => { const sn = await t.get(aref); const cur = sn.exists && Array.isArray((sn.data() || {}).value) ? sn.data().value : []; const next = cur.concat([{ ts: new Date().toISOString(), action: "PASSWORD_RESET_BY_SUPPORT", detail: target.u + (force ? " (must change)" : ""), user: "Vrindam support" }]).slice(-500); t.set(aref, { value: next, ts: Date.now() }, { merge: true }); });
+    } catch (e) {}
+    PW.open = "";
+    pwMsg("✅ " + target.u + " ka naya password set ho gaya — har device pe chalega.", true);
+    await pwLoad();
+  } catch (e) { pwMsg("❌ Save nahi hua: " + e.message); btn.disabled = false; btn.textContent = "✅ Password set karo"; }
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape" && document.getElementById("pwModal").classList.contains("open")) pwClose(); });
+</script>
 </body>
 </html>
