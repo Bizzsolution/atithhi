@@ -2690,6 +2690,7 @@ const BtPrinter = {
   async pair() {
     const dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BT_PRINTER_SERVICES });
     BtPrinter.device = dev; BtPrinter.chr = null;
+    BtPrinter.watch(dev);
     await BtPrinter.connect();
     KotPrinter.set({ mode: "bluetooth", btName: dev.name || "Bluetooth printer", btId: dev.id || "" });
     return dev.name || "Bluetooth printer";
@@ -2704,11 +2705,20 @@ const BtPrinter = {
       const list = await navigator.bluetooth.getDevices();
       BtPrinter.device = list.find(d => d.id === saved.btId) || list.find(d => d.name && d.name === saved.btName) || null;
     } catch (e) { BtPrinter.device = null; }
+    if (BtPrinter.device) BtPrinter.watch(BtPrinter.device);
     return BtPrinter.device;
+  },
+  // v5.48.1: a characteristic from an old connection is dead after the
+  // printer sleeps/reconnects — forget it so connect() looks it up again.
+  watch(dev) {
+    if (!dev || dev._abWatched) return;
+    dev._abWatched = true;
+    try { dev.addEventListener("gattserverdisconnected", () => { BtPrinter.chr = null; }); } catch (e) {}
   },
   async connect() {
     const dev = BtPrinter.device;
     if (!dev) throw new Error("Printer is not paired");
+    if (!dev.gatt.connected) BtPrinter.chr = null;
     const server = dev.gatt.connected ? dev.gatt : await dev.gatt.connect();
     if (BtPrinter.chr) return BtPrinter.chr;
     const services = await server.getPrimaryServices();
@@ -2721,14 +2731,25 @@ const BtPrinter = {
     throw new Error("No print channel found on this device. Is this a thermal printer?");
   },
   async write(u8) {
-    if (!(await BtPrinter.restore())) throw new Error("Printer is not paired. Go to Settings and tap 'Connect printer'.");
-    const c = await BtPrinter.connect();
-    const chunk = 180;
+    let dev = await BtPrinter.restore();
+    // After the app reloads most phones forget the pairing (no getDevices).
+    // If this print came from a tap, ask for the printer again right here.
+    if (!dev && navigator.userActivation && navigator.userActivation.isActive) {
+      try { await BtPrinter.pair(); dev = BtPrinter.device; } catch (e) {}
+    }
+    if (!dev) throw new Error("Printer is not connected. Go to Settings → Printer and tap 'Connect printer'.");
+    let c;
+    try { c = await BtPrinter.connect(); }
+    catch (e) { BtPrinter.chr = null; c = await BtPrinter.connect(); } // one retry
+    // v5.48.1: 20-byte pieces fit every printer's BLE packet (MTU 23);
+    // bigger pieces were silently dropped by many cheap printers.
+    const fast = !!(c.properties.writeWithoutResponse && c.writeValueWithoutResponse);
+    const chunk = 20;
     for (let i = 0; i < u8.length; i += chunk) {
       const part = u8.slice(i, i + chunk);
-      if (c.properties.writeWithoutResponse && c.writeValueWithoutResponse) await c.writeValueWithoutResponse(part);
+      if (fast) { await c.writeValueWithoutResponse(part); await new Promise(r => setTimeout(r, 12)); }
+      else if (c.writeValueWithResponse) await c.writeValueWithResponse(part);
       else await c.writeValue(part);
-      await new Promise(r => setTimeout(r, 25));
     }
   }
 };
@@ -2744,10 +2765,25 @@ function printKOTBrowser(order, widthMm) {
     "<h1>KITCHEN ORDER</h1><div class=m><b>" + escHtml(order.kot) + "</b><span>" + escHtml(fmtDate(order.date)) + " " + escHtml(fmtTime(order.time)) + "</span></div>" +
     "<div class=m><b>" + escHtml(order.where || "") + "</b><span>" + escHtml(order.by || "") + "</span></div>" +
     "<table>" + rows + "</table>" + (order.note ? "<div class=n>Note: " + escHtml(order.note) + "</div>" : "") +
-    "<div class=f>AtithiBook</div><script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script></body></html>";
-  const w = window.open("", "_blank", "width=360,height=600");
-  if (w) { w.document.write(html); w.document.close(); return true; }
-  return false;
+    "<div class=f>AtithiBook</div></body></html>";
+  return printHtmlFrame(html);
+}
+// v5.48.1: print through a hidden frame inside the app. The old popup
+// window was blocked by the browser when the print did not come straight
+// from a tap (after saving to the cloud), and did not open at all in the
+// installed app — so nothing came out of the printer.
+function printHtmlFrame(html) {
+  try {
+    document.querySelectorAll("iframe[data-t=thermal-print-frame]").forEach(x => x.remove());
+    const f = document.createElement("iframe");
+    f.setAttribute("data-t", "thermal-print-frame"); f.setAttribute("aria-hidden", "true");
+    f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+    document.body.appendChild(f);
+    const d = f.contentWindow.document; d.open(); d.write(html); d.close();
+    setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) {} }, 250);
+    setTimeout(() => { try { f.remove(); } catch (e) {} }, 60000);
+    return true;
+  } catch (e) { return false; }
 }
 function printKOTRawBT(order, widthMm, copies) {
   const one = kotEscPos(order, widthMm);
@@ -2778,6 +2814,95 @@ async function printKOT(order, opts) {
     try { return { ok: printKOTRawBT(order, cfg.width, cfg.copies), via: "rawbt" }; } catch (e) {}
   }
   return { ok: printKOTBrowser(order, cfg.width), via: "browser" };
+}
+// ── RESTAURANT BILL ON THE THERMAL PRINTER (v5.48.1) ──────────────────
+// Same printer and setting as the KOT (Settings → KOT & Bill Printer).
+function billThermalHead() {
+  const P = CURRENT_PROFILE || {};
+  return { name: P.hotelName || HOTEL.name || "", addr: String(P.hotelAddr || "").replace(/\n/g, ", "), gstin: P.hotelGstin || "", phone: P.hotelPhone || "" };
+}
+function rsAmt(v) { const n = Math.round((Number(v) || 0) * 100) / 100; return "Rs " + n; }
+function billEscPos(bill, widthMm) {
+  const cols = widthMm === 58 ? 32 : 48;
+  const H = billThermalHead();
+  const bytes = [];
+  const push = (...b) => b.forEach(x => bytes.push(x & 0xff));
+  const text = s => { const t = escposAscii(s); for (let i = 0; i < t.length; i++) bytes.push(t.charCodeAt(i)); };
+  const line = s => { text(s); push(0x0a); };
+  const pad = (a, b) => { a = escposAscii(a); b = escposAscii(b); const sp = Math.max(1, cols - a.length - b.length); return a + " ".repeat(sp) + b; };
+  const wrap = (s, w) => escposWrap(escposAscii(s), w || cols);
+  const pct = ((Number(bill.rate) || 0) * 100 / 2).toFixed(1);
+  push(0x1b, 0x40);
+  push(0x1b, 0x61, 0x01);
+  push(0x1b, 0x45, 0x01); push(0x1d, 0x21, 0x01);
+  wrap(H.name, cols).forEach(line);
+  push(0x1d, 0x21, 0x00); push(0x1b, 0x45, 0x00);
+  if (H.addr) wrap(H.addr).forEach(line);
+  if (H.gstin) line("GSTIN: " + H.gstin);
+  if (H.phone) line("Ph: " + H.phone);
+  line("-".repeat(cols));
+  push(0x1b, 0x45, 0x01); line(bill.preview ? "BILL (NOT PAID YET)" : "TAX INVOICE"); push(0x1b, 0x45, 0x00);
+  push(0x1b, 0x61, 0x00);
+  if (!bill.preview) line("Bill No: " + (bill.id || ""));
+  line(pad(fmtDate(bill.date) || "", fmtTime(bill.time) || ""));
+  if (bill.table) line("Table: " + bill.table);
+  if (bill.cust) wrap("Customer: " + bill.cust + (bill.phone ? " " + bill.phone : "")).forEach(line);
+  line("-".repeat(cols));
+  (bill.items || []).forEach(i => {
+    wrap(i.name).forEach(line);
+    line(pad("  " + i.qty + " x " + rsAmt(i.price), rsAmt((Number(i.price) || 0) * (Number(i.qty) || 0))));
+  });
+  line("-".repeat(cols));
+  if (bill.discount > 0) {
+    line(pad("Items total", rsAmt(bill.gross)));
+    line(pad("Discount" + (bill.discLabel ? " (" + bill.discLabel + ")" : ""), "- " + rsAmt(bill.discount)));
+  }
+  line(pad("Taxable value", rsAmt(bill.taxable)));
+  line(pad("CGST @ " + pct + "%", rsAmt(bill.cgst)));
+  line(pad("SGST @ " + pct + "%", rsAmt(bill.sgst)));
+  push(0x1b, 0x45, 0x01); push(0x1d, 0x21, 0x01);
+  line(pad("TOTAL", rsAmt(bill.total)));
+  push(0x1d, 0x21, 0x00); push(0x1b, 0x45, 0x00);
+  if (!bill.preview && bill.payMode) line(pad("Paid by", bill.payMode));
+  line("-".repeat(cols));
+  push(0x1b, 0x61, 0x01);
+  wrap(bill.inclusive ? "Rates are inclusive of GST." : "GST charged in addition to menu rates.").forEach(line);
+  line("Thank you! Please visit again.");
+  push(0x1b, 0x61, 0x00);
+  push(0x1b, 0x64, 0x04);
+  push(0x1d, 0x56, 0x42, 0x00);
+  return new Uint8Array(bytes);
+}
+function billThermalHTML(bill, widthMm) {
+  const w58 = widthMm === 58;
+  const H = billThermalHead();
+  const pct = ((Number(bill.rate) || 0) * 100 / 2).toFixed(1);
+  const r = (a, b, cls) => "<div class='r" + (cls ? " " + cls : "") + "'><span>" + a + "</span><span>" + b + "</span></div>";
+  const items = (bill.items || []).map(i => "<div class=it><div>" + escHtml(i.name) + "</div>" + r("&nbsp;&nbsp;" + escHtml(i.qty) + " x ₹" + escHtml(i.price), "₹" + escHtml(Math.round((Number(i.price) || 0) * (Number(i.qty) || 0) * 100) / 100)) + "</div>").join("");
+  return "<!DOCTYPE html><html><head><meta charset=utf-8><title>Bill " + escHtml(bill.id || "") + "</title><style>" +
+    "@page{size:" + (w58 ? "58mm" : "80mm") + " auto;margin:" + (w58 ? "2mm" : "3mm") + "}*{box-sizing:border-box}body{font-family:Arial,sans-serif;width:" + (w58 ? "52mm" : "72mm") + ";margin:0 auto;font-size:" + (w58 ? 11 : 12) + "px;color:#000}" +
+    ".c{text-align:center}.hn{font-size:" + (w58 ? 15 : 17) + "px;font-weight:700}.hr{border-top:1px dashed #000;margin:4px 0}.r{display:flex;justify-content:space-between;gap:6px}.it{padding:2px 0}.b{font-weight:700}.g{font-size:" + (w58 ? 14 : 16) + "px;font-weight:700}</style></head><body>" +
+    "<div class=c><div class=hn>" + escHtml(H.name) + "</div>" + (H.addr ? "<div>" + escHtml(H.addr) + "</div>" : "") +
+    (H.gstin ? "<div>GSTIN: " + escHtml(H.gstin) + "</div>" : "") + (H.phone ? "<div>Ph: " + escHtml(H.phone) + "</div>" : "") + "</div><div class=hr></div>" +
+    "<div class='c b'>" + (bill.preview ? "BILL (NOT PAID YET)" : "TAX INVOICE") + "</div>" +
+    (bill.preview ? "" : "<div>Bill No: " + escHtml(bill.id || "") + "</div>") + r(escHtml(fmtDate(bill.date)), escHtml(fmtTime(bill.time))) +
+    (bill.table ? "<div>Table: " + escHtml(bill.table) + "</div>" : "") + (bill.cust ? "<div>Customer: " + escHtml(bill.cust) + (bill.phone ? " " + escHtml(bill.phone) : "") + "</div>" : "") +
+    "<div class=hr></div>" + items + "<div class=hr></div>" +
+    (bill.discount > 0 ? r("Items total", "₹" + escHtml(bill.gross)) + r("Discount" + (bill.discLabel ? " (" + escHtml(bill.discLabel) + ")" : ""), "− ₹" + escHtml(bill.discount)) : "") +
+    r("Taxable value", "₹" + escHtml(bill.taxable)) + r("CGST @ " + pct + "%", "₹" + escHtml(bill.cgst)) + r("SGST @ " + pct + "%", "₹" + escHtml(bill.sgst)) +
+    r("TOTAL", "₹" + escHtml(bill.total), "g") + (!bill.preview && bill.payMode ? r("Paid by", escHtml(bill.payMode)) : "") +
+    "<div class=hr></div><div class=c>" + (bill.inclusive ? "Rates are inclusive of GST." : "GST charged in addition to menu rates.") + "<br>Thank you! Please visit again.</div></body></html>";
+}
+async function printBillThermal(bill) {
+  const cfg = KotPrinter.get();
+  if (cfg.mode === "bluetooth" && KotPrinter.btSupported()) {
+    try { await BtPrinter.write(billEscPos(bill, cfg.width)); return { ok: true, via: "bluetooth" }; }
+    catch (e) { return { ok: printHtmlFrame(billThermalHTML(bill, cfg.width)), via: "browser", error: "Bluetooth printer: " + (e && e.message || e) + " — opened normal print" }; }
+  }
+  if (cfg.mode === "rawbt" && KotPrinter.isAndroid()) {
+    try { KotPrinter.go("intent:base64," + bytesToBase64(billEscPos(bill, cfg.width)) + "#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;"); return { ok: true, via: "rawbt" }; } catch (e) {}
+  }
+  return { ok: printHtmlFrame(billThermalHTML(bill, cfg.width)), via: "browser" };
 }
 function kotPrinterLabel() {
   const c = KotPrinter.get();
@@ -10616,8 +10741,8 @@ function KotPrinterCard() {
     _h("span", null, _h("b", { style: { fontSize: 13.5 } }, label), _h("br"), _h("span", { style: { fontSize: 12, color: "var(--muted)" } }, sub)));
   const field = { padding: "8px 10px", borderRadius: 8, border: "1.5px solid var(--border)", fontSize: 13, background: "#fff" };
   return _h("div", { style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
-    _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "🖨️ KOT Printer (for this device)"),
-    _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 12 } }, "Set this up on the phone/computer you take orders on. Each device has its own setting."),
+    _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "🖨️ KOT & Bill Printer (for this device)"),
+    _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 12 } }, "Set this up on the phone/computer you take orders on. Each device has its own setting. Restaurant bills print here with the 🧾 Thermal button on the bill."),
     opt("browser", "Normal print (USB / WiFi printer)", "A print dialog will open — select the thermal printer connected to the computer. Works with any printer."),
     opt("bluetooth", "Bluetooth thermal printer (direct)", bt ? "Prints directly without an app. Requires a BLE printer; use RawBT for older printers." : "Bluetooth is not available in this browser — use Chrome on Android/Windows.", !bt),
     opt("rawbt", "Via the RawBT app (Android, any Bluetooth printer)", android ? "Install the free 'RawBT' app from the Play Store and connect your printer in it. Most printers work this way." : "Works on Android phones only.", !android),
@@ -19734,7 +19859,14 @@ function App() {
       background: "rgba(255,255,255,.15)", border: "none", borderRadius: 8,
       color: "#fff", padding: "9px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer"
     }
-  }, "🖨️ Print"), /*#__PURE__*/React.createElement("button", {
+  }, "🖨️ Print"), invoiceView.kind === "rbill" && invoiceView.bill && /*#__PURE__*/React.createElement("button", {
+    "data-t": "bill-thermal",
+    onClick: () => printBillThermal(invoiceView.bill).then(res => { if (res && res.error) alert("⚠️ " + res.error); }),
+    style: {
+      background: "rgba(255,255,255,.15)", border: "none", borderRadius: 8,
+      color: "#fff", padding: "9px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer"
+    }
+  }, "🧾 Thermal"), /*#__PURE__*/React.createElement("button", {
     onClick: shareInvoicePDF,
     disabled: sharePdfBusy,
     style: {
