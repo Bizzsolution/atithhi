@@ -278,7 +278,7 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
         <div class="section-title">🔑 Generate New License Key</div>
         <div class="gen-row">
           <input id="hotelName" placeholder="Hotel Name (e.g. Sunrise Palace)" maxlength="30"/>
-          <select id="planType">
+          <select id="planType" onchange="var a=document.getElementById('payAmount');if(a)a.value=(PLAN_AMOUNTS[this.value]||0)||'';payPreview();">
             <option value="TRIAL">Trial (Free)</option>
             <option value="BASIC">Basic (₹499/mo)</option>
             <option value="PRO">Pro (₹999/mo)</option>
@@ -289,10 +289,30 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
           <input id="ownerName" placeholder="Owner/Contact Name (e.g. Rajesh Kumar)" maxlength="30"/>
           <input id="ownerPhone" placeholder="Phone(s) — comma se alag karo (Owner, Manager)" maxlength="60" type="tel"/>
         </div>
+        <div class="gen-row" style="margin-top:8px">
+          <input id="ownerEmail" placeholder="Client email (optional — email se share ke liye)" maxlength="80" type="email"/>
+        </div>
         <div style="font-size:11px;color:#94a3b8;margin-top:-4px;margin-bottom:8px">💡 Owner aur Manager dono ke phone daal sakte ho: <code>9876543210,9123456780</code> — dono is key ko apने-apने device pe activate kar payenge</div>
-        <button class="btn btn-success" onclick="generateKey()" style="margin-top:10px">⚡ Generate Key</button>
+        <div class="gen-row" style="margin-top:8px">
+          <input id="payAmount" type="number" min="0" step="1" placeholder="Amount ₹ (manual bhi daal sakte ho)" value="" oninput="payPreview()"/>
+          <select id="payGst">
+            <option value="incl">GST included (amount me GST shamil)</option>
+            <option value="none">Without GST (GST nahi lagega)</option>
+          </select>
+        </div>
+        <div class="gen-row" style="margin-top:8px">
+          <input id="payDiscount" type="number" min="0" step="1" placeholder="Discount (optional)" value="" oninput="payPreview()"/>
+          <select id="payDiscType" onchange="payPreview()">
+            <option value="rs">₹ discount</option>
+            <option value="pct">% discount</option>
+          </select>
+        </div>
+        <div id="payPreviewLine" data-t="pay-preview" style="font-size:12.5px;font-weight:700;color:#4ade80;margin:2px 0 4px"></div>
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:6px">💡 Message aur UPI link me client se bilkul "Client pays" wala amount maanga jayega. Amount khali chhodo to plan ka amount lagega.</div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:#cbd5e1;margin-top:6px;cursor:pointer"><input type="checkbox" id="activateNow" style="width:auto;margin:0"/> ✅ Key abhi activate kar do (payment pehle mil chuka hai). Off rahega to key "⏳ Not activated" banegi — installation ke baad Activate dabana. Trial key hamesha turant active.</label>
+        <button class="btn btn-success" onclick="generateKey()" style="margin-top:10px">⚡ Create Key</button>
         <div id="newKeyBox" style="display:none;margin-top:16px">
-          <div style="font-size:12px;color:#64748b;margin-bottom:6px">Generated Key — Send this to customer:</div>
+          <div style="font-size:12px;color:#64748b;margin-bottom:6px">Key ban gayi — ab customer ko share karo:</div>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <div id="newKeyDisplay" class="key-code" style="font-size:18px;background:#0b1220;padding:12px 20px;border-radius:10px;border:2px solid #3b82f6;flex:1"></div>
             <button class="btn-copy btn" onclick="copyKeyText(document.getElementById('newKeyDisplay').textContent)">📋 Copy</button>
@@ -304,7 +324,7 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
             <a id="paymentQrLink" href="#" target="_blank" style="display:inline-block;margin-top:8px;font-size:11px;color:#60a5fa">🔗 Open payment link directly</a>
           </div>
           <div id="waMessage" style="margin-top:10px;background:#052e16;border-radius:10px;padding:12px;font-size:12px;color:#a7f3d0;border:1px solid #14532d"></div>
-          <button onclick="shareWA()" style="margin-top:8px;padding:10px 16px;border:none;border-radius:10px;background:#25d366;color:#fff;font-size:13px;font-weight:700;cursor:pointer;width:100%">📱 Share via WhatsApp</button>
+          <button data-t="newkey-share" onclick="openShareModal(licenses.length - 1)" style="margin-top:8px;padding:10px 16px;border:none;border-radius:10px;background:#25d366;color:#fff;font-size:13px;font-weight:700;cursor:pointer;width:100%">📤 Share — WhatsApp / Email / PDF</button>
         </div>
       </div>
 
@@ -1534,7 +1554,7 @@ function renderDashboard() {
           <div class="key-code">${escHtml(l.key)}</div>
           <div style="font-size:11px;color:#64748b;margin-top:2px">🏨 ${escHtml(l.hotel || "—")} &nbsp;|&nbsp; Added: ${escHtml(l.date)}</div>
           ${(l.owner || l.phone) ? `<div style="font-size:11px;color:#93c5fd;margin-top:3px">👤 ${escHtml(l.owner||"—")} ${l.phone?`&nbsp;|&nbsp; 📱 ${escHtml(l.phone)}`:''}</div>` : `<div style="font-size:11px;color:#f59e0b;margin-top:3px">⚠️ Contact details missing — click Edit</div>`}
-          <div class="price-badges"><span class="price-badge ${planColors[l.plan]||''}">${escHtml(planLabels[l.plan]||l.plan)}</span>${!l.active ? '<span class="price-badge" style="background:#7f1d1d;color:#fca5a5">REVOKED</span>' : ''}${l.expiry ? (() => {
+          <div class="price-badges"><span class="price-badge ${planColors[l.plan]||''}">${escHtml(planLabels[l.plan]||l.plan)}</span>${!l.active ? '<span class="price-badge" style="background:#7f1d1d;color:#fca5a5">REVOKED</span>' : ''}${l.active && l.pending ? '<span class="price-badge" data-t="lic-pending" style="background:#78350f;color:#fcd34d">⏳ NOT ACTIVATED</span>' : ''}${l.expiry ? (() => {
             const daysLeft = Math.ceil((new Date(l.expiry) - new Date()) / 86400000);
             const expired = daysLeft < 0;
             const color = expired ? '#7f1d1d;color:#fca5a5' : daysLeft <= 2 ? '#78350f;color:#fcd34d' : '#052e16;color:#4ade80';
@@ -1544,6 +1564,8 @@ function renderDashboard() {
         <div class="key-actions">
           ${l.phone ? `<a class="btn" href="https://wa.me/91${escHtml(l.phone.replace(/\D/g,''))}" target="_blank" rel="noopener noreferrer" style="background:#052e16;color:#4ade80;text-decoration:none;display:inline-flex;align-items:center">💬</a>` : ''}
           <button class="btn btn-copy" onclick="copyKey(${i})">📋</button>
+          <button class="btn" data-t="lic-share" style="background:#064e3b;color:#6ee7b7" onclick="shareLicense(${i})">📤 Share</button>
+          ${l.active && l.pending ? `<button class="btn btn-success" data-t="lic-activate" onclick="activateKey(${i})" style="width:auto;padding:6px 12px;font-size:12px">✅ Activate key</button>` : ''}
           <button class="btn" style="background:#1e293b;color:#93c5fd" onclick="openEditHotelModal(${i})">✏️ Edit</button>
           <button class="btn" style="background:#3730a3;color:#c7d2fe" onclick="openFeatureControl(${i})">🎛️ Features</button>
           <button class="btn" style="background:#1e3a5f;color:#bae6fd" onclick="openRoomManager(${i})">🛏️ Rooms</button>
@@ -1620,6 +1642,7 @@ function openEditHotelModal(i) {
   document.getElementById("editModalTitle").textContent = "✏️ Edit — " + (l.hotel || l.key);
   document.getElementById("editOwner").value = l.owner || "";
   document.getElementById("editPhone").value = l.phone || "";
+  document.getElementById("editEmail").value = l.email || "";
   document.getElementById("editExpiry").value = l.expiry || "";
   renderPlanPills(l.plan);
   document.getElementById("editHotelModal").classList.add("open");
@@ -1659,6 +1682,7 @@ function saveEditHotel() {
 
   l.owner = newOwner;
   l.phone = newPhone;
+  l.email = String(document.getElementById("editEmail").value || "").trim().replace(/[<>"'\s]/g, "").slice(0, 80);
   l.plan = newPlan;
   l.expiry = newExpiry;
   l.active = true; // editing implicitly re-activates
@@ -1667,7 +1691,7 @@ function saveEditHotel() {
   if (planChanged) {
     l.features = [...(PLAN_DEFAULT_FEATURES[newPlan] || [])];
   }
-  saveLicenses(l.key, ["owner", "phone", "plan", "expiry", "active"].concat(planChanged ? ["features"] : []));
+  saveLicenses(l.key, ["owner", "phone", "email", "plan", "expiry", "active"].concat(planChanged ? ["features"] : []));
   renderDashboard();
   closeEditHotelModal();
   const planLabels = { TRIAL: "Trial", BASIC: "Basic ₹499/mo", PRO: "Pro ₹999/mo", PREM: "Premium ₹1499/mo" };
@@ -3085,35 +3109,47 @@ function generateKey() {
     exp.setDate(exp.getDate() + 7);
     expiry = exp.toISOString().split("T")[0];
   }
-  licenses.push({ key, hotel, owner, phone, plan, date: today, expiry, active: true, features: [...(PLAN_DEFAULT_FEATURES[plan] || [])] });
+  const activateNow = plan === "TRIAL" || !!(document.getElementById("activateNow") && document.getElementById("activateNow").checked);
+  const pc = payCalc(plan);
+  if (pc.error) { alert(pc.error); return; }
+  const payAmount = pc.final;
+  const payGst = ((document.getElementById("payGst") || {}).value) === "none" ? "none" : "incl";
+  const email = String((document.getElementById("ownerEmail") || {}).value || "").trim().replace(/[<>"'\s]/g, "").slice(0, 80);
+  const lic = { key, hotel, owner, phone, email, plan, date: today, expiry, active: true, pending: !activateNow, payAmount, payGst, payPrice: pc.price, payDiscount: pc.disc, payDiscLabel: pc.discLabel, features: [...(PLAN_DEFAULT_FEATURES[plan] || [])] };
+  if (activateNow) lic.activatedAt = today;
+  licenses.push(lic);
   saveLicenses(key);
+  if (document.getElementById("activateNow")) document.getElementById("activateNow").checked = false;
+  if (document.getElementById("payAmount")) document.getElementById("payAmount").value = "";
+  if (document.getElementById("payGst")) document.getElementById("payGst").value = "incl";
+  if (document.getElementById("payDiscount")) document.getElementById("payDiscount").value = "";
+  if (document.getElementById("payDiscType")) document.getElementById("payDiscType").value = "rs";
+  payPreview();
 
   // Show new key
   document.getElementById("newKeyDisplay").textContent = key;
   document.getElementById("newKeyBox").style.display = "block";
 
   // Payment QR + link (skip for free trial — nothing to pay yet)
-  const amount = PLAN_AMOUNTS[plan] || 0;
+  const amount = payAmount;
   const qrSection = document.getElementById("paymentQrSection");
   if (amount > 0) {
-    const upiStr = buildUpiString(amount, hotel + " - AtithiBook " + plan);
+    const upiStr = buildUpiString(amount, hotel + " - AtithiBook " + plan);  // exactly the amount entered
     const qrSrc = qrImageUrl(upiStr);
     const qrImg = document.getElementById("paymentQrImg");
     qrImg.src = qrSrc;
     qrImg.style.display = qrSrc ? "" : "none";
-    document.getElementById("paymentQrAmount").textContent = "₹" + amount + "/month";
+    document.getElementById("paymentQrAmount").textContent = payLabel(lic);
     document.getElementById("paymentQrLink").href = upiStr;
     qrSection.style.display = "block";
   } else {
     qrSection.style.display = "none";
   }
 
-  // WhatsApp message
-  const planLabels = { TRIAL: "Trial (Free)", BASIC: "Basic Plan - ₹499/month", PRO: "Pro Plan - ₹999/month", PREM: "Premium - ₹1499/month" };
-  const trialLine = plan === "TRIAL" ? `\n*Trial valid till:* ${expiry} (7 days)` : "";
-  const paymentLine = amount > 0 ? `\n\n💳 *Payment (${amount}/month):*\n${buildUpiString(amount, hotel + " - AtithiBook " + plan)}\n_(Tap link to pay via any UPI app, ya humara QR scan karo)_` : "";
-  const waMsg = `🏨 *AtithiBook Hotel Management*\n\nAapka hotel management app ready hai!\n\n*URL:* https://atithhi.netlify.app\n*License Key:* \`${key}\`\n*Plan:* ${planLabels[plan]}${trialLine}${paymentLine}\n\n*Login:*\nUsername: admin\nPassword: admin123\n\n_Pehli baar: URL kholo → License key enter karo → Activate & Start_\n\n📞 Support: 8447992260, 9315660112\n📧 vrindamhospitality@gmail.com`;
-  document.getElementById("waMessage").textContent = "WhatsApp Message Preview (click share):";
+  // WhatsApp message (English) — same text as the 📤 Share button on the license
+  const waMsg = buildShareMsg(lic);
+  document.getElementById("waMessage").textContent = "WhatsApp message ready — tap Share" + (lic.pending ? " (asks the client to pay to activate the key)" : "") + ":";
+  document.getElementById("waMessage").setAttribute("data-phone", (phone.split(",")[0] || "").replace(/\D/g, "").slice(-10));
   document.getElementById("waMessage").setAttribute("data-msg", waMsg);
 
   renderDashboard();
@@ -3121,11 +3157,297 @@ function generateKey() {
   document.getElementById("hotelName").value = "";
   document.getElementById("ownerName").value = "";
   document.getElementById("ownerPhone").value = "";
+  if (document.getElementById("ownerEmail")) document.getElementById("ownerEmail").value = "";
 }
 
 function shareWA() {
-  const msg = document.getElementById("waMessage").getAttribute("data-msg") || "";
-  window.open("https://wa.me/?text=" + encodeURIComponent(msg));
+  const el = document.getElementById("waMessage");
+  const msg = el.getAttribute("data-msg") || "";
+  const ph = el.getAttribute("data-phone") || "";
+  window.open("https://wa.me/" + (ph.length === 10 ? "91" + ph : "") + "?text=" + encodeURIComponent(msg));
+}
+// v5.48.2: one English message for a license — used right after Create
+// Key and later from the 📤 Share button. If the key is not activated yet
+// it asks the client to pay to activate it.
+// Price (manual or plan) − discount (₹ or %) = what the client pays.
+function payCalc(plan) {
+  if (plan === "TRIAL") return { price: 0, disc: 0, final: 0, discLabel: "" };
+  const v = id => (document.getElementById(id) || {}).value;
+  const r2 = n => Math.round(n * 100) / 100;
+  const aRaw = v("payAmount");
+  const price = aRaw === "" || aRaw == null ? (PLAN_AMOUNTS[plan] || 0) : r2(Math.max(0, Number(aRaw) || 0));
+  const dRaw = Math.max(0, Number(v("payDiscount")) || 0);
+  const pct = v("payDiscType") === "pct";
+  if (pct && dRaw > 100) return { error: "Discount 100% se zyada nahi ho sakta." };
+  const disc = r2(pct ? price * dRaw / 100 : dRaw);
+  if (disc > price) return { error: "Discount amount se zyada nahi ho sakta." };
+  const final = Math.round(price - disc); // whole rupees — UPI, message and proforma all match
+  return { price, disc: r2(price - final), final, discLabel: disc > 0 ? (pct ? dRaw + "%" : "") : "" };
+}
+function payPreview() {
+  const el = document.getElementById("payPreviewLine"); if (!el) return;
+  const plan = (document.getElementById("planType") || {}).value;
+  if (plan === "TRIAL") { el.textContent = "Trial — koi payment nahi"; return; }
+  const c = payCalc(plan);
+  const f = n => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  el.style.color = c.error ? "#f87171" : "#4ade80";
+  el.textContent = c.error ? "⚠️ " + c.error : "Client pays: " + f(c.final) + (c.disc > 0 ? "  (" + f(c.price) + " − " + f(c.disc) + " discount" + (c.discLabel ? " · " + c.discLabel : "") + ")" : "");
+}
+// Amount to ask the client for — exactly what admin typed when creating the
+// key (old keys without it fall back to the plan's amount).
+function licPayAmount(l) {
+  if (!l || l.plan === "TRIAL") return 0;
+  return typeof l.payAmount === "number" ? l.payAmount : (PLAN_AMOUNTS[l.plan] || 0);
+}
+function payLabel(l) {
+  const a = licPayAmount(l);
+  const n = "₹" + a.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  return n + (l.payGst === "none" ? " (GST not applicable)" : typeof l.payAmount === "number" ? " (including GST)" : "");
+}
+function buildShareMsg(l) {
+  const planLabels = { TRIAL: "Trial (Free)", BASIC: "Basic Plan", PRO: "Pro Plan", PREM: "Premium Plan" };
+  const amount = licPayAmount(l);
+  const name = (l.owner || "").trim();
+  const lines = ["🏨 *AtithiBook Hotel Management*", "", "Hello" + (name ? " " + name : "") + ",", "Your hotel management app is ready.", "",
+    "*Client name:* " + (name || "—"), "*Hotel:* " + (l.hotel || "—"), "*License Key:* `" + l.key + "`", "*Plan:* " + (planLabels[l.plan] || l.plan || "")].concat(amount > 0 && l.payDiscount > 0 ? ["*Price:* ₹" + Number(l.payPrice).toLocaleString("en-IN", { maximumFractionDigits: 2 }), "*Discount:* ₹" + Number(l.payDiscount).toLocaleString("en-IN", { maximumFractionDigits: 2 }) + (l.payDiscLabel ? " (" + l.payDiscLabel + " off)" : ""), "*Amount to pay:* " + payLabel(l)] : amount > 0 ? ["*Amount:* " + payLabel(l)] : []).concat(["*Activation link:* " + lcActLink(l), "_(Tap the link — your license key fills in by itself)_"]);
+  if (l.plan === "TRIAL" && l.expiry) lines.push("*Trial valid till:* " + l.expiry + " (7 days)");
+  if (l.pending) {
+    lines.push("", "⚠️ *Your license key is not activated yet.*", "Please complete the payment" + (amount > 0 ? " of " + payLabel(l) : "") + " to activate your key. As soon as we receive the payment, we will activate your key and the app will start working.");
+    if (amount > 0) lines.push("", "💳 *Pay by UPI:*", buildUpiString(amount, (l.hotel || "") + " - AtithiBook " + l.plan), "_(Tap the link to pay with any UPI app, or scan our QR code.)_", "", "After paying, please send us the payment screenshot on WhatsApp.");
+  } else {
+    lines.push("", "✅ *Your license key is active.*");
+  }
+  lines.push("", "*Login:*", "Username: admin", "Password: admin123", "", "_First time: tap the activation link → enter your registered phone number → Activate & Start_", "", "📞 Support: 8447992260, 9315660112", "📧 vrindamhospitality@gmail.com");
+  return lines.join("\n");
+}
+function shareLicense(i) { openShareModal(i); }
+
+// ── FORMAL SHARING (v5.48.2): Welcome Letter PDF, Proforma Invoice PDF,
+// one-tap activation link, WhatsApp / Email with the PDFs attached ─────
+const ACT_BASE = "https://atithhi.netlify.app";
+// The key travels in the #fragment: browsers never send it to the server
+// or to link-preview crawlers. The app reads it once and wipes it.
+const lcActLink = l => ACT_BASE + "/#key=" + encodeURIComponent(l.key);
+const LC_ADDR = "Laxman Pur, Harvansh, Near Sabji Mandi, Gonda, Uttar Pradesh — 271002";
+const lcMoney = n => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const LC_PLAN = { TRIAL: "Trial (Free, 7 days)", BASIC: "Basic Plan", PRO: "Pro Plan", PREM: "Premium Plan" };
+function lcSeller() {
+  if (!Billing.settings) Billing.loadLocal();
+  return Billing.settings || { ...BL_DEFAULT_SETTINGS };
+}
+function lcLegal(s) {
+  const legal = s.legalName || s.businessName || "Vrindam Hospitality";
+  return { unit: !!(s.legalName && s.legalName !== s.businessName), legal, supplier: legal + (s.entityType ? " (" + s.entityType + ")" : "") };
+}
+function lcKeyTerms() {
+  return [
+    "Supplier: AtithiBook is provided by " + lcLegal(lcSeller()).supplier + (lcLegal(lcSeller()).unit ? ", trading as " + (lcSeller().businessName || "") : "") + ". All payments are to be made only to the firm's bank account / UPI shown in this letter.",
+    "Activation: your license key is activated only after the payment is received. By activating the key, you agree to the AtithiBook Terms of Service.",
+    "Payment: subscription fees are paid in advance. The amount to pay is shown in this letter with its GST status. A payment receipt / invoice is issued within 2 working days of payment.",
+    "Refund: full refund within 7 days only if the service is technically unusable; no refund after that.",
+    "Late payment: access is suspended after 7 days' notice and the license is terminated after 30 days.",
+    "License use: this key is for this hotel only. It is non-transferable and may not be shared, resold or sub-licensed.",
+    "Your data: guest data belongs to the hotel. " + lcLegal(lcSeller()).legal + " only processes it to provide the service. After cancellation you can ask for a data export within 30 days, after which the data is deleted.",
+    "Hotel compliance: the hotel is responsible for guest consent for Aadhaar, the police / Form C register, GST filing and its own licences.",
+    "Liability: our maximum liability is limited to the fees paid in the last 3 months.",
+    "Disputes: disputes are settled by arbitration, seat at Gonda, Uttar Pradesh."
+  ];
+}
+function lcLetterHTML(l) {
+  const s = lcSeller(), e = blEsc, amount = licPayAmount(l);
+  const today = blFmtDate(blToday());
+  const name = (l.owner || "").trim() || "Sir / Madam";
+  const upi = amount > 0 && l.pending ? buildUpiString(amount, (l.hotel || "") + " - AtithiBook " + l.plan) : "";
+  const upiQr = upi ? qrDataUrl(upi, 3) : "";
+  const actQr = qrDataUrl(lcActLink(l), 3);
+  const row = (k, v, big) => `<tr><td class="k">${k}</td><td class="v${big ? " big" : ""}">${v}</td></tr>`;
+  const status = l.pending ? `<span class="pill due">Activation pending — payment due</span>` : `<span class="pill ok">Active</span>`;
+  const payRows = amount > 0 ? (l.payDiscount > 0
+    ? row("Price", e(lcMoney(l.payPrice))) + row("Discount", e(lcMoney(l.payDiscount)) + (l.payDiscLabel ? " (" + e(l.payDiscLabel) + " off)" : "")) + row("Amount to pay", "<b>" + e(payLabel(l)) + "</b>")
+    : row("Amount", "<b>" + e(payLabel(l)) + "</b>")) : "";
+  return `<style>
+.lcl{width:794px;min-height:1123px;box-sizing:border-box;background:#fff;color:#0f172a;font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:11.5px;line-height:1.42;padding:24px 44px 18px}
+.lcl .top{display:flex;justify-content:space-between;gap:20px;align-items:flex-start}
+.lcl .brand{font-size:22px;font-weight:800;color:#1e3a5f}.lcl .muted{color:#64748b;font-size:11.5px}
+.lcl .bar{height:4px;background:linear-gradient(90deg,#1e3a5f,#d97706);border-radius:4px;margin:10px 0 12px}
+.lcl h1{font-size:17px;margin:0 0 3px;color:#1e3a5f}.lcl h3{font-size:12px;margin:8px 0 3px;color:#1e3a5f}
+.lcl table{border-collapse:collapse;width:100%}.lcl td{padding:3px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+.lcl td.k{width:34%;color:#475569;font-weight:600}.lcl td.big{font-family:Consolas,monospace;font-size:15px;font-weight:800;letter-spacing:1px;color:#1e3a5f}
+.lcl .box{border:1px solid #e2e8f0;border-radius:12px;padding:8px 12px;margin-top:8px}
+.lcl .pay{background:#fffbeb;border-color:#fde68a}.lcl .pill{display:inline-block;padding:2px 10px;border-radius:12px;font-size:11.5px;font-weight:700}
+.lcl .pill.due{background:#fef3c7;color:#92400e}.lcl .pill.ok{background:#dcfce7;color:#166534}
+.lcl .flex{display:flex;gap:14px;align-items:center}.lcl ol{margin:4px 0 0 18px;padding:0}.lcl ol li{margin:2px 0}
+.lcl .terms{font-size:9.5px;line-height:1.35;color:#475569}.lcl .terms ol{columns:2;column-gap:22px}.lcl .terms ol li{break-inside:avoid}.lcl .terms ol li{margin:1px 0}
+.lcl .sign{display:flex;justify-content:space-between;align-items:flex-end;margin-top:10px;gap:16px}
+.lcl .foot{margin-top:10px;padding-top:6px;border-top:1px solid #e2e8f0;text-align:center;font-size:10px;color:#94a3b8}
+</style>
+<div class="lcl">
+  <div class="top">
+    <div><div style="display:flex;gap:12px;align-items:center;margin-bottom:4px"><img src="${blLogo(s)}" alt="" style="width:58px;height:58px;border-radius:50%;flex-shrink:0"/>
+      <div><div class="brand">${e(s.businessName || "Vrindam Automation Solution")}</div>
+      ${lcLegal(s).unit ? `<div style="font-size:12px;color:#475569">(A unit of ${e(s.legalName)})</div>` : ""}</div></div>
+      <div class="muted">Supplier: ${e(lcLegal(s).supplier)}<br>${e(s.address || LC_ADDR).replace(/\n/g, "<br>")}<br>${[s.gstin ? "GSTIN: " + e(s.gstin) : "", s.pan ? "PAN: " + e(s.pan) : "", e([s.phone, s.email].filter(Boolean).join(" · "))].filter(Boolean).join(" &nbsp;·&nbsp; ")}</div></div>
+    <div style="text-align:right;white-space:nowrap;flex-shrink:0"><div style="font-weight:800;color:#1e3a5f">LICENSE LETTER</div><div class="muted">Date: ${e(today)}<br>Ref: ${e(l.key.slice(-6))}</div></div>
+  </div>
+  <div class="bar"></div>
+  <h1>Welcome to AtithiBook</h1>
+  <div>Dear ${e(name)},</div>
+  <div style="margin-top:6px">Thank you for choosing <b>AtithiBook — Hotel Management Software</b> for <b>${e(l.hotel || "your hotel")}</b>. Your license has been created. Please find the details below.</div>
+  <h3>License details</h3>
+  <table>${row("Client name", e(l.owner || "—"))}${row("Hotel", e(l.hotel || "—"))}${row("License Key", e(l.key), true)}${row("Plan", e(LC_PLAN[l.plan] || l.plan))}${l.plan === "TRIAL" && l.expiry ? row("Trial valid till", e(blFmtDate(l.expiry))) : ""}${payRows}${row("Status", status)}</table>
+  ${upi ? `<div class="box pay"><div class="flex">${upiQr ? `<img src="${upiQr}" style="width:78px;height:78px;image-rendering:pixelated" alt="UPI QR"/>` : ""}<div>
+    <div style="font-weight:800;color:#92400e;font-size:13.5px">Please pay ${e(payLabel(l))} to activate your key</div>
+    <div>Scan the QR with any UPI app (GPay, PhonePe, Paytm…)${s.upiId ? " or pay to UPI ID <b>" + e(s.upiId) + "</b>" : ""}.</div>
+    ${s.accountNo ? `<div>Bank transfer: <b>${e(s.accountName || s.legalName || "")}</b> · A/c ${e(s.accountNo)}${s.ifsc ? " · IFSC " + e(s.ifsc) : ""}${s.bankName ? " · " + e(s.bankName) : ""}</div>` : ""}
+    <div>Your key is activated as soon as we receive the payment — please WhatsApp us the payment screenshot.</div></div></div></div>` : ""}
+  <div class="box"><div class="flex">${actQr ? `<img src="${actQr}" style="width:72px;height:72px;image-rendering:pixelated" alt="Activation QR"/>` : ""}<div>
+    <div style="font-weight:800;color:#1e3a5f;font-size:13.5px">Install in one tap</div>
+    <div>Open this link (or scan the QR) on the hotel's phone or computer — the license key fills in by itself:</div>
+    <div style="font-family:Consolas,monospace;font-size:11.5px;word-break:break-all;color:#1d4ed8">${e(lcActLink(l))}</div></div></div></div>
+  <h3>Getting started</h3>
+  <ol><li>Open the link above. Your license key is filled in automatically.</li><li>Enter your registered phone number${l.phone ? " (ending " + e(String(l.phone).split(",")[0].replace(/\D/g, "").slice(-4)) + ")" : ""} and tap <b>Activate &amp; Start</b>.</li><li>Log in with Username <b>admin</b> and Password <b>admin123</b>, then set your own password. Need help? Call / WhatsApp ${e(s.phone || "8447992260, 9315660112")}.</li></ol>
+  <div class="terms"><h3>Key terms</h3><ol>${lcKeyTerms().map(t => "<li>" + e(t) + "</li>").join("")}</ol>
+  <div>Full Terms of Service: ${e(ACT_BASE)}/terms.html</div></div>
+  <div class="sign"><div class="muted">Please keep this letter safe. Do not share your license key with anyone outside your hotel.</div>
+    <div style="text-align:center;min-width:250px;flex-shrink:0"><div style="font-weight:700;font-size:11.5px">For ${e(lcLegal(s).supplier)}</div><div style="border-top:1px solid #94a3b8;margin-top:20px;padding-top:4px;font-size:11px;color:#475569">${s.signatory ? e(s.signatory) + " — " : ""}Authorised Signatory</div></div></div>
+  <div class="foot">${e(s.businessName || "Vrindam Automation Solution")}${lcLegal(s).unit ? " is a unit of " + e(lcLegal(s).supplier) : ""}. Services and invoices are issued by ${e(lcLegal(s).supplier)}${s.gstin ? " (GSTIN " + e(s.gstin) + ")" : ""}. This is a computer-generated letter and does not require a physical signature.</div>
+</div>`;
+}
+function lcProformaInv(l) {
+  const s0 = lcSeller();
+  const s = { ...s0, address: s0.address || LC_ADDR, ...(l.payGst === "none" ? { gstRate: 0 } : {}) };
+  const today = blToday();
+  const ph = String(l.phone || "").split(",")[0].trim();
+  const draft = { client: { name: l.hotel || l.owner || "", contact: l.owner || "", phone: ph, email: l.email || "", address: "", stateCode: "", gstin: "" },
+    items: [{ desc: "AtithiBook — " + (LC_PLAN[l.plan] || l.plan) + " subscription", period: "", sac: "997331", qty: 1, rate: typeof l.payPrice === "number" && l.payPrice > 0 ? l.payPrice : licPayAmount(l) }],
+    discount: l.payDiscount > 0 ? l.payDiscount : 0, inclusive: l.payGst !== "extra" };
+  const t = blCompute(draft, s);
+  const num = (s.prefix || "VAS") + "/PI/" + blInvNumber("", blFY(today), "").replace(/^\/|\/$/g, "") + "/" + l.key.slice(-5);
+  return { id: num.replace(/\//g, "-"), number: num, fy: "", seq: 0, createdAt: Date.now(), updatedAt: Date.now(), date: today, dueDate: blAddDays(today, s.termsDays || 7), status: "unpaid", seller: s, client: draft.client, plan: l.plan, inclusive: draft.inclusive, totals: { ...t, items: t.items }, notes: "Your AtithiBook license key will be activated as soon as this payment is received.", payment: null, cancelled: null };
+}
+async function lcPdf(html, sel, title) {
+  await Promise.all([blLoadScript("/html2canvas.min.js"), blLoadScript("/jspdf.umd.min.js")]);
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;background:#fff";
+  host.innerHTML = html;
+  document.body.appendChild(host);
+  try {
+    await Promise.all([...host.querySelectorAll("img")].map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; setTimeout(r, 4000); })));
+    const canvas = await window.html2canvas(host.querySelector(sel), { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false });
+    const img = canvas.toDataURL("image/jpeg", 0.92);
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: "pt", format: "a4" });
+    const pw = 595.28, ph = 841.89, ih = canvas.height * pw / canvas.width;
+    if (ih <= ph * 1.06) { const w = ih > ph ? pw * ph / ih : pw; pdf.addImage(img, "JPEG", (pw - w) / 2, 0, w, Math.min(ih, ph)); } // fits one page
+    else { let y = 0, first = true; while (y < ih - 1) { if (!first) pdf.addPage(); first = false; pdf.addImage(img, "JPEG", 0, -y, pw, ih); y += ph; } }
+    pdf.setProperties({ title, author: lcSeller().businessName || "Vrindam Hospitality" });
+    return pdf.output("blob");
+  } finally { host.remove(); }
+}
+const lcSafe = t => String(t || "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30) || "Hotel";
+async function lcFiles(l, withProforma) {
+  const files = [];
+  const letter = await lcPdf(lcLetterHTML(l), ".lcl", "AtithiBook License Letter — " + (l.hotel || l.key));
+  files.push(new File([letter], "AtithiBook_License_" + lcSafe(l.hotel) + ".pdf", { type: "application/pdf" }));
+  if (withProforma && licPayAmount(l) > 0) {
+    const inv = lcProformaInv(l);
+    const pi = await lcPdf(blInvoiceHTML(inv, { proforma: true }), ".bzinv", "Proforma Invoice " + inv.number);
+    files.push(new File([pi], "Proforma_Invoice_" + lcSafe(l.hotel) + ".pdf", { type: "application/pdf" }));
+  }
+  return files;
+}
+function buildEmailBody(l) {
+  const amount = licPayAmount(l), s = lcSeller();
+  const out = ["Dear " + ((l.owner || "").trim() || "Sir / Madam") + ",", "",
+    "Thank you for choosing AtithiBook — Hotel Management Software for " + (l.hotel || "your hotel") + ". Your license has been created.", "",
+    "Client name: " + (l.owner || "—"), "Hotel: " + (l.hotel || "—"), "License Key: " + l.key, "Plan: " + (LC_PLAN[l.plan] || l.plan)];
+  if (amount > 0) { if (l.payDiscount > 0) out.push("Price: " + lcMoney(l.payPrice), "Discount: " + lcMoney(l.payDiscount) + (l.payDiscLabel ? " (" + l.payDiscLabel + " off)" : "")); out.push((l.payDiscount > 0 ? "Amount to pay: " : "Amount: ") + payLabel(l)); }
+  if (l.pending) {
+    out.push("", "Your license key is not activated yet. Please complete the payment" + (amount > 0 ? " of " + payLabel(l) : "") + " to activate your key. As soon as we receive the payment, we will activate your key and the app will start working.");
+    if (amount > 0) out.push("You can pay with any UPI app" + (s.upiId ? " to UPI ID " + s.upiId : "") + " or scan the QR code in the attached letter / proforma invoice.");
+  } else out.push("", "Your license key is active.");
+  out.push("", "Install in one tap (the key fills in by itself):", lcActLink(l), "", "Then enter your registered phone number and tap Activate & Start. Log in with Username: admin, Password: admin123 and set your own password.", "",
+    "Please find attached your License Letter" + (amount > 0 && l.pending ? " and Proforma Invoice" : "") + ".", "", "Full Terms of Service: " + ACT_BASE + "/terms.html", "",
+    "Regards,", (s.businessName || "Vrindam Automation Solution") + (lcLegal(s).unit ? " (A unit of " + lcLegal(s).supplier + ")" : ""), "Phone / WhatsApp: " + (s.phone || "8447992260, 9315660112"), s.email || "vrindamhospitality@gmail.com");
+  return out.join("\n");
+}
+// ── Share window ──
+let lcShareIdx = -1;
+function openShareModal(i) {
+  const l = licenses[i]; if (!l) return;
+  lcShareIdx = i;
+  const amount = licPayAmount(l);
+  document.getElementById("lcShareTitle").textContent = "📤 Share — " + (l.hotel || l.key);
+  document.getElementById("lcShareInfo").innerHTML = "👤 " + blEsc(l.owner || "—") + " · 📱 " + blEsc(l.phone || "—") + " · 📧 " + blEsc(l.email || "no email") + "<br>" + (l.pending ? "⏳ Not activated" + (amount > 0 ? " · asks " + blEsc(payLabel(l)) : "") : "✅ Active");
+  document.getElementById("lcWithPI").checked = amount > 0 && !!l.pending;
+  document.getElementById("lcPIRow").style.display = amount > 0 ? "flex" : "none";
+  document.getElementById("lcPIBtn").style.display = amount > 0 ? "" : "none";
+  document.getElementById("lcShareMsg").textContent = "";
+  document.getElementById("lcShareModal").classList.add("open");
+}
+function closeShareModal() { document.getElementById("lcShareModal").classList.remove("open"); }
+function lcNote(t, ok) { const el = document.getElementById("lcShareMsg"); el.style.color = ok === false ? "#f87171" : "#4ade80"; el.textContent = t; }
+async function lcBusy(fn) {
+  const btns = document.querySelectorAll("#lcShareModal button[data-busy]");
+  btns.forEach(b => b.disabled = true);
+  try { await fn(); } catch (e) { if (!(e && e.name === "AbortError")) lcNote("⚠️ " + (e && e.message || e), false); }
+  finally { btns.forEach(b => b.disabled = false); }
+}
+const lcCanShareFiles = files => { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files })); } catch (e) { return false; } };
+function lcDownloadPdf(kind) {
+  const l = licenses[lcShareIdx]; if (!l) return;
+  return lcBusy(async () => {
+    lcNote("⏳ PDF ban raha hai…");
+    if (kind === "letter") { const f = (await lcFiles(l, false))[0]; blDownload(f, f.name); }
+    else { const inv = lcProformaInv(l); const b = await lcPdf(blInvoiceHTML(inv, { proforma: true }), ".bzinv", "Proforma Invoice " + inv.number); blDownload(b, "Proforma_Invoice_" + lcSafe(l.hotel) + ".pdf"); }
+    lcNote("✅ PDF download ho gaya");
+  });
+}
+function lcShareWhatsApp() {
+  const l = licenses[lcShareIdx]; if (!l) return;
+  return lcBusy(async () => {
+    lcNote("⏳ PDF ban raha hai…");
+    const files = await lcFiles(l, document.getElementById("lcWithPI").checked);
+    const msg = buildShareMsg(l);
+    if (lcCanShareFiles(files)) {
+      await navigator.share({ files, text: msg, title: "AtithiBook License — " + (l.hotel || "") });
+      lcNote("✅ Share sheet khula — WhatsApp chuno, PDF saath jayega");
+      return;
+    }
+    files.forEach(f => blDownload(f, f.name));
+    const ph = (String(l.phone || "").split(",")[0] || "").replace(/\D/g, "").slice(-10);
+    window.open("https://wa.me/" + (ph.length === 10 ? "91" + ph : "") + "?text=" + encodeURIComponent(msg));
+    lcNote("✅ Message WhatsApp me khul gaya. PDF download ho gaya — WhatsApp me 📎 se attach kar do (is browser se seedha attach nahi hota).");
+  });
+}
+function lcShareEmail() {
+  const l = licenses[lcShareIdx]; if (!l) return;
+  return lcBusy(async () => {
+    lcNote("⏳ PDF ban raha hai…");
+    const files = await lcFiles(l, document.getElementById("lcWithPI").checked);
+    const subject = "Your AtithiBook License" + (l.pending ? " — Payment to Activate" : "") + " — " + (l.hotel || l.key);
+    const body = buildEmailBody(l);
+    if (lcCanShareFiles(files)) {
+      await navigator.share({ files, title: subject, text: body });
+      lcNote("✅ Share sheet khula — Gmail / Mail chuno, PDF saath jayega");
+      return;
+    }
+    files.forEach(f => blDownload(f, f.name));
+    window.location.href = "mailto:" + encodeURIComponent(l.email || "") + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+    lcNote("✅ Email khul gaya. PDF download ho gaya — email me attach kar do (mailto se seedha attach nahi hota).");
+  });
+}
+function lcCopyMsg() {
+  const l = licenses[lcShareIdx]; if (!l) return;
+  const t = buildShareMsg(l);
+  navigator.clipboard?.writeText(t).then(() => lcNote("📋 Message copy ho gaya")).catch(() => prompt("Copy:", t));
+}
+function activateKey(i) {
+  const l = licenses[i]; if (!l) return;
+  if (!confirm("Key " + l.key + " (" + (l.hotel || "") + ") activate karein?\n\nPayment check kar lo — activate hote hi hotel ka app chalu ho jayega.")) return;
+  l.pending = false; l.activatedAt = new Date().toISOString().split("T")[0];
+  saveLicenses(l.key, ["pending", "activatedAt"]); renderDashboard();
+  showMsg("✅ Key activated: " + l.key + " — hotel ka app 1 minute me khul jayega", "success");
 }
 
 // ── GENERATE INVOICE — manual trigger AFTER you've confirmed payment
@@ -3299,6 +3621,25 @@ async function refreshKeyStatus(){
 
 </script>
 
+<div class="modal-overlay" id="lcShareModal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title" id="lcShareTitle">📤 Share</div>
+      <button class="modal-close" onclick="closeShareModal()">×</button>
+    </div>
+    <div id="lcShareInfo" style="font-size:12px;color:#94a3b8;margin-bottom:12px;line-height:1.6"></div>
+    <label id="lcPIRow" style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:#cbd5e1;margin-bottom:10px;cursor:pointer"><input type="checkbox" id="lcWithPI" style="width:auto;margin:0"/> Proforma Invoice bhi attach karo</label>
+    <button class="btn" data-busy data-t="lc-wa" onclick="lcShareWhatsApp()" style="width:100%;background:#25d366;color:#fff;margin-bottom:8px">💬 WhatsApp — message + PDF</button>
+    <button class="btn" data-busy data-t="lc-email" onclick="lcShareEmail()" style="width:100%;background:#1d4ed8;color:#fff;margin-bottom:8px">📧 Email — formal email + PDF</button>
+    <div style="display:flex;gap:8px;margin-bottom:8px">
+      <button class="btn" data-busy data-t="lc-letter" onclick="lcDownloadPdf('letter')" style="flex:1;background:#1e293b;color:#e2e8f0">📄 License Letter PDF</button>
+      <button class="btn" data-busy data-t="lc-pi" id="lcPIBtn" onclick="lcDownloadPdf('pi')" style="flex:1;background:#1e293b;color:#e2e8f0">🧾 Proforma PDF</button>
+    </div>
+    <button class="btn" onclick="lcCopyMsg()" style="width:100%;background:#0b1220;color:#94a3b8;border:1px solid #263248">📋 Copy WhatsApp message</button>
+    <div id="lcShareMsg" data-t="lc-msg" style="font-size:12px;margin-top:10px;line-height:1.5"></div>
+    <div style="font-size:11px;color:#64748b;margin-top:8px">💡 Phone pe WhatsApp / Gmail me PDF seedha attach hota hai. Computer pe PDF download hota hai aur message khulta hai — wahan 📎 se attach karna padta hai.</div>
+  </div>
+</div>
 <div class="modal-overlay" id="editHotelModal">
   <div class="modal-box">
     <div class="modal-head">
@@ -3314,6 +3655,10 @@ async function refreshKeyStatus(){
     <div class="field-group">
       <label class="field-label">Phone(s) — comma se alag (Owner, Manager)</label>
       <input id="editPhone" placeholder="9876543210,9123456780" type="tel"/>
+    </div>
+    <div class="field-group">
+      <label class="field-label">Client email (optional)</label>
+      <input id="editEmail" placeholder="owner@example.com" type="email"/>
     </div>
     <div class="field-group">
       <label class="field-label">Plan</label>
@@ -3429,8 +3774,9 @@ const BL_GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const BL_PLAN_LABELS = { TRIAL: "Trial", BASIC: "Basic", PRO: "Pro", PREM: "Premium" };
 
 const BL_DEFAULT_SETTINGS = {
-  businessName: "Vrindam Hospitality",
-  legalName: "",
+  businessName: "Vrindam Automation Solution",
+  legalName: "Vrindam Hospitality",
+  entityType: "Partnership Firm",
   address: "",
   stateCode: "09",
   gstin: "",
@@ -3441,9 +3787,9 @@ const BL_DEFAULT_SETTINGS = {
   productName: "AtithiBook — Hotel Management Software",
   sac: "997331",
   gstRate: 18,
-  prefix: "BZS",
+  prefix: "VAS",
   termsDays: 7,
-  bankName: "", accountName: "", accountNo: "", ifsc: "",
+  bankName: "", accountName: "Vrindam Hospitality", accountNo: "", ifsc: "",
   upiId: (typeof UPI_ID !== "undefined" ? UPI_ID : ""),
   signatory: "",
   notes: "Thank you for choosing AtithiBook.",
@@ -3459,6 +3805,14 @@ function blFmtDate(iso) {
   if (!iso) return "";
   const d = new Date(iso + "T12:00:00");
   return isNaN(d) ? iso : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+}
+// Invoice number as printed: VAS/2026-27/001. The per-FY counter is the
+// same as before, so numbering simply continues.
+function blInvNumber(prefix, fy, seq) {
+  const f = /^\d{2}-\d{2}$/.test(fy) ? "20" + fy : fy;
+  const n = `${prefix}/${f}/${typeof seq === "number" ? String(seq).padStart(3, "0") : seq}`;
+  // GST Rule 46: an invoice number may have at most 16 characters
+  return typeof seq === "number" && n.length > 16 ? `${prefix}/${fy}/${String(seq).padStart(3, "0")}` : n;
 }
 function blFY(iso) {
   const d = new Date(iso + "T12:00:00");
@@ -3635,16 +3989,21 @@ function blCompute(draft, s) {
 function blInvoiceHTML(inv, opts) {
   opts = opts || {};
   const s = inv.seller, c = inv.client, t = inv.totals, e = blEsc;
-  const title = t.registered ? "TAX INVOICE" : "INVOICE";
+  const title = opts.proforma ? "PROFORMA INVOICE" : t.registered ? "TAX INVOICE" : "INVOICE";
   const ST = { paid: ["PAID", "#15803d", "#dcfce7"], unpaid: ["DUE", "#b45309", "#fef3c7"], cancelled: ["CANCELLED", "#b91c1c", "#fee2e2"] };
   const [stTxt, stFg, stBg] = ST[inv.status] || ST.unpaid;
   const join = arr => arr.filter(Boolean).map(x => "<div>" + x + "</div>").join("");
+  // v5.48.2: brand on top, the legal supplier (GST/PAN entity) stated below it
+  // Only invoices made from v5.48.3 on (inv.fmt 2) and proformas use it. An
+  // invoice issued earlier must reprint exactly like the client's copy.
+  const v2 = !!opts.proforma || inv.fmt === 2;
+  const unit = v2 && s.legalName && s.legalName !== s.businessName;
+  const supplier = e(s.legalName || s.businessName) + (s.entityType ? " (" + e(s.entityType) + ")" : "");
   const sellerLines = join([
-    s.legalName && s.legalName !== s.businessName ? e(s.legalName) : "",
+    v2 ? "<b>Supplier:</b> " + supplier : s.legalName && s.legalName !== s.businessName ? e(s.legalName) : "",
     e(s.address).replace(/\n/g, "<br>"),
     s.stateCode ? e(blStateName(s.stateCode)) + " — State Code " + e(s.stateCode) : "",
-    s.gstin ? "<b>GSTIN:</b> " + e(s.gstin) : "",
-    s.pan ? "<b>PAN:</b> " + e(s.pan) : "",
+    ...(l => v2 ? [l.join(" &nbsp;&nbsp; ")] : l)([s.gstin ? "<b>GSTIN:</b> " + e(s.gstin) : "", s.pan ? "<b>PAN:</b> " + e(s.pan) : ""].filter(Boolean)),
     [s.email, s.phone].filter(Boolean).map(e).join(" &nbsp;·&nbsp; "),
     s.website ? e(s.website) : ""
   ]);
@@ -3656,8 +4015,8 @@ function blInvoiceHTML(inv, opts) {
     [c.phone, c.email].filter(Boolean).map(e).join(" &nbsp;·&nbsp; ")
   ]);
   const meta = [
-    ["Invoice No.", e(inv.number)],
-    ["Invoice Date", e(blFmtDate(inv.date))],
+    [opts.proforma ? "Proforma No." : "Invoice No.", e(inv.number)],
+    [opts.proforma ? "Date" : "Invoice Date", e(blFmtDate(inv.date))],
     ["Due Date", e(blFmtDate(inv.dueDate))],
     ["Place of Supply", e(blStateName(t.posCode)) + " (" + e(t.posCode) + ")"],
     ["Reverse Charge", "No"]
@@ -3756,12 +4115,14 @@ function blInvoiceHTML(inv, opts) {
   ${stamp}
   <div class="top">
     <div style="flex:1">
-      <div class="brand">${e(s.businessName)}</div>
+      ${v2 ? `<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><img src="${blLogo(s)}" alt="" style="width:64px;height:64px;border-radius:50%;flex-shrink:0"/>
+      <div><div class="brand" style="margin:0;font-size:23px;white-space:nowrap">${e(s.businessName)}</div>
+      ${unit ? `<div style="font-size:12px;color:#475569">(A unit of ${e(s.legalName)})</div>` : ""}</div></div>` : `<div class="brand">${e(s.businessName)}</div>`}
       <div class="muted">${sellerLines}</div>
     </div>
     <div class="doc">
       <div class="ttl">${title}</div>
-      <div class="orig">ORIGINAL FOR RECIPIENT</div>
+      <div class="orig">${opts.proforma ? "NOT A TAX INVOICE — PAYMENT REQUEST" : "ORIGINAL FOR RECIPIENT"}</div>
       <table class="meta">${meta}</table>
       <div class="pill" style="color:${stFg};background:${stBg}">${stTxt}</div>
     </div>
@@ -3796,10 +4157,10 @@ function blInvoiceHTML(inv, opts) {
   </div>
   ${s.terms ? `<div class="terms"><b>Terms &amp; Conditions</b>\n${e(s.terms)}</div>` : ""}
   <div class="sign"><div class="in">
-    <div style="font-size:11.5px;font-weight:700">For ${e(s.legalName || s.businessName)}</div>
+    <div style="font-size:11.5px;font-weight:700">For ${e(s.legalName || s.businessName)}${v2 && s.entityType ? " (" + e(s.entityType) + ")" : ""}</div>
     <div class="ln">${s.signatory ? e(s.signatory) + " — " : ""}Authorised Signatory</div>
   </div></div>
-  <div class="foot">This is a computer-generated invoice and does not require a physical signature.${s.website || s.email ? " &nbsp;·&nbsp; " + e(s.website || s.email) : ""}</div>
+  <div class="foot">${opts.proforma ? "This is a proforma invoice (payment request), not a tax invoice. A tax invoice will be issued after the payment is received." : "This is a computer-generated invoice and does not require a physical signature."}${s.website || s.email ? " &nbsp;·&nbsp; " + e(s.website || s.email) : ""}</div>
 </div>`;
 }
 
@@ -3836,8 +4197,8 @@ async function blInvoicePDF(inv, opts) {
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ unit: "pt", format: "a4" });
     const pw = 595.28, ph = 841.89, ih = canvas.height * pw / canvas.width;
-    let y = 0, first = true;
-    while (y < ih - 1) { if (!first) pdf.addPage(); first = false; pdf.addImage(img, "JPEG", 0, -y, pw, ih); y += ph; }
+    if (inv.fmt === 2 && ih <= ph * 1.06) { const w = ih > ph ? pw * ph / ih : pw; pdf.addImage(img, "JPEG", (pw - w) / 2, 0, w, Math.min(ih, ph)); } // fits one page
+    else { let y = 0, first = true; while (y < ih - 1) { if (!first) pdf.addPage(); first = false; pdf.addImage(img, "JPEG", 0, -y, pw, ih); y += ph; } }
     pdf.setProperties({ title: "Invoice " + inv.number, author: inv.seller.businessName });
     return pdf.output("blob");
   } finally { host.remove(); }
@@ -4020,6 +4381,7 @@ function billingRenderItems() {
       <div class="bl-item-row">
         <div><label class="bl-lbl">Qty</label><input type="number" min="0" step="1" value="${it.qty}" oninput="billingItemEdit(${i},'qty',this.value)"/></div>
         <div><label class="bl-lbl">Rate (₹)</label><input type="number" min="0" step="0.01" value="${it.rate}" oninput="billingItemEdit(${i},'rate',this.value)"/></div>
+        <div><label class="bl-lbl">SAC</label><select onchange="billingItemEdit(${i},'sac',this.value)" style="min-width:120px">${BL_SAC_OPTIONS.map(([c, n]) => `<option value="${c}"${(it.sac || Billing.settings.sac) === c ? " selected" : ""}>${c} — ${n}</option>`).join("")}</select></div>
         <div class="bl-amt" id="blAmt${i}"></div>
         <button class="bl-x" title="Remove" onclick="billingRemoveItem(${i})">×</button>
       </div>
@@ -4109,7 +4471,7 @@ function blBuildInvoice(number, fy, seq) {
   const paidNow = document.getElementById("blPaidNow").checked;
   const now = Date.now();
   return {
-    id: number.replace(/\//g, "-"), number, fy, seq,
+    id: number.replace(/\//g, "-"), number, fy, seq, fmt: 2,
     createdAt: now, updatedAt: now,
     date, dueDate: blAddDays(date, document.getElementById("blTerms").value),
     status: paidNow ? "paid" : "unpaid",
@@ -4134,7 +4496,7 @@ function billingPreview() {
   if (err) { blMsg("⚠️ " + err, "error"); return; }
   const fy = blFY(document.getElementById("blDate").value);
   const prefix = (Billing.settings.prefix || "INV").toUpperCase();
-  const inv = blBuildInvoice(`${prefix}/${fy}/PREVIEW`, fy, 0);
+  const inv = blBuildInvoice(blInvNumber(prefix, fy, "PREVIEW"), fy, 0);
   billingOpenViewer(inv, true);
 }
 
@@ -4159,7 +4521,7 @@ async function billingIssue() {
       if (!confirm("Cloud se connect nahi ho paaya, isliye invoice number sirf is device ke record se diya jaayega.\n\nAgar aap doosre device se bhi invoice banate ho to number duplicate ho sakta hai. Phir bhi issue karein?")) return;
       seq = Billing.localMax(fy) + 1;
     }
-    const number = `${prefix}/${fy}/${String(seq).padStart(4, "0")}`;
+    const number = blInvNumber(prefix, fy, seq);
     const inv = blBuildInvoice(number, fy, seq);
     Billing.invoices.unshift(inv);
     Billing.saveLocal();
@@ -4328,14 +4690,21 @@ async function billingViewerAction(kind) {
   }
 }
 
+// Vrindam Automation Solution logo — printed on invoices, proforma and the
+// License Letter (Billing → Settings "logo" can override it later).
+const VAS_LOGO = "data:image/jpeg;base64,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";
+const blLogo = s => (s && s.logo) || VAS_LOGO;
+// SAC by service (GST @18%)
+const BL_SAC_OPTIONS = [["997331", "Software licence / subscription"], ["998314", "IT design & development (custom work)"], ["998313", "IT consulting & support"]];
 // ── settings form ────────────────────────────────────────────────
 const BL_SETTING_FIELDS = [
-  ["businessName", "Business / brand name *"], ["legalName", "Legal name (GST/PAN ke hisaab se)"],
+  ["businessName", "Brand / trade name * (jaise Vrindam Automation Solution)"], ["legalName", "Legal name — supplier (GST/PAN ke hisaab se, jaise Vrindam Hospitality)"],
+  ["entityType", "Firm type (jaise Partnership Firm)"],
   ["address", "Registered address", "textarea"], ["stateCode", "State", "state"],
   ["gstin", "GSTIN (GST registered nahi ho to khaali chhodo)"], ["pan", "PAN"],
   ["email", "Email"], ["phone", "Phone"], ["website", "Website"],
   ["productName", "Product name (invoice pe)"],
-  ["sac", "SAC code"], ["gstRate", "GST rate (%)", "number"],
+  ["sac", "Default SAC code (item pe badal sakte ho)"], ["gstRate", "GST rate (%)", "number"],
   ["prefix", "Invoice number prefix (max 5 letters/numbers)"], ["termsDays", "Default payment terms (days)", "number"],
   ["accountName", "Bank — Account holder name"], ["accountNo", "Bank — Account number"], ["ifsc", "Bank — IFSC"], ["bankName", "Bank name & branch"],
   ["upiId", "UPI ID"], ["signatory", "Authorised signatory name"],

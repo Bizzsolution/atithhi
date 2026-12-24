@@ -95,6 +95,9 @@ function publicView(fields) {
   return {
     found: true,
     active: f.active?.booleanValue !== false,
+    // v5.48.2: key created but not activated yet (payment pending) — the app
+    // stays on a waiting screen until BizzSathi admin activates it.
+    pending: f.pending?.booleanValue === true,
     plan: typeof f.plan?.stringValue === "string" ? f.plan.stringValue : "",
     expiry: typeof f.expiry?.stringValue === "string" && /^\d{4}-\d{2}-\d{2}$/.test(f.expiry.stringValue) ? f.expiry.stringValue : null,
     features: (f.features?.arrayValue?.values || []).map(x => x.stringValue).filter(v => typeof v === "string" && v.length <= 40)

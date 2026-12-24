@@ -1395,6 +1395,23 @@ function formatDocNumber(seriesPrefix, fy, seq, raw) {
 const generateInvoiceNumber = () => generateDocumentNumber("INV");
 const generateCreditNoteNumber = () => generateDocumentNumber("CN");
 
+// ── KEY NOT ACTIVATED YET (v5.48.2) ──────────────────────────────────
+// Shown after the key is installed on this device but before BizzSathi
+// admin activates it (after payment). Re-checks by itself every 30 s.
+function PendingActivationScreen({ checking, onCheck }) {
+  const _h = React.createElement;
+  const key = (localStorage.getItem("ab_license_key") || "").toUpperCase();
+  const wa = "https://wa.me/918447992260?text=" + encodeURIComponent("Hello, I have made the payment for my AtithiBook license key " + key + ". Please activate it.");
+  return _h("div", { "data-t": "pending-activation", style: { minHeight: "100svh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: "linear-gradient(160deg,#1e3a5f,#0f2440)" } },
+    _h("div", { style: { background: "#fff", borderRadius: 20, padding: "26px 22px", maxWidth: 420, width: "100%", textAlign: "center", boxShadow: "0 20px 50px rgba(0,0,0,.3)" } },
+      _h("div", { style: { fontSize: 44 } }, "⏳"),
+      _h("h2", { style: { fontSize: 20, color: "var(--navy)", margin: "6px 0 8px" } }, "Your key is not activated yet"),
+      _h("div", { style: { fontSize: 14, color: "#334155", lineHeight: 1.55 } }, "AtithiBook is installed on this device. Please complete the payment to activate your license key. As soon as we receive it, we will activate your key and the app will open here automatically."),
+      key && _h("div", { style: { margin: "14px 0", padding: "10px 12px", borderRadius: 12, background: "#f1f5f9", fontFamily: "monospace", fontSize: 15, fontWeight: 700, letterSpacing: 1, color: "var(--navy)" } }, key),
+      _h("button", { className: "btn-p", "data-t": "pending-check", disabled: checking, onClick: onCheck, style: { width: "100%", marginBottom: 8 } }, checking ? "Checking…" : "🔄 I have paid — check again"),
+      _h("a", { href: wa, target: "_blank", rel: "noopener noreferrer", style: { display: "block", width: "100%", boxSizing: "border-box", textDecoration: "none", textAlign: "center", padding: "12px", borderRadius: 12, background: "#dcfce7", color: "#166534", fontWeight: 700, fontSize: 14 } }, "💬 WhatsApp support")));
+}
+
 // ── LICENSE EXPIRY CHECK — in-app reminder ──────────────────────
 // Reads this hotel's own license status via /api/license-status (server
 // reads Firestore with a service account, returns no PII) so the app itself can
@@ -1409,9 +1426,11 @@ async function checkLicenseExpiry() {
   const statusFromFields = f => {
     const expiry = f.expiry?.stringValue || null;
     const active = f.active?.booleanValue !== false;
+    const pending = f.pending?.booleanValue === true; // v5.48.2: key made, not activated yet (payment pending)
     const plan = f.plan?.stringValue || "";
     const features = (f.features?.arrayValue?.values || []).map(x => x.stringValue).filter(Boolean);
     if (!active) return { status: "revoked", plan, features };
+    if (pending) return { status: "pending", plan, features };
     if (!expiry) return { status: "ok", plan, features }; // no expiry set — nothing to warn about
     const daysLeft = Math.ceil((new Date(expiry + "T23:59:59") - new Date()) / 86400000);
     if (daysLeft < 0) return { status: "expired", plan, expiry, daysLeft, features };
@@ -1437,6 +1456,7 @@ async function checkLicenseExpiry() {
       if (d && d.found === true) {
         return statusFromFields({
           active: { booleanValue: d.active !== false },
+          pending: { booleanValue: d.pending === true },
           plan: { stringValue: typeof d.plan === "string" ? d.plan : "" },
           expiry: typeof d.expiry === "string" ? { stringValue: d.expiry } : undefined,
           features: { arrayValue: { values: (Array.isArray(d.features) ? d.features : []).filter(x => typeof x === "string").map(x => ({ stringValue: x })) } }
@@ -4854,10 +4874,23 @@ div[style*="position: fixed"][style*="align-items: flex-end"] > div{max-width:62
 // ═══════════════════════════════════════════════════════════════
 
 /* ── LICENSE SETUP SCREEN (Customer enters license key once) ───── */
+// v5.48.2: one-tap activation link — https://atithhi.netlify.app/#key=ATITHI-…
+// The key comes in the #fragment (never sent to the server), is kept for
+// this tab only, and is wiped from the address bar straight away.
+const HASH_KEY = (() => {
+  try {
+    const m = /(?:^#|&)key=([A-Za-z0-9-]{8,40})/.exec(location.hash || "");
+    if (!m) return "";
+    const k = decodeURIComponent(m[1]).toUpperCase();
+    try { sessionStorage.setItem("ab_hash_key", k); } catch (e) {}
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    return k;
+  } catch (e) { return ""; }
+})();
 function LicenseSetup({
   onDone
 }) {
-  const [key, setKey] = useState(localStorage.getItem("ab_license_key") || "");
+  const [key, setKey] = useState(() => { let h = HASH_KEY; try { h = h || sessionStorage.getItem("ab_hash_key") || ""; } catch (e) {} return h || localStorage.getItem("ab_license_key") || ""; });
   const [phone, setPhone] = useState(localStorage.getItem("ab_verified_phone") || "");
   const [groqKey, setGroqKey] = useState(localStorage.getItem("ab_groq_key") || "");
   const [err, setErr] = useState("");
@@ -17872,6 +17905,13 @@ function App() {
   const [changePwd, setChangePwd] = useState(false);
   const [permissions, setPermissions] = useState(DEFAULT_PERMISSIONS);
   const [licenseAlert, setLicenseAlert] = useState(null);
+  // v5.48.2: a new key stays "not activated" until BizzSathi admin activates
+  // it (after payment). The app is installed but locked on a waiting screen.
+  // Remembered on the device so going offline doesn't skip the lock.
+  const [licensePending, setLicensePendingS] = useState(() => { try { return localStorage.getItem("ab_lic_pending") === "1"; } catch (e) { return false; } });
+  const setLicensePending = v => { try { v ? localStorage.setItem("ab_lic_pending", "1") : localStorage.removeItem("ab_lic_pending"); } catch (e) {} setLicensePendingS(!!v); };
+  const [pendingChecking, setPendingChecking] = useState(false);
+  const recheckPending = () => { setPendingChecking(true); return checkLicenseExpiry().then(st => { if (st) setLicensePending(st.status === "pending"); }).catch(() => {}).finally(() => setPendingChecking(false)); };
   const [, setAdminCfgTick] = useState(0); // re-render when admin's hotel config changes
   const [enabledFeatures, setEnabledFeatures] = useState(null); // re-render trigger; the list itself is CURRENT_FEATURES
   const [alertDismissed, setAlertDismissed] = useState(false);
@@ -17911,6 +17951,12 @@ function App() {
     };
   }, [user]);
   const [licenseSet, setLicenseSet] = useState(() => !!localStorage.getItem("ab_license_key"));
+  useEffect(() => {
+    if (!licenseSet) return;
+    recheckPending();
+    const iv = setInterval(() => { if (localStorage.getItem("ab_lic_pending") === "1" && document.visibilityState !== "hidden") recheckPending(); }, 30000);
+    return () => clearInterval(iv);
+  }, [licenseSet]);
   // In-app invoice viewer (replaces the old blank popup window)
   const [invoiceView, setInvoiceView] = useState(null); // {b, room, html}
   const [sharePdfBusy, setSharePdfBusy] = useState(false);
@@ -18295,6 +18341,7 @@ function App() {
             FeatCache.save(CURRENT_FEATURES);
             setEnabledFeatures(CURRENT_FEATURES);
           }
+          if (status) setLicensePending(status.status === "pending");
           if (status && (status.status === "expiring_soon" || status.status === "expired" || status.status === "revoked")) {
             setLicenseAlert(status);
           }
@@ -18319,6 +18366,7 @@ function App() {
           FeatCache.save(CURRENT_FEATURES);
           setEnabledFeatures(CURRENT_FEATURES);
         }
+        if (status) setLicensePending(status.status === "pending");
         if (status && (status.status === "expiring_soon" || status.status === "expired" || status.status === "revoked")) {
           setLicenseAlert(status);
         } else {
@@ -19663,6 +19711,7 @@ function App() {
   if (!licenseSet) return /*#__PURE__*/React.createElement(LicenseSetup, {
     onDone: () => setLicenseSet(true)
   });
+  if (licensePending) return /*#__PURE__*/React.createElement(PendingActivationScreen, { checking: pendingChecking, onCheck: recheckPending });
   if (!user) return /*#__PURE__*/React.createElement(LoginScreen, {
     onLogin: u => {
       setUser(u);
