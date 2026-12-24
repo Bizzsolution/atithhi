@@ -4806,7 +4806,13 @@ button{cursor:pointer;font-family:'Josefin Sans',sans-serif;letter-spacing:.5px;
 @media (prefers-reduced-motion:reduce){.ab-sec{transition:none;}}
 .st{font-family:'Josefin Sans',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);margin-bottom:10px;}
 /* ═══ DESKTOP / LAPTOP LAYOUT (>=1024px) — phones/tablets keep the layout above ═══ */
+.ab-hero-bg{display:none}
 @media (min-width:1024px){
+  /* v5.48.2: dashboard hero lines up with the cards; the banner photo is
+     shown whole (not cut to a thin strip) over a blurred copy of itself */
+  .ab-hero{margin:0 14px 16px!important;border-radius:20px!important}
+  .ab-hero-bg{display:block;position:absolute;left:-30px;top:-30px;width:calc(100% + 60px);height:calc(100% + 60px);object-fit:cover;filter:blur(22px) brightness(.75)}
+  .ab-hero-img{height:240px!important;object-fit:contain!important}
 body{background:#e9edf3;}
 .ab-shell{max-width:none!important;margin:0!important;padding-left:236px;height:100vh!important;}
 .ab-nav-wrap{position:fixed;left:0;top:0;bottom:0;width:236px;z-index:60;background:var(--navy2);}
@@ -6536,6 +6542,7 @@ function DashboardView({
       paddingBottom: 20
     }
   }, hasFeature("stock") && user && (user.role === "Owner" || user.role === "Manager") && React.createElement("div", { style: { padding: "10px 16px 0" } }, React.createElement(StockLowBanner, { setView })), /*#__PURE__*/React.createElement("div", {
+    className: "ab-hero",
     style: {
       padding: profile?.hotelBanner ? 0 : "20px 16px 12px",
       background: profile?.hotelBanner ? "transparent" : "linear-gradient(135deg,var(--navy),#2a4a7a)",
@@ -6548,9 +6555,11 @@ function DashboardView({
     style: {
       position: "relative"
     }
-  }, /*#__PURE__*/React.createElement("img", {
+  }, /*#__PURE__*/React.createElement("img", { className: "ab-hero-bg", src: profile.hotelBanner, alt: "", "aria-hidden": "true" }), /*#__PURE__*/React.createElement("img", {
+    className: "ab-hero-img",
     src: profile.hotelBanner,
     style: {
+      position: "relative",
       width: "100%",
       height: 160,
       objectFit: "cover",
@@ -14894,6 +14903,7 @@ function RoomQrCard({ profile, rooms, onSaveToken }) {
     const s = document.createElement("script"); s.src = "/qrcode.js"; s.onload = () => res(window.qrcode); s.onerror = () => rej(new Error("Could not load the QR maker")); document.head.appendChild(s);
   });
   const printSheet = async () => {
+    if (!hasFeature("room_qr_print")) return;
     try {
       const qr = await loadQr();
       const list = (rooms || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
@@ -14913,9 +14923,9 @@ function RoomQrCard({ profile, rooms, onSaveToken }) {
       _h("button", { className: "btn-p", "data-t": "ro-setup", onClick: create, disabled: busy, style: { width: "100%" } }, busy ? "Setting up…" : "Turn on QR ordering"))
       : _h(React.Fragment, null,
         _h("div", { style: { fontSize: 12, color: "var(--muted)", margin: "4px 0 8px" } }, "Print and keep each room's QR code in that room. Only checked-in rooms can order."),
-        _h(QrLogoToggle, { profile }),
+        hasFeature("room_qr_print") && _h(QrLogoToggle, { profile }),
         _h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
-          _h("button", { className: "btn-p", "data-t": "ro-print-qr", onClick: printSheet, style: { flex: "1 1 160px" } }, "🖨️ Print QR codes (all rooms)"),
+          hasFeature("room_qr_print") && _h("button", { className: "btn-p", "data-t": "ro-print-qr", onClick: printSheet, style: { flex: "1 1 160px" } }, "🖨️ Print QR codes (all rooms)"),
           _h("button", { className: "btn-s", onClick: () => { const r = (rooms || [])[0]; if (r) window.open(link(r.id), "_blank"); }, style: { flex: "1 1 120px" } }, "👀 Preview guest page"))),
     msg && !msg.ok && _h("div", { role: "alert", style: { fontSize: 12, color: "#b91c1c", marginTop: 8 } }, msg.reason === "permission-denied" ? "Could not turn on: the Firebase rules for room ordering are not published yet. Please publish the new firestore.rules in the Firebase Console, then try again." : "Could not turn on: " + msg.detail),
     msg && msg.ok && _h("div", { role: "status", style: { fontSize: 12, color: "#166534", marginTop: 8 } }, "✅ QR ordering is on. Print the QR codes for the rooms."));
@@ -16170,6 +16180,7 @@ function TableQrCard({ profile, rooms, onSaveTables, onSaveToken }) {
   const changed = list.join(",") !== saved.join(",");
   const link = t => window.location.origin + "/?order=" + token + "&table=" + encodeURIComponent(t);
   const save = async () => {
+    if (!hasFeature("table_setup")) return;
     setBusy(true); setMsg(null);
     try {
       let newToken = "";
@@ -16204,14 +16215,15 @@ function TableQrCard({ profile, rooms, onSaveTables, onSaveToken }) {
     _h("div", { style: { fontWeight: 700, color: "var(--navy)", fontSize: 14 } }, "🍽️ Restaurant table QR codes"),
     _h("div", { style: { fontSize: 12, color: "var(--muted)", margin: "4px 0 8px" } }, "Guests scan the QR on their table and order. Every order needs a Manager's approval, then goes to the table's running bill. Make one bill from Restaurant → Tables when they leave."),
     !hasFeature("restaurant") && _h("div", { role: "alert", style: { fontSize: 12, color: "#b45309", marginBottom: 8 } }, "Table bills are made from the Restaurant screen — ask your provider to turn on the Restaurant add-on too."),
-    _h("div", { style: { display: "flex", gap: 6, marginBottom: 6 } },
+    !hasFeature("table_setup") && saved.length > 0 && _h("div", { style: { fontSize: 12.5, marginBottom: 8 } }, "Tables: ", _h("b", null, saved.join(", "))),
+    hasFeature("table_setup") && _h("div", { style: { display: "flex", gap: 6, marginBottom: 6 } },
       _h("input", { type: "number", min: 1, max: 200, "data-t": "tq-count", value: count, onChange: e => setCount(e.target.value), placeholder: "No. of tables", style: { flex: 1, minWidth: 0 } }),
       _h("button", { className: "btn-s", "data-t": "tq-fill", onClick: fill, style: { width: "auto" } }, "Number them 1, 2, 3…")),
-    _h("textarea", { "data-t": "tq-list", value: text, rows: 2, onChange: e => setText(e.target.value), placeholder: "Table names, separated by commas (e.g. 1, 2, 3, G1, Roof-1)", style: { width: "100%", boxSizing: "border-box", fontSize: 13 } }),
-    _h("div", { style: { fontSize: 11.5, color: "var(--muted)", margin: "2px 0 8px" } }, list.length + " tables · letters, numbers and - only, up to 10 characters each"),
+    hasFeature("table_setup") && _h("textarea", { "data-t": "tq-list", value: text, rows: 2, onChange: e => setText(e.target.value), placeholder: "Table names, separated by commas (e.g. 1, 2, 3, G1, Roof-1)", style: { width: "100%", boxSizing: "border-box", fontSize: 13 } }),
+    hasFeature("table_setup") && _h("div", { style: { fontSize: 11.5, color: "var(--muted)", margin: "2px 0 8px" } }, list.length + " tables · letters, numbers and - only, up to 10 characters each"),
     saved.length > 0 && token && _h(QrLogoToggle, { profile }),
     _h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
-      _h("button", { className: "btn-p", "data-t": "tq-save", disabled: busy || (!changed && !!token) || !list.length, onClick: save, style: { flex: "1 1 140px" } }, busy ? "Saving…" : "Save tables"),
+      hasFeature("table_setup") && _h("button", { className: "btn-p", "data-t": "tq-save", disabled: busy || (!changed && !!token) || !list.length, onClick: save, style: { flex: "1 1 140px" } }, busy ? "Saving…" : "Save tables"),
       saved.length > 0 && token && _h("button", { className: "btn-s", "data-t": "tq-print", onClick: printSheet, style: { flex: "1 1 140px" } }, "🖨️ Print table QR codes"),
       saved.length > 0 && token && _h("button", { className: "btn-s", onClick: () => window.open(link(saved[0]), "_blank"), style: { flex: "1 1 120px" } }, "👀 Preview")),
     msg && !msg.ok && _h("div", { role: "alert", style: { fontSize: 12, color: "#b91c1c", marginTop: 8 } }, msg.reason === "permission-denied" ? "Could not turn on: the Firebase rules for QR ordering are not published yet. Please publish the new firestore.rules, then try again." : "Could not save: " + msg.detail),
@@ -16396,6 +16408,7 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
     close();
   });
   const saveTables = () => run(async () => {
+    if (!hasFeature("table_setup")) return;
     const list = []; String(editT || "").split(/[,\n]+/).map(cleanTableName).forEach(t => { if (t && list.indexOf(t) < 0) list.push(t); });
     if (!list.length) { alert("Enter at least one table, e.g. 1, 2, 3"); return; }
     await onSaveTables(list.slice(0, 200)); setEditT(null);
@@ -16406,14 +16419,14 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
     _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, margin: "2px 0 10px" } },
       _h("div", { style: { fontSize: 12.5, color: "var(--muted)" } }, _h("b", { style: { color: "#b45309" } }, running.length + " running"), " · ", fmtMoney(runningAmt), " · ", (names.length - running.length) + " free"),
       _h("div", { style: { display: "flex", gap: 6 } },
-        boss && _h("button", { className: "btn-s", "data-t": "tf-edit-tables", onClick: () => setEditT(saved.join(", ")), style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⚙️ Tables"),
+        boss && hasFeature("table_setup") && _h("button", { className: "btn-s", "data-t": "tf-edit-tables", onClick: () => setEditT(saved.join(", ")), style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⚙️ Tables"),
         _h("button", { className: "btn-s", onClick: load, "aria-label": "Refresh", style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "↻"))),
-    editT !== null && _h("div", { className: "card", style: { padding: 12, marginBottom: 10 } },
+    editT !== null && hasFeature("table_setup") && _h("div", { className: "card", style: { padding: 12, marginBottom: 10 } },
       _h("div", { style: { fontSize: 12.5, fontWeight: 700, color: "var(--navy)", marginBottom: 6 } }, "Restaurant tables"),
       _h("textarea", { "data-t": "tf-tables-input", value: editT, rows: 2, onChange: e => setEditT(e.target.value), placeholder: "e.g. 1, 2, 3, 4, G1, Roof-1", style: { ...field, fontFamily: "inherit" } }),
       _h("div", { style: { fontSize: 11, color: "var(--muted)", margin: "4px 0 8px" } }, "Separate with commas. Letters, numbers and - only. The same list is used for table QR codes."),
       _h("div", { style: { display: "flex", gap: 6 } }, _h("button", { className: "btn-p", "data-t": "tf-tables-save", disabled: busy, onClick: saveTables, style: { flex: 1 } }, "Save tables"), _h("button", { className: "btn-s", onClick: () => setEditT(null), style: { width: "auto" } }, "Cancel"))),
-    names.length === 0 && editT === null && _h("div", { className: "card", "data-t": "tf-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, boss ? "No tables yet. Tap ⚙️ Tables and enter your table numbers (e.g. 1, 2, 3)." : "No tables yet. Ask the Owner or Manager to add the restaurant tables."),
+    names.length === 0 && editT === null && _h("div", { className: "card", "data-t": "tf-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, boss ? (hasFeature("table_setup") ? "No tables yet. Tap ⚙️ Tables and enter your table numbers (e.g. 1, 2, 3)." : "No tables yet.") : "No tables yet. Ask the Owner or Manager to add the restaurant tables."),
     _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(112px, 1fr))", gap: 8 } },
       names.map(t => {
         const ls = linesOf(t), on = ls.length > 0, qrN = (tabOf(t) && tabOf(t).orders || []).filter(o => !o.staff && !o.void && !o.paid).length;
@@ -17343,6 +17356,7 @@ function ReportsView({ user, bookings, rooms }) {
   const [ym, setYm] = useState(BO.ym());
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState("overview");
   useEffect(() => { let live = true; setBusy(true); setData(null); boLoadMonth(ym, bookings, rooms).then(d => { if (live) setData(d); }).catch(e => console.warn("report:", e.message)).finally(() => live && setBusy(false)); return () => { live = false; }; }, [ym]);
   const r = data;
   const sum = (a, f) => (a || []).reduce((s, x) => s + BO.num(f(x)), 0);
@@ -17358,7 +17372,7 @@ function ReportsView({ user, bookings, rooms }) {
     let stock = null;
     if (r.stock) { const act = r.stock.items.filter(i => i.active !== false); const nm = id => { const i = r.stock.items.find(x => x.id === id); return i ? i.name + " (" + i.unit + ")" : "?"; };
       const used = {}; r.stock.mv.filter(m => m.type === "sale" || m.type === "service").forEach(m => { used[m.item] = (used[m.item] || 0) - BO.num(m.qty); });
-      stock = { value: act.reduce((s, i) => s + Math.max(0, BO.num(i.qty)) * BO.num(i.cost), 0), low: StockStore.low(act), used: Object.keys(used).map(k => ({ k: nm(k), q: Math.round(used[k] * 1000) / 1000 })).sort((a, b) => b.q - a.q).slice(0, 10), bought: sum(r.stock.mv.filter(m => m.type === "purchase"), m => BO.num(m.qty) * BO.num(m.cost)) }; }
+      stock = { value: act.reduce((s, i) => s + Math.max(0, BO.num(i.qty)) * BO.num(i.cost), 0), low: StockStore.low(act), used: Object.keys(used).map(k => { const it = r.stock.items.find(x => x.id === k); return { k: nm(k), q: Math.round(used[k] * 1000) / 1000, v: Math.round(used[k] * BO.num(it && it.cost)) }; }).sort((a, b) => b.v - a.v || b.q - a.q).slice(0, 10), bought: sum(r.stock.mv.filter(m => m.type === "purchase"), m => BO.num(m.qty) * BO.num(m.cost)) }; }
     let bq = null;
     if (r.bq) {
       const B = r.bq, st = {}; B.inMonth.forEach(x => { st[x.e.status] = (st[x.e.status] || 0) + 1; });
@@ -17389,49 +17403,161 @@ function ReportsView({ user, bookings, rooms }) {
     if (r.staff) { L.push(""); L.push("STAFF"); L.push("Staff,Paid days,Earned,Advance,Paid,Balance"); r.staff.forEach(s => L.push([BO.csvCell(s.st.name), s.paidDays, s.earned, s.adv, s.paid, s.due].join(","))); }
     downloadCSV(L.join("\n"), "AtithiBook_Report_" + ym + ".csv");
   };
+  // v5.48.2: tabbed report with charts
+  const C = REP_COLORS;
+  const hasRest = hasFeature("restaurant") || R && R.bills > 0;
+  const tabs = R ? [["overview", "📊 Overview"], ["rooms", "🛏️ Rooms"]].concat(hasRest ? [["rest", "🍽️ Restaurant"]] : []).concat(R.bq ? [["bq", "🎉 Banquet"]] : []).concat(hasFeature("expenses") ? [["exp", "💸 Expenses"]] : []).concat(R.stock ? [["stock", "📦 Stock"]] : []).concat(r.staff ? [["staff", "👥 Staff"]] : []).concat([["days", "📅 Day by day"]]) : [];
+  const t = tabs.some(x => x[0] === tab) ? tab : "overview";
+  const dayLbl = d => Number(d.slice(8)) + " " + BO.ymLabel(ym).split(" ")[0].slice(0, 3);
+  const incomeSeries = [{ k: "room", label: "Rooms", color: C.room }].concat(hasRest ? [{ k: "rest", label: "Restaurant", color: C.rest }] : []).concat(R && R.bq ? [{ k: "bq", label: "Banquet", color: C.bq }] : []);
+  const sub = (txt) => _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "12px 0 6px" } }, txt);
+  const roomsTab = () => {
+    const byRoom = {}; r.roomRows.forEach(x => { const k = "Room " + (x.b.roomId || "?"); byRoom[k] = (byRoom[k] || 0) + x.total; });
+    const roomAmt = sum(r.roomRows, x => x.room), food = sum(r.roomRows, x => x.food), other = sum(r.roomRows, x => x.other);
+    return _h(React.Fragment, null,
+      repKpis([["Check-outs", String(R.rooms)], ["Room bills", money(R.roomTot)], ["Average bill", R.rooms ? money(R.roomTot / R.rooms) : "—"], ["GST collected", money(R.roomGst)]]),
+      card("Room bills by day", _h(RepDayBars, { days: R.daily, series: [{ k: "room", label: "Rooms", color: C.room }], dayLbl, money }), "rep-rooms-daily"),
+      card("What the room bills were for", _h(RepMix, { parts: [{ label: "Room rent", v: roomAmt, color: C.room }, { label: "Food on room bill", v: food, color: C.rest }, { label: "Other charges", v: other, color: C.other }, { label: "GST", v: R.roomGst, color: C.gst }], money }), "rep-rooms-mix"),
+      card("Top rooms by billing", _h(RepHBars, { rows: Object.keys(byRoom).map(k => ({ k, v: byRoom[k] })).sort((a, b) => b.v - a.v).slice(0, 10), color: C.room, money, empty: "No check-outs this month." }), "rep-rooms-top"));
+  };
   return boPage("📈 Reports", "Month summary — rooms, restaurant" + (hasFeature("banquet") ? ", banquet" : "") + (hasFeature("expenses") ? ", expenses" : "") + (hasFeature("stock") ? ", stock" : "") + (hasFeature("staff_attendance") ? ", staff" : "") + ".", _h(React.Fragment, null,
-    boMonthPicker(ym, setYm),
+    _h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+      _h("div", { style: { flex: "1 1 260px" } }, boMonthPicker(ym, setYm)),
+      R && _h("button", { className: "btn-s", "data-t": "rep-csv", onClick: exportCsv, style: { width: "auto", padding: "7px 12px", fontSize: 12, marginBottom: 10 } }, "⬇️ CSV (Excel)")),
     busy && _h("div", { "data-t": "rep-loading", style: { fontSize: 13, color: "var(--muted)", padding: 10 } }, "Loading the month…"),
     R && _h(React.Fragment, null,
-      _h("div", { style: { display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 8 } }, _h("button", { className: "btn-s", "data-t": "rep-csv", onClick: exportCsv, style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⬇️ CSV (Excel)")),
-      card("💰 Money in", _h(React.Fragment, null,
-        line("Room bills (" + R.rooms + " check-outs)", money(R.roomTot)),
-        line("Restaurant bills (" + R.bills + ")", money(R.rbTot)),
-        R.bq && line("Banquet bills (" + R.bq.nBilled + ")", money(R.bqTot)),
-        line("Total billed (incl. GST)", money(R.roomTot + R.rbTot + R.bqTot), true),
-        line("GST in that", money(R.roomGst + R.rbGst + R.bqGst)),
-        line("Revenue without GST", money(R.roomNet + R.rbNet + R.bqNet), true)), "rep-income"),
-      hasFeature("expenses") && card("💸 Money out", _h(React.Fragment, null,
-        Object.keys(R.byCat).sort((a, b) => R.byCat[b] - R.byCat[a]).map(c => _h(React.Fragment, { key: c }, line(c, money(R.byCat[c])))),
-        line("Total expenses", money(R.expTot), true),
-        _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 6, paddingTop: 6 } }, line("Revenue without GST − expenses", money(R.net), true, R.net >= 0 ? "#15803d" : "#b91c1c"))), "rep-expense"),
-      card("🍽️ Restaurant", _h(React.Fragment, null,
-        Object.keys(R.byMode).map(m => _h(React.Fragment, { key: m }, line(m, money(R.byMode[m])))),
-        R.top.length > 0 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "Top items"),
-        R.top.map(t => _h(React.Fragment, { key: t.k }, line(t.k + " × " + t.q, money(t.a))))), "rep-rest"),
-      R.bq && card("🎉 Banquet", _h(React.Fragment, null,
-        line("Events this month", R.bq.events + (R.bq.events ? " (" + Object.keys(R.bq.st).map(k => (BQ_STATUS[k] ? BQ_STATUS[k][0] : k) + " " + R.bq.st[k]).join(", ") + ")" : "")),
-        line("Billed (" + R.bq.nBilled + (R.bq.nBilled === 1 ? " event" : " events") + " · " + R.bq.guests + " guests)", money(R.bq.billedTot)),
-        line("GST in that", money(R.bq.billedGst)),
-        line("Money received this month (advance + balance)", money(R.bq.received), true),
-        Object.keys(R.bq.payMode).map(m => _h(React.Fragment, { key: m }, line("  " + m, money(R.bq.payMode[m])))),
-        Object.keys(R.bq.byHall).length > 1 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "By hall"),
-        Object.keys(R.bq.byHall).length > 1 && Object.keys(R.bq.byHall).map(h => _h(React.Fragment, { key: h }, line(h, money(R.bq.byHall[h])))),
-        Object.keys(R.bq.byType).length > 0 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "By event type"),
-        Object.keys(R.bq.byType).map(t => _h(React.Fragment, { key: t }, line(t, money(R.bq.byType[t])))),
-        _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 6, paddingTop: 6 } }, line("Balance due (all events)", money(R.bq.dueTot), true, R.bq.dueTot > 0 ? "#b45309" : "#15803d")),
-        R.bq.dues.map(x => _h(React.Fragment, { key: x.e.id }, line(bqFmtDate(x.e.date) + " · " + ((x.e.client && x.e.client.name) || "") + " · " + (x.e.type || ""), money(x.c.due), false, "#92400e")))), "rep-bq"),
-      R.stock && card("📦 Stock", _h(React.Fragment, null,
-        line("Stock value now", money(R.stock.value)), line("Bought this month", money(R.stock.bought)),
-        R.stock.low.length > 0 && line("Low stock", R.stock.low.map(i => i.name).join(", "), false, "#b91c1c"),
-        R.stock.used.length > 0 && _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "8px 0 4px" } }, "Most used"),
-        R.stock.used.map(u => _h(React.Fragment, { key: u.k }, line(u.k, String(u.q))))), "rep-stock"),
-      r.staff && card("👥 Staff salary", _h(React.Fragment, null,
-        r.staff.map(s => _h(React.Fragment, { key: s.st.id }, line(s.st.name + " · " + s.paidDays + " days", (s.due > 0 ? "due " : "") + money(s.due > 0 ? s.due : s.earned)))),
-        line("Total earned", money(sum(r.staff, s => s.earned)), true)), "rep-staff"),
-      card("📅 Day by day", _h("div", { style: { overflowX: "auto" } }, _h("table", { style: { width: "100%", fontSize: 12, borderCollapse: "collapse" } },
-        _h("thead", null, _h("tr", null, ["Date", "Rooms", "Restaurant"].concat(R.bq ? ["Banquet"] : []).concat(hasFeature("expenses") ? ["Expenses"] : []).map(h => _h("th", { key: h, style: { textAlign: h === "Date" ? "left" : "right", padding: "4px 6px", borderBottom: "1px solid var(--border)" } }, h)))),
-        _h("tbody", null, R.daily.filter(x => x.room || x.rest || x.exp || x.bq).map(x => _h("tr", { key: x.d }, _h("td", { style: { padding: "3px 6px" } }, x.d.slice(8) + " " + BO.ymLabel(ym).split(" ")[0].slice(0, 3)), _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.room ? money(x.room) : "—"), _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.rest ? money(x.rest) : "—"), R.bq && _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.bq ? money(x.bq) : "—"), hasFeature("expenses") && _h("td", { style: { textAlign: "right", padding: "3px 6px" } }, x.exp ? money(x.exp) : "—")))))), "rep-daily"))));
+      boTabs(tabs, t, setTab),
+      t === "overview" && _h(React.Fragment, null,
+        repKpis([["Total billed", money(R.roomTot + R.rbTot + R.bqTot), "incl. GST"], ["Revenue", money(R.roomNet + R.rbNet + R.bqNet), "without GST"], ["GST collected", money(R.roomGst + R.rbGst + R.bqGst)]].concat(hasFeature("expenses") ? [["Expenses", money(R.expTot)], ["Revenue − expenses", money(R.net), "", R.net >= 0 ? "#15803d" : "#b91c1c"]] : [])),
+        card("Money in by day", _h(RepDayBars, { days: R.daily, series: incomeSeries, dayLbl, money }), "rep-overview-daily"),
+        card("Where the money came from", _h(RepMix, { parts: [{ label: "Rooms (" + R.rooms + ")", v: R.roomTot, color: C.room }].concat(hasRest ? [{ label: "Restaurant (" + R.bills + ")", v: R.rbTot, color: C.rest }] : []).concat(R.bq ? [{ label: "Banquet (" + R.bq.nBilled + ")", v: R.bqTot, color: C.bq }] : []), money }), "rep-income"),
+        hasFeature("expenses") && card("Money in vs money out", _h(React.Fragment, null,
+          _h(RepHBars, { rows: [{ k: "Revenue (without GST)", v: R.roomNet + R.rbNet + R.bqNet, color: C.room }, { k: "Expenses", v: R.expTot, color: C.exp }], money }),
+          _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 8, paddingTop: 8 } }, line(R.net >= 0 ? "▲ Revenue − expenses" : "▼ Revenue − expenses", money(R.net), true, R.net >= 0 ? "#15803d" : "#b91c1c"))), "rep-expense")),
+      t === "rooms" && roomsTab(),
+      t === "rest" && _h(React.Fragment, null,
+        repKpis([["Bills", String(R.bills)], ["Restaurant total", money(R.rbTot)], ["Average bill", R.bills ? money(R.rbTot / R.bills) : "—"], ["GST collected", money(R.rbGst)]]),
+        card("Restaurant sales by day", _h(RepDayBars, { days: R.daily, series: [{ k: "rest", label: "Restaurant", color: C.rest }], dayLbl, money }), "rep-rest-daily"),
+        card("How customers paid", _h(RepHBars, { rows: Object.keys(R.byMode).map(m => ({ k: m, v: R.byMode[m] })).sort((a, b) => b.v - a.v), color: C.rest, money, empty: "No walk-in bills this month." }), "rep-rest"),
+        card("Top items", _h(RepHBars, { rows: R.top.map(x => ({ k: x.k, v: x.a, note: "× " + x.q })), color: C.rest, money, empty: "No items sold yet." }), "rep-rest-top")),
+      t === "bq" && R.bq && _h(React.Fragment, null,
+        repKpis([["Events this month", String(R.bq.events)], ["Billed", money(R.bq.billedTot), R.bq.nBilled + (R.bq.nBilled === 1 ? " event · " : " events · ") + R.bq.guests + " guests"], ["Received this month", money(R.bq.received), "advance + balance"], ["Balance due", money(R.bq.dueTot), "all events", R.bq.dueTot > 0 ? "#b45309" : "#15803d"]]),
+        card("Banquet billing by day", _h(RepDayBars, { days: R.daily, series: [{ k: "bq", label: "Banquet", color: C.bq }], dayLbl, money }), "rep-bq-daily"),
+        card("🎉 Banquet details", _h(React.Fragment, null,
+          line("Events this month", R.bq.events + (R.bq.events ? " (" + Object.keys(R.bq.st).map(k => (BQ_STATUS[k] ? BQ_STATUS[k][0] : k) + " " + R.bq.st[k]).join(", ") + ")" : "")),
+          line("GST in billed amount", money(R.bq.billedGst)),
+          sub("How they paid (" + money(R.bq.received) + " this month)"), _h(RepHBars, { rows: Object.keys(R.bq.payMode).map(m => ({ k: m, v: R.bq.payMode[m] })), color: C.bq, money, empty: "No payments this month." }),
+          Object.keys(R.bq.byType).length > 0 && sub("By event type"), Object.keys(R.bq.byType).length > 0 && _h(RepHBars, { rows: Object.keys(R.bq.byType).map(k => ({ k, v: R.bq.byType[k] })).sort((a, b) => b.v - a.v), color: C.bq, money }),
+          Object.keys(R.bq.byHall).length > 1 && sub("By hall"), Object.keys(R.bq.byHall).length > 1 && _h(RepHBars, { rows: Object.keys(R.bq.byHall).map(k => ({ k, v: R.bq.byHall[k] })).sort((a, b) => b.v - a.v), color: C.bq, money }),
+          _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 10, paddingTop: 6 } }, line("Balance due (all events)", money(R.bq.dueTot), true, R.bq.dueTot > 0 ? "#b45309" : "#15803d")),
+          R.bq.dues.map(x => _h(React.Fragment, { key: x.e.id }, line(bqFmtDate(x.e.date) + " · " + ((x.e.client && x.e.client.name) || "") + " · " + (x.e.type || ""), money(x.c.due), false, "#92400e")))), "rep-bq")),
+      t === "exp" && _h(React.Fragment, null,
+        repKpis([["Total expenses", money(R.expTot)], ["Entries", String(r.exp.length)], ["Revenue − expenses", money(R.net), "", R.net >= 0 ? "#15803d" : "#b91c1c"]]),
+        card("Expenses by day", _h(RepDayBars, { days: R.daily, series: [{ k: "exp", label: "Expenses", color: C.exp }], dayLbl, money }), "rep-exp-daily"),
+        card("💸 By category", _h(React.Fragment, null,
+          _h(RepHBars, { rows: Object.keys(R.byCat).map(c => ({ k: c, v: R.byCat[c] })).sort((a, b) => b.v - a.v), color: C.exp, money, empty: "No expenses this month." }),
+          _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 8, paddingTop: 6 } }, line("Total expenses", money(R.expTot), true), line("Revenue without GST − expenses", money(R.net), true, R.net >= 0 ? "#15803d" : "#b91c1c"))), "rep-exp-cat")),
+      t === "stock" && R.stock && _h(React.Fragment, null,
+        repKpis([["Stock value now", money(R.stock.value)], ["Bought this month", money(R.stock.bought)], ["Low stock items", String(R.stock.low.length), "", R.stock.low.length ? "#b91c1c" : "#15803d"]]),
+        R.stock.low.length > 0 && card("⚠️ Low stock", _h("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, R.stock.low.map(i => _h("span", { key: i.id || i.name, style: { padding: "4px 10px", borderRadius: 14, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 12, fontWeight: 700 } }, "⚠️ " + i.name))), "rep-stock-low"),
+        card("📦 Most used this month (by value)", _h(RepHBars, { rows: R.stock.used.map(u => ({ k: u.k, v: u.v || 0, note: "used " + u.q })), color: C.stock, money, empty: "Nothing used yet." }), "rep-stock")),
+      t === "staff" && r.staff && _h(React.Fragment, null,
+        repKpis([["Staff", String(r.staff.length)], ["Total earned", money(sum(r.staff, s => s.earned))], ["Advance given", money(sum(r.staff, s => s.adv))], ["Still to pay", money(sum(r.staff, s => Math.max(0, s.due))), "", sum(r.staff, s => Math.max(0, s.due)) > 0 ? "#b45309" : "#15803d"]]),
+        card("👥 Staff salary", _h(React.Fragment, null,
+          _h(RepHBars, { rows: r.staff.map(s => ({ k: s.st.name, v: s.earned, note: s.paidDays + " days" + (s.due > 0 ? " · due " + money(s.due) : "") })).sort((a, b) => b.v - a.v), color: C.staff, money, empty: "No staff yet." }),
+          _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 8, paddingTop: 6 } }, line("Total earned", money(sum(r.staff, s => s.earned)), true))), "rep-staff")),
+      t === "days" && card("📅 Day by day", _h("div", { style: { overflowX: "auto" } }, _h("table", { style: { width: "100%", fontSize: 12.5, borderCollapse: "collapse" } },
+        _h("thead", null, _h("tr", null, ["Date", "Rooms"].concat(hasRest ? ["Restaurant"] : []).concat(R.bq ? ["Banquet"] : []).concat(hasFeature("expenses") ? ["Expenses"] : []).map(h => _h("th", { key: h, style: { textAlign: h === "Date" ? "left" : "right", padding: "6px 8px", borderBottom: "1.5px solid var(--border)", color: "var(--muted)", fontSize: 11.5 } }, h)))),
+        _h("tbody", null, R.daily.filter(x => x.room || x.rest || x.exp || x.bq).map((x, i) => _h("tr", { key: x.d, style: { background: i % 2 ? "#f8fafc" : "transparent" } }, _h("td", { style: { padding: "5px 8px" } }, dayLbl(x.d)), _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.room ? money(x.room) : "—"), hasRest && _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.rest ? money(x.rest) : "—"), R.bq && _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.bq ? money(x.bq) : "—"), hasFeature("expenses") && _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.exp ? money(x.exp) : "—")))))), "rep-daily"))));
+}
+
+// ── Report charts (v5.48.2) — plain HTML, no chart library ─────────────
+// Series colours follow the entity everywhere (Rooms are always blue,
+// Restaurant always orange …), never the order on screen.
+const REP_COLORS = { room: "#257de0", rest: "#f47230", bq: "#00b894", exp: "#ec4647", other: "#6a4ce2", gst: "#94a3b8", stock: "#008a17", staff: "#6a4ce2" };
+function repShort(v) {
+  const n = Math.abs(Math.round(v)), s = v < 0 ? "−" : "";
+  const d = x => (x >= 10 ? x.toFixed(0) : x.toFixed(2).replace(/\.?0+$/, ""));
+  if (n >= 10000000) return s + "₹" + d(n / 10000000) + "Cr";
+  if (n >= 100000) return s + "₹" + d(n / 100000) + "L";
+  if (n >= 1000) return s + "₹" + d(n / 1000) + "k";
+  return s + "₹" + n;
+}
+function repNice(max) {
+  if (max <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(max))), f = max / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+function repKpis(items) {
+  const _h = React.createElement;
+  return _h("div", { "data-t": "rep-kpis", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8, marginBottom: 10 } }, items.map(([k, v, note, color]) =>
+    _h("div", { key: k, className: "card", style: { padding: "12px 14px" } },
+      _h("div", { style: { fontSize: 11.5, color: "var(--muted)", fontWeight: 700 } }, k),
+      _h("div", { style: { fontSize: 21, fontWeight: 800, color: color || "var(--navy)", marginTop: 2, fontVariantNumeric: "tabular-nums" } }, v),
+      note && _h("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 1 } }, note))));
+}
+function RepLegend({ series }) {
+  const _h = React.createElement;
+  if (series.length < 2) return null;
+  return _h("div", { style: { display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: "var(--text)", marginBottom: 8 } }, series.map(s => _h("span", { key: s.k || s.label, style: { display: "inline-flex", alignItems: "center", gap: 6 } }, _h("span", { style: { width: 10, height: 10, borderRadius: 3, background: s.color } }), s.label)));
+}
+// Stacked columns, one per day of the month. Tap/hover a day for its numbers.
+function RepDayBars({ days, series, dayLbl, money }) {
+  const _h = React.createElement;
+  const [hi, setHi] = useState(-1);
+  const tot = d => series.reduce((s, x) => s + Math.max(0, Number(d[x.k]) || 0), 0);
+  const max = repNice(Math.max(0, ...days.map(tot)));
+  const any = days.some(d => tot(d) > 0);
+  const n = days.length;
+  const H = 170;
+  const tick = i => i === 0 || i === n - 1 || ((i + 1) % 5 === 0 && i < n - 3);
+  return _h("div", { "data-t": "rep-daybars" },
+    _h(RepLegend, { series }),
+    !any ? _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: "24px 0", textAlign: "center" } }, "Nothing this month yet.") :
+    _h("div", { style: { display: "flex", gap: 6 } },
+      _h("div", { style: { position: "relative", width: 42, height: H, flexShrink: 0, fontSize: 10.5, color: "var(--muted)" } },
+        [1, 0.5, 0].map(f => _h("div", { key: f, style: { position: "absolute", right: 0, top: (1 - f) * H - 7, fontVariantNumeric: "tabular-nums" } }, repShort(max * f)))),
+      _h("div", { style: { flex: 1, minWidth: 0 } },
+        _h("div", { style: { position: "relative", height: H }, onMouseLeave: () => setHi(-1) },
+          [1, 0.5, 0].map(f => _h("div", { key: f, style: { position: "absolute", left: 0, right: 0, top: (1 - f) * H, borderTop: "1px " + (f ? "dashed" : "solid") + " " + (f ? "#e5e7eb" : "#cbd5e1") } })),
+          _h("div", { style: { position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", gap: n > 20 ? 2 : 4 } }, days.map((d, i) => {
+            const segs = series.map(s => ({ ...s, v: Math.max(0, Number(d[s.k]) || 0) })).filter(s => s.v > 0);
+            return _h("div", { key: d.d, "data-t": "rep-day", onMouseEnter: () => setHi(i), onClick: () => setHi(hi === i ? -1 : i),
+              style: { flex: 1, height: "100%", display: "flex", flexDirection: "column-reverse", cursor: "pointer", background: hi === i ? "rgba(30,58,95,.06)" : "transparent", borderRadius: 4 } },
+              segs.map((s, j) => _h("div", { key: s.k, style: { height: (s.v / max * 100) + "%", minHeight: 2, background: s.color, borderRadius: j === segs.length - 1 ? "4px 4px 0 0" : 0, borderTop: j ? "2px solid #fff" : "none", boxSizing: "border-box" } })));
+          })),
+          hi >= 0 && _h("div", { "data-t": "rep-tip", style: { position: "absolute", top: 4, [hi < n / 2 ? "left" : "right"]: (hi < n / 2 ? (hi + 1) / n * 100 : (n - hi) / n * 100) + "%", margin: "0 6px", background: "#fff", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 6px 18px rgba(0,0,0,.12)", padding: "8px 10px", fontSize: 12, minWidth: 130, pointerEvents: "none", zIndex: 2 } },
+            _h("div", { style: { fontWeight: 800, marginBottom: 4, color: "var(--navy)" } }, dayLbl(days[hi].d)),
+            series.map(s => _h("div", { key: s.k, style: { display: "flex", alignItems: "center", gap: 6, justifyContent: "space-between" } }, _h("span", { style: { display: "inline-flex", alignItems: "center", gap: 5 } }, _h("span", { style: { width: 8, height: 8, borderRadius: 2, background: s.color } }), s.label), _h("b", { style: { fontVariantNumeric: "tabular-nums" } }, money(Number(days[hi][s.k]) || 0)))),
+            series.length > 1 && _h("div", { style: { display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--border)", marginTop: 4, paddingTop: 4 } }, _h("span", null, "Total"), _h("b", null, money(tot(days[hi])))))),
+        _h("div", { style: { display: "flex", gap: n > 20 ? 2 : 4, marginTop: 4 } }, days.map((d, i) => _h("div", { key: d.d, style: { flex: 1, fontSize: 10.5, color: "var(--muted)", textAlign: "center", whiteSpace: "nowrap", overflow: "visible" } }, tick(i) ? Number(d.d.slice(8)) : ""))))));
+}
+// Horizontal bars for a ranked list (payment modes, items, categories …)
+function RepHBars({ rows, color, money, fmt, empty }) {
+  const _h = React.createElement;
+  const f = fmt || money;
+  const list = (rows || []).filter(x => Number(x.v) > 0);
+  if (!list.length) return _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: "6px 0" } }, empty || "Nothing yet.");
+  const max = Math.max(...list.map(x => Number(x.v)));
+  return _h("div", { "data-t": "rep-hbars", style: { display: "flex", flexDirection: "column", gap: 8 } }, list.map(x => _h("div", { key: x.k, "data-t": "rep-hbar", title: x.k + ": " + f(x.v) },
+    _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12.5, marginBottom: 3 } },
+      _h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, x.k, x.note && _h("span", { style: { color: "var(--muted)", marginLeft: 6, fontSize: 11.5 } }, x.note)),
+      _h("b", { style: { flexShrink: 0, fontVariantNumeric: "tabular-nums" } }, f(x.v))),
+    _h("div", { style: { height: 10, background: "#eef2f7", borderRadius: 5, overflow: "hidden" } }, _h("div", { style: { width: Math.max(2, x.v / max * 100) + "%", height: "100%", background: x.color || color, borderRadius: 5 } })))));
+}
+// One 100% bar showing the share of each part, with a legend underneath.
+function RepMix({ parts, money }) {
+  const _h = React.createElement;
+  const list = parts.filter(p => Number(p.v) > 0), total = list.reduce((s, p) => s + Number(p.v), 0);
+  if (!total) return _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: "6px 0" } }, "Nothing this month yet.");
+  return _h("div", { "data-t": "rep-mix" },
+    _h("div", { style: { display: "flex", height: 18, borderRadius: 6, overflow: "hidden", gap: 2, marginBottom: 10 } }, list.map(p => _h("div", { key: p.label, title: p.label + ": " + money(p.v), style: { width: (p.v / total * 100) + "%", minWidth: 3, background: p.color } }))),
+    _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: "6px 14px" } }, list.map(p => _h("div", { key: p.label, style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 } },
+      _h("span", { style: { width: 10, height: 10, borderRadius: 3, background: p.color, flexShrink: 0 } }),
+      _h("span", { style: { flex: 1, minWidth: 0 } }, p.label),
+      _h("b", { style: { fontVariantNumeric: "tabular-nums" } }, money(p.v)),
+      _h("span", { style: { color: "var(--muted)", fontSize: 11.5, width: 34, textAlign: "right" } }, Math.round(p.v / total * 100) + "%")))),
+    _h("div", { style: { display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--border)", marginTop: 10, paddingTop: 8, fontWeight: 800, fontSize: 14 } }, _h("span", null, "Total"), _h("span", null, money(total))));
 }
 
 function KitchenView({ user, orders, token }) {
