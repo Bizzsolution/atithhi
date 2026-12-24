@@ -2953,6 +2953,18 @@ function calcRestaurantBill(items, disc) {
   if (discount > 0) { out.gross = gross; out.discount = discount; out.discLabel = disc.type === "pct" ? Math.min(dv, 100) + "%" : ""; }
   return out;
 }
+// v5.48.5: settlement — the guest pays a round figure (bill 1140, pays 1100).
+// The final bill IS that figure: what is given up is a discount on the value,
+// and GST is worked back out of the amount really charged, so the invoice,
+// the sales reports and the GST report all carry the same total.
+function settleRestaurantBill(g, items, amount) {
+  const S = Math.round(Number(amount) || 0);
+  if (!g || !(S > 0) || S >= g.total) return g;
+  const gst = Math.round(S - S / (1 + g.rate)), cs = splitCgstSgst(gst), taxable = S - gst;
+  const gross = (items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+  return { ...g, taxable, gst, cgst: cs.cgst, sgst: cs.sgst, total: S, gross, discount: Math.round((gross - (g.inclusive ? S : taxable)) * 100) / 100,
+    discLabel: (g.discLabel ? g.discLabel + " + " : g.discount ? "incl. " : "") + "settlement", settledFrom: g.total };
+}
 // Walk-in bills live in one document per day (hotels/<KEY>/data/
 // rbills_YYYY_MM_DD) — a month of a busy restaurant would exceed
 // Firestore's 1 MiB document limit. Appends go through a transaction so
@@ -4825,6 +4837,9 @@ button{cursor:pointer;font-family:'Josefin Sans',sans-serif;letter-spacing:.5px;
 @media (max-width:360px){.ab-sec{font-size:12px;gap:4px;padding:9px 2px;}.ab-sec-ic{font-size:14px;}}
 @media (prefers-reduced-motion:reduce){.ab-sec{transition:none;}}
 .st{font-family:'Josefin Sans',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);margin-bottom:10px;}
+/* v5.48.4: already-installed PC apps that still draw under the window buttons:
+   start the whole app below them. Never matches on a phone. */
+@media (display-mode:window-controls-overlay){.ab-shell{padding-top:env(titlebar-area-height,0px)!important;background:var(--navy)!important;}}
 /* ═══ DESKTOP / LAPTOP LAYOUT (>=1024px) — phones/tablets keep the layout above ═══ */
 .ab-hero-bg{display:none}
 @media (min-width:1024px){
@@ -4835,7 +4850,19 @@ button{cursor:pointer;font-family:'Josefin Sans',sans-serif;letter-spacing:.5px;
   .ab-hero-img{height:240px!important;object-fit:contain!important}
 body{background:#e9edf3;}
 .ab-shell{max-width:none!important;margin:0!important;padding-left:236px;height:100vh!important;}
-.ab-nav-wrap{position:fixed;left:0;top:0;bottom:0;width:236px;z-index:60;background:var(--navy2);}
+.ab-nav-wrap{position:fixed;left:0;top:0;bottom:0;width:236px;z-index:60;background:var(--navy2);padding-bottom:104px;display:flex;flex-direction:column;}
+.ab-nav-wrap>.ab-nav{flex:1;min-height:0;}
+/* v5.48.4: Settings / Exit / sync light sit at the bottom of the sidebar on a
+   computer. At the top right the installed app's window buttons covered them. */
+.ab-acts{position:fixed;left:0;bottom:0;width:236px;height:104px;z-index:61;display:grid!important;grid-template-columns:1fr 1fr;gap:8px!important;align-content:center;padding:10px 14px;background:var(--navy2);border-top:1px solid rgba(255,255,255,.12);}
+.ab-acts>button{height:40px;padding:0 6px!important;font-size:13.5px!important;font-weight:600;color:#fff!important;background:rgba(255,255,255,.12)!important;}
+.ab-acts>button:hover{background:rgba(255,255,255,.22)!important;}
+.ab-acts>button[aria-label=Settings]::after{content:" Settings";}
+.ab-acts>div{grid-column:1/-1;text-align:center;font-size:11px!important;color:rgba(255,255,255,.7);}
+.ab-acts>div::after{content:"";}
+.ab-acts[data-sync=Online]>div::after{content:" Online";}
+.ab-acts[data-sync=Syncing]>div::after{content:" Syncing…";}
+.ab-acts[data-sync=Offline]>div::after{content:" Offline";}
 .ab-nav{position:relative;flex-direction:column!important;height:100%;background:var(--navy2)!important;border:none!important;box-shadow:none!important;padding:84px 12px 16px!important;overflow-x:hidden!important;overflow-y:auto!important;gap:4px;}
 .ab-nav::before{content:"🏨  AtithiBook";position:absolute;top:0;left:0;right:0;height:66px;display:flex;align-items:center;padding:0 22px;color:#fff;font:700 19px 'Josefin Sans',sans-serif;letter-spacing:1px;border-bottom:1px solid rgba(255,255,255,.1);}
 .ab-nav-btn{flex:none!important;flex-direction:row!important;justify-content:flex-start!important;gap:12px!important;padding:12px 14px!important;border-radius:10px!important;min-width:0!important;width:100%!important;transition:background .15s;}
@@ -5698,6 +5725,8 @@ function UpdatePasswordScreen({
     }
   }, "Update Password")))));
 }
+// Shown on the login page. Keep equal to CACHE in sw.js on every release.
+const APP_VERSION = "5.48.5";
 function LoginScreen({
   onLogin
 }) {
@@ -5901,7 +5930,8 @@ function LoginScreen({
               n.slice(0, 5) + " " + n.slice(5))))),
         _h("div", { style: { borderTop: "1px solid #22324d", paddingTop: 14, display: "flex", alignItems: "center", gap: 10, fontSize: 12.5, color: "#a9b7cc" } },
           _h("span", { "aria-hidden": "true", style: { width: 8, height: 8, borderRadius: "50%", background: "#34d399", display: "inline-block", flexShrink: 0 } }),
-          "Device verified · " + (Session.hours() === 0 ? "Stays logged in until you tap Exit" : "Automatic logout after " + (Session.hours() >= 24 ? (Session.hours() / 24) + (Session.hours() === 24 ? " day" : " days") : Session.hours() + " hours") + " without use")))));
+          "Device verified · " + (Session.hours() === 0 ? "Stays logged in until you tap Exit" : "Automatic logout after " + (Session.hours() >= 24 ? (Session.hours() / 24) + (Session.hours() === 24 ? " day" : " days") : Session.hours() + " hours") + " without use")),
+        _h("div", { "data-t": "app-version", style: { textAlign: "center", fontSize: 12, color: "#a9b7cc" } }, "AtithiBook · Version " + APP_VERSION))));
 }
 function StatCard({
   emoji,
@@ -10843,9 +10873,7 @@ function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill, prof
   const [note, setNote] = useState("");
   const [cart, setCart] = useState({});
   const [kot, setKot] = useState(true);
-  const [cust, setCust] = useState("");
-  const [phone, setPhone] = useState("");
-  const [payMode, setPayMode] = useState("Cash");
+  const [tabsD, setTabsD] = useState({ tabs: {} });
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [bills, setBills] = useState([]);
@@ -10856,19 +10884,48 @@ function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill, prof
   useEffect(() => { const f = () => setMenu(MenuStore.get()); window.addEventListener("ab-menu-changed", f); return () => window.removeEventListener("ab-menu-changed", f); }, []);
   const active = (bookings || []).filter(b => b.status === "active").sort((a, b) => String(a.roomId).localeCompare(String(b.roomId), undefined, { numeric: true }));
   const sel = active.find(b => b.id === bookingId) || null;
-  const cats = mode === "walkin" ? ["☕ Beverages", "🍛 Food"] : null;
-  const items = cartToItems(menu, cart).filter(i => !cats || cats.indexOf(i.cat) >= 0);
+  const items = cartToItems(menu, cart);
   const amt = items.reduce((s, i) => s + i.price * i.qty, 0);
-  const preview = mode === "walkin" && items.length ? calcRestaurantBill(items) : null;
+  // v5.48.5: the guest's restaurant table — it stays occupied until its order
+  // goes on the room bill or is paid
+  const loadTabs = () => TableTabs.get().then(setTabsD).catch(() => {});
+  useEffect(() => { if (mode !== "room") return; loadTabs(); const iv = setInterval(() => { if (!document.hidden) loadTabs(); }, 10000); return () => clearInterval(iv); }, [mode]);
+  const prof = profile || CURRENT_PROFILE;
+  const tables = Array.isArray(prof && prof.restaurantTables) ? prof.restaurantTables : [];
+  const tLabel = t => (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t);
+  const tSum = t => TableTabs.lines(tabsD.tabs[t]).reduce((s, l) => s + l.price * l.qty, 0);
+  const tBusy = t => TableTabs.lines(tabsD.tabs[t]).length > 0;
+  const pickRoom = id => { setBookingId(id); setTable(tables.find(t => tBusy(t) && TableTabs.roomOf(tabsD.tabs[t]) === id) || ""); };
+  const onTable = src === "restaurant" && tables.length > 0 && !!table;
   const today = localDateStr();
   const roomSaleToday = active.concat((bookings || []).filter(b => b.status !== "active")).reduce((s, b) => s + (b.charges || []).filter(c => c.date === today && c.cat !== "🛎️ Services").reduce((t, c) => t + c.price * c.qty, 0), 0);
   const walkinToday = bills.reduce((s, b) => s + (Number(b.total) || 0), 0);
   const flash = t => { setToast(t); setTimeout(() => setToast(""), 2600); };
-  const reset = () => { setCart({}); setNote(""); setTable(""); setCust(""); setPhone(""); };
+  const reset = () => { setCart({}); setNote(""); setTable(""); };
   const foodOnly = items.filter(i => i.cat !== "🛎️ Services");
 
+  // Restaurant me khaya + a table: the order waits on that table (occupied).
+  const sendToTable = async () => {
+    setBusy(true);
+    try {
+      const now = await TableTabs.get(); setTabsD(now);
+      const cur = now.tabs[table];
+      if (cur && TableTabs.lines(cur).length && TableTabs.roomOf(cur) !== sel.id) { alert(tLabel(table) + " is already occupied. Please choose another table."); return; }
+      const its = [].concat(...(menu || []).map(menuVariants)).filter(m => cart[m.id]).map(m => ({ id: m.id, name: m.name, price: Number(m.price) || 0, qty: cart[m.id], cat: m.cat }));
+      const kotNo = kot && foodOnly.length ? nextKotNumber() : "";
+      const by = String(user && (user.name || user.u) || "").slice(0, 40);
+      const id = "S" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
+      const d = await TableTabs.addOrder(table, { qr: id, at: Date.now(), items: its, total: amt, by, kot: kotNo, note: note.trim().slice(0, 120), staff: true, bid: sel.id });
+      setTabsD(d);
+      AuditLog.add("TABLE_ORDER", tLabel(table) + " · Room " + sel.roomId + " · " + fmtMoney(amt) + (kotNo ? " · " + kotNo : ""));
+      if (kotNo) printKOT({ kot: kotNo, date: localDateStr(), time: localTimeStr(), by, note, where: tLabel(table) + " · Room " + sel.roomId, items: foodOnly }).then(kotNotify);
+      flash("✅ " + fmtMoney(amt) + " on " + tLabel(table) + " for Room " + sel.roomId + ". When they finish: Tables → " + tLabel(table) + " → put on room bill or take payment.");
+      setCart({}); setNote("");
+    } catch (e) { alert("Could not save the order: " + e.message); } finally { setBusy(false); }
+  };
   const addToRoom = async () => {
     if (!sel || !items.length || busy) return;
+    if (onTable) return sendToTable();
     setBusy(true);
     const kotNo = kot && foodOnly.length ? nextKotNumber() : "";
     const charges = makeChargeItems(items, { src, table, user, kot: kotNo });
@@ -10880,30 +10937,6 @@ function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill, prof
       reset();
     } catch (e) { alert("Could not add to the bill: " + e.message); } finally { setBusy(false); }
   };
-  const makeWalkinBill = async () => {
-    if (!items.length || busy) return;
-    const ph = phone.trim();
-    if (ph && ph.replace(/\D/g, "").length < 10) { alert("Enter a 10-digit phone number (or leave blank)"); return; }
-    setBusy(true);
-    try {
-      const g = calcRestaurantBill(items);
-      const now = new Date();
-      const id = await generateDocumentNumber("RB");
-      const kotNo = kot ? nextKotNumber() : "";
-      const bill = {
-        id, date: localDateStr(now), time: localTimeStr(now), cust: cust.trim().slice(0, 60), phone: ph.slice(0, 20), table: table.trim().slice(0, 12),
-        items: items.map(i => ({ name: i.name, price: i.price, qty: i.qty, cat: i.cat })), payMode,
-        rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
-        by: String(user && (user.name || user.u) || "").slice(0, 40), kot: kotNo, createdAt: now.toISOString()
-      };
-      const all = await RestaurantBills.append(bill);
-      setBills(all.filter(b => b.date === localDateStr()));
-      AuditLog.add("RESTAURANT_BILL", id + " · " + fmtMoney(g.total) + " · " + payMode);
-      if (kotNo) printKOT({ kot: kotNo, date: bill.date, time: bill.time, by: bill.by, note, where: "Walk-in" + (bill.table ? " · Table " + bill.table : ""), items: bill.items }).then(kotNotify);
-      openHtmlBill(bill);
-      reset();
-    } catch (e) { alert("Could not create bill: " + e.message); } finally { setBusy(false); }
-  };
   const seg = (val, cur, set, label) => _h("button", { onClick: () => set(val), "aria-pressed": cur === val, style: { flex: 1, padding: "10px 6px", borderRadius: 10, border: "1.5px solid " + (cur === val ? "var(--navy)" : "var(--border)"), background: cur === val ? "var(--navy)" : "#fff", color: cur === val ? "#fff" : "var(--navy)", fontSize: 13, fontWeight: 700, cursor: "pointer" } }, label);
   const field = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5 };
   if (editMenu) return _h(MenuEditorModal, { onClose: () => setEditMenu(false), onSaved: m => setMenu(m) });
@@ -10912,43 +10945,43 @@ function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill, prof
     _h("div", { style: { padding: "14px 14px 8px", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 } },
       _h("div", null,
         _h("h2", { style: { fontSize: 20, fontFamily: "'Josefin Sans',sans-serif", color: "var(--navy)", margin: 0 } }, "🍽️ Restaurant"),
-        _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 2 } }, "Today: rooms ", fmtMoney(roomSaleToday), " · walk-in ", fmtMoney(walkinToday), " (", bills.length, " bills)")),
+        _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 2 } }, "Today: rooms ", fmtMoney(roomSaleToday), " · restaurant bills ", fmtMoney(walkinToday), " (", bills.length, " bills)")),
       isBoss && _h("div", { style: { display: "flex", gap: 6 } },
         _h("button", { "data-t": "stock-btn", onClick: () => setShowStock(!showStock), className: "btn-o", style: { padding: "8px 12px", fontSize: 12.5, width: "auto" } }, "🚫 Out of stock"),
         _h("button", { onClick: () => setEditMenu(true), className: "btn-o", style: { padding: "8px 12px", fontSize: 12.5, width: "auto" } }, "📋 Menu"))),
     isBoss && showStock && _h("div", { style: { padding: "0 14px" } }, _h(MenuStockPanel, { compact: true })),
-    _h("div", { style: { display: "flex", gap: 8, padding: "0 14px 10px" } }, seg("room", mode, setMode, "🛏️ Add to room bill"), seg("walkin", mode, setMode, "🚶 Walk-in bill"), seg("tables", mode, setMode, "🍽️ Tables")),
+    _h("div", { style: { display: "flex", gap: 8, padding: "0 14px 10px" } }, seg("room", mode, setMode, "🛏️ Add to room bill"), seg("tables", mode, setMode, "🍽️ Tables")),
     mode === "tables" && _h(TableFloor, { user, profile: profile || CURRENT_PROFILE, rooms, bookings, menu, openHtmlBill, onAddCharge, onSaveTables, onBilled: all => setBills(all.filter(x => x.date === localDateStr())) }),
     toast && _h("div", { role: "status", style: { margin: "0 14px 10px", padding: "10px 12px", borderRadius: 10, background: "#dcfce7", color: "#166534", fontSize: 13, fontWeight: 600 } }, toast),
     mode === "room" && _h("div", { style: { padding: "0 14px" } },
       active.length === 0
-        ? _h("div", { style: { padding: 14, borderRadius: 12, background: "var(--cream)", fontSize: 13, color: "var(--muted)" } }, "No guests are checked in right now. Use 'Walk-in bill' for outside customers.")
+        ? _h("div", { style: { padding: 14, borderRadius: 12, background: "var(--cream)", fontSize: 13, color: "var(--muted)" } }, "No guests are checked in right now. Use 'Tables' for outside customers.")
         : _h("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, active.map(b => _h("button", {
-            key: b.id, onClick: () => setBookingId(b.id), "aria-pressed": bookingId === b.id,
+            key: b.id, "data-t": "rv-room", onClick: () => pickRoom(b.id), "aria-pressed": bookingId === b.id,
             style: { padding: "8px 10px", borderRadius: 10, border: "1.5px solid " + (bookingId === b.id ? "var(--gold)" : "var(--border)"), background: bookingId === b.id ? "#fff7e6" : "#fff", cursor: "pointer", textAlign: "left", minWidth: 96 }
           }, _h("div", { style: { fontWeight: 800, fontSize: 15, color: "var(--navy)" } }, "Room ", b.roomId), _h("div", { style: { fontSize: 11, color: "var(--muted)", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b.name)))),
       sel && _h("div", { style: { display: "flex", gap: 8, marginTop: 10 } }, seg("restaurant", src, setSrc, "🍽️ Restaurant me khaya"), seg("room", src, setSrc, "🛎️ Room service"))),
-    mode === "walkin" && _h("div", { style: { padding: "0 14px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
-      _h("input", { value: cust, onChange: e => setCust(e.target.value), placeholder: "Customer name (optional)", "aria-label": "Customer name", style: field }),
-      _h("input", { value: phone, onChange: e => setPhone(e.target.value), placeholder: "Mobile (optional)", type: "tel", "aria-label": "Customer mobile", style: field })),
-    (mode === "walkin" || (mode === "room" && sel && src === "restaurant")) && _h("div", { style: { padding: "8px 14px 0" } }, _h("input", { value: table, onChange: e => setTable(e.target.value), placeholder: "Table no. (optional)", "aria-label": "Table number", style: field })),
-    (mode === "walkin" || (mode === "room" && sel)) && _h(MenuPicker, { menu, cart, setCart, cats, height: "46vh", ctx: "rest" }),
-    items.length > 0 && (mode === "walkin" || (mode === "room" && sel)) && _h("div", { style: { margin: "6px 14px 14px", padding: 12, borderRadius: 14, background: "var(--cream)", border: "1px solid var(--border)" } },
+    mode === "room" && sel && src === "restaurant" && (tables.length
+      ? _h("div", { "data-t": "rv-tables", style: { padding: "10px 14px 0" } },
+          _h("div", { style: { fontSize: 12.5, fontWeight: 700, color: "var(--navy)", marginBottom: 6 } }, "Table"),
+          _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: 6 } }, [""].concat(tables).map(t => {
+            const busyT = !!t && tBusy(t), mine = busyT && TableTabs.roomOf(tabsD.tabs[t]) === sel.id, off = busyT && !mine, on = table === t;
+            return _h("button", { key: t || "-", "data-t": "rv-table", "data-state": !t ? "none" : off ? "occupied" : mine ? "mine" : "free", disabled: off, "aria-pressed": on, onClick: () => setTable(t),
+              style: { textAlign: "left", padding: "7px 9px", borderRadius: 10, cursor: off ? "not-allowed" : "pointer", border: (on ? "2px solid var(--navy)" : "1.5px solid " + (!t ? "var(--border)" : busyT ? "#f59e0b" : "#bbf7d0")), background: !t ? "#fff" : off ? "#f3f4f6" : mine ? "#fffbeb" : "#f0fdf4", opacity: off ? .7 : 1 } },
+              _h("div", { style: { fontWeight: 800, fontSize: 13, color: "var(--navy)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, t ? tLabel(t) : "No table"),
+              _h("div", { style: { fontSize: 11, color: !t ? "var(--muted)" : busyT ? "#b45309" : "#15803d" } }, !t ? "Straight to bill" : mine ? "This room · " + fmtMoney(tSum(t)) : off ? "Occupied" : "Free"));
+          })))
+      : _h("div", { style: { padding: "8px 14px 0" } }, _h("input", { value: table, onChange: e => setTable(e.target.value), placeholder: "Table no. (optional)", "aria-label": "Table number", style: field }))),
+    mode === "room" && sel && _h(MenuPicker, { menu, cart, setCart, height: "46vh", ctx: "rest" }),
+    items.length > 0 && mode === "room" && sel && _h("div", { style: { margin: "6px 14px 14px", padding: 12, borderRadius: 14, background: "var(--cream)", border: "1px solid var(--border)" } },
       _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 6 } }, items.map(i => i.qty + "× " + i.name).join(", ")),
       _h("input", { value: note, onChange: e => setNote(e.target.value), placeholder: "Kitchen note (e.g. less spicy)", "aria-label": "Kitchen note", style: { ...field, marginBottom: 8 } }),
-      mode === "walkin" && preview && _h("div", { style: { fontSize: 13, marginBottom: 8 } },
-        _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Taxable"), _h("b", null, fmtMoney(preview.taxable))),
-        _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "GST @ ", (preview.rate * 100).toFixed(0), "% (CGST+SGST)"), _h("b", null, fmtMoney(preview.gst))),
-        _h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 16, marginTop: 4 } }, _h("b", null, "Total"), _h("b", null, fmtMoney(preview.total))),
-        _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6, marginTop: 8 } }, ["Cash", "UPI", "Card"].map(m => _h("button", { key: m, onClick: () => setPayMode(m), "aria-pressed": payMode === m, style: { padding: 8, borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: "pointer", border: "1.5px solid " + (payMode === m ? "var(--navy)" : "var(--border)"), background: payMode === m ? "var(--navy)" : "#fff", color: payMode === m ? "#fff" : "#333" } }, m)))),
       foodOnly.length > 0 && _h("label", { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, marginBottom: 8 } }, _h("input", { type: "checkbox", style: { width: 18, height: 18, flex: "0 0 auto", margin: 0, accentColor: "var(--navy)" }, checked: kot, onChange: e => setKot(e.target.checked) }), "🧾 Print KOT for the kitchen", _h("span", { style: { color: "var(--muted)", fontSize: 11 } }, " (" + kotPrinterLabel() + ")")),
-      mode === "room"
-        ? _h("button", { className: "btn-p", disabled: busy, onClick: addToRoom, style: { width: "100%" } }, busy ? "⏳ Adding…" : "➕ Add " + fmtMoney(amt) + " to Room " + sel.roomId + "'s bill")
-        : _h("button", { className: "btn-p", disabled: busy, onClick: makeWalkinBill, style: { width: "100%" } }, busy ? "⏳ Creating bill…" : "🧾 Create bill — " + fmtMoney(preview ? preview.total : amt) + " (" + payMode + ")")),
-    mode === "walkin" && bills.length > 0 && _h("div", { style: { padding: "0 14px 14px" } },
-      _h("div", { className: "st", style: { marginBottom: 6 } }, "TODAY'S WALK-IN BILLS"),
+      _h("button", { className: "btn-p", "data-t": "rv-add", disabled: busy, onClick: addToRoom, style: { width: "100%" } }, busy ? "⏳ Adding…" : onTable ? "➕ Order " + fmtMoney(amt) + " on " + tLabel(table) + " · Room " + sel.roomId : "➕ Add " + fmtMoney(amt) + " to Room " + sel.roomId + "'s bill")),
+    mode === "tables" && bills.length > 0 && _h("div", { "data-t": "rv-bills", style: { padding: "18px 14px 14px" } },
+      _h("div", { className: "st", style: { marginBottom: 6 } }, "TODAY'S RESTAURANT BILLS"),
       bills.slice().reverse().map(b => _h("button", { key: b.id, onClick: () => openHtmlBill(b), style: { width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", marginBottom: 6, borderRadius: 10, border: "1px solid var(--border)", background: "#fff", cursor: "pointer", fontSize: 13 } },
-        _h("span", { style: { textAlign: "left" } }, _h("b", null, b.id), _h("br"), _h("span", { style: { color: "var(--muted)", fontSize: 11.5 } }, fmtTime(b.time), b.cust ? " · " + b.cust : "", " · ", b.payMode)),
+        _h("span", { style: { textAlign: "left" } }, _h("b", null, b.id), _h("br"), _h("span", { style: { color: "var(--muted)", fontSize: 11.5 } }, fmtTime(b.time), b.table ? " · " + tLabel(b.table) : "", b.cust ? " · " + b.cust : "", " · ", b.payMode)),
         _h("b", null, fmtMoney(b.total))))));
 }
 
@@ -16187,6 +16220,12 @@ const TableTabs = {
       return d;
     });
   },
+  // v5.48.5: booking id of the hotel guest sitting at this table ("" = outside
+  // customer; also "" if two different rooms' tables were joined)
+  roomOf(tab) {
+    const ids = (tab && tab.orders || []).map(o => o.bid).filter((b, i, a) => b && a.indexOf(b) === i);
+    return ids.length === 1 ? ids[0] : "";
+  },
   // the bill lines of a tab: same dish at the same price is merged
   lines(tab) {
     const m = {};
@@ -16334,7 +16373,7 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
   const boss = !!(user && (user.role === "Owner" || user.role === "Manager"));
   const [data, setData] = useState({ tabs: {} });
   const [sel, setSel] = useState("");
-  const [pane, setPane] = useState("items"); // items | add | bill | move | room
+  const [pane, setPane] = useState("items"); // items (order + menu) | bill | move | room
   const [cart, setCart] = useState({});
   const [note, setNote] = useState("");
   const [kot, setKot] = useState(true);
@@ -16349,6 +16388,7 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
   const [cust, setCust] = useState("");
   const [phone, setPhone] = useState("");
   const [roomBk, setRoomBk] = useState("");
+  const [settle, setSettle] = useState("");
   const load = () => TableTabs.get().then(setData).catch(() => {});
   useEffect(() => { load(); const iv = setInterval(() => { if (!document.hidden) { load(); setNow(Date.now()); } }, 10000); return () => clearInterval(iv); }, []);
   const saved = Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : [];
@@ -16364,8 +16404,13 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
   const runningAmt = running.reduce((s, t) => s + sum(linesOf(t)), 0);
   const by = String(user && (user.name || user.u) || "").slice(0, 40);
   const field = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5 };
-  const openT = t => { setSel(t); setPane("items"); setCart({}); setNote(""); setTake({}); setDVal(""); setCust(""); setPhone(""); setRoomBk(""); };
-  const close = () => { setSel(""); setPane("items"); };
+  const guestAt = t => { const id = TableTabs.roomOf(tabOf(t)); return id ? (bookings || []).find(b => b.id === id && b.status === "active") || null : null; };
+  const openT = t => { const g = guestAt(t); setSel(t); setPane("items"); setCart({}); setNote(""); setTake({}); setDVal(""); setSettle(""); setCust(""); setPhone(""); setRoomBk(g ? g.id : ""); };
+  const close = () => { setSel(""); setPane("items"); setCart({}); };
+  // items picked on the menu but not sent yet must not be forgotten
+  const unsent = () => Object.keys(cart).length > 0;
+  const goPane = p => { if (unsent()) { alert("You picked items that are not sent yet. Tap '➕ Add … to " + label(sel) + "' first (or set them back to 0)."); return; } setPane(p); };
+  const back = () => { if (pane !== "items") { setPane("items"); return; } if (unsent() && !window.confirm("The picked items are not sent yet. Leave without adding them?")) return; close(); };
   const run = async (fn) => { if (busy) return; setBusy(true); try { await fn(); } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); load(); } };
 
   // ── actions ──
@@ -16373,13 +16418,14 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
     const all = [].concat(...(menu || []).map(menuVariants)).filter(m => cart[m.id]);
     const items = all.map(m => ({ id: m.id, name: m.name, price: Number(m.price) || 0, qty: cart[m.id], cat: m.cat }));
     if (!items.length) return;
+    const guest = guestAt(sel);
     const food = items.filter(i => i.cat !== "🛎️ Services");
     const kotNo = kot && food.length ? nextKotNumber() : "";
     const id = "S" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
-    const d = await TableTabs.addOrder(sel, { qr: id, at: Date.now(), items, total: sum(items), by, kot: kotNo, note: note.trim().slice(0, 120), staff: true });
+    const d = await TableTabs.addOrder(sel, { qr: id, at: Date.now(), items, total: sum(items), by, kot: kotNo, note: note.trim().slice(0, 120), staff: true, ...(guest ? { bid: guest.id } : {}) });
     setData(d);
-    AuditLog.add("TABLE_ORDER", label(sel) + " · " + fmtMoney(sum(items)) + (kotNo ? " · " + kotNo : ""));
-    if (kotNo) printKOT({ kot: kotNo, date: localDateStr(), time: localTimeStr(), by, note: note.trim(), where: label(sel), items: food.map(i => ({ qty: i.qty, name: i.name })) }).then(kotNotify).catch(() => {});
+    AuditLog.add("TABLE_ORDER", label(sel) + (guest ? " · Room " + guest.roomId : "") + " · " + fmtMoney(sum(items)) + (kotNo ? " · " + kotNo : ""));
+    if (kotNo) printKOT({ kot: kotNo, date: localDateStr(), time: localTimeStr(), by, note: note.trim(), where: label(sel) + (guest ? " · Room " + guest.roomId : ""), items: food.map(i => ({ qty: i.qty, name: i.name })) }).then(kotNotify).catch(() => {});
     setCart({}); setNote(""); setPane("items");
   });
   const voidOne = l => {
@@ -16396,19 +16442,22 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
   // bill lines chosen for this bill (split): default = everything
   const billLines = () => linesOf(sel).map(l => { const k = l.id + "|" + l.price; const q = take[k] == null ? l.qty : Math.max(0, Math.min(l.qty, Number(take[k]) || 0)); return { ...l, qty: q }; }).filter(l => l.qty > 0);
   const disc = () => (boss && Number(dVal) > 0) ? { type: dType, v: Number(dVal) } : null;
+  const calc = lines => { const g = calcRestaurantBill(lines, disc()); return boss ? settleRestaurantBill(g, lines, settle) : g; };
+  const settleBad = lines => boss && settle !== "" && lines.length > 0 && (!(Number(settle) >= 1) || Math.round(Number(settle)) > calcRestaurantBill(lines, disc()).total);
   const draft = (lines, extra) => {
-    const g = calcRestaurantBill(lines, disc());
+    const g = calc(lines);
     const n = new Date();
     return { date: localDateStr(n), time: localTimeStr(n), cust: cust.trim().slice(0, 60), phone: phone.trim().slice(0, 20), table: sel,
       items: lines.map(i => ({ name: i.name, price: i.price, qty: i.qty, cat: i.cat })), payMode,
       rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
       ...(g.discount ? { gross: g.gross, discount: g.discount, discLabel: g.discLabel } : {}),
+      ...(g.settledFrom ? { settledFrom: g.settledFrom } : {}),
       by, kot: "", createdAt: n.toISOString(), ...(extra || {}) };
   };
-  const preview = () => { const ls = billLines(); if (!ls.length) return; openHtmlBill({ ...draft(ls), id: "PREVIEW", preview: true }); AuditLog.add("TABLE_BILL_PREVIEW", label(sel)); };
+  const preview = () => { const ls = billLines(); if (!ls.length || settleBad(ls)) return; openHtmlBill({ ...draft(ls), id: "PREVIEW", preview: true }); AuditLog.add("TABLE_BILL_PREVIEW", label(sel)); };
   const makeBill = () => run(async () => {
     const tab = tabOf(sel); if (!tab) return;
-    const ls = billLines(); if (!ls.length) return;
+    const ls = billLines(); if (!ls.length || settleBad(ls)) return;
     const ph = phone.trim();
     if (ph && ph.replace(/\D/g, "").length < 10) { alert("Enter a 10-digit phone number (or leave blank)"); return; }
     const all = linesOf(sel);
@@ -16418,9 +16467,9 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
     const saved = await RestaurantBills.append(b);
     if (whole) await TableTabs.closeOrders(sel, tab.orders.map(o => o.qr));
     else await TableTabs.addOrder(sel, { qr: "P" + id, at: Date.now(), items: ls.map(l => ({ id: l.id, name: l.name, price: l.price, qty: -l.qty, cat: l.cat })), by, paid: id });
-    AuditLog.add("TABLE_BILL", label(sel) + " · " + id + " · " + fmtMoney(b.total) + " · " + payMode + (b.discount ? " · discount " + fmtMoney(b.discount) : "") + (whole ? "" : " · part bill"));
+    AuditLog.add("TABLE_BILL", label(sel) + " · " + id + " · " + fmtMoney(b.total) + " · " + payMode + (b.discount ? " · discount " + fmtMoney(b.discount) : "") + (b.settledFrom ? " · settled " + fmtMoney(b.settledFrom) + " → " + fmtMoney(b.total) : "") + (whole ? "" : " · part bill"));
     if (onBilled) onBilled(saved);
-    if (whole) close(); else { setTake({}); setDVal(""); setCust(""); setPhone(""); setPane("items"); }
+    if (whole) close(); else { setTake({}); setDVal(""); setSettle(""); setCust(""); setPhone(""); setPane("items"); }
     openHtmlBill(b);
   });
   const moveTo = t => run(async () => {
@@ -16431,8 +16480,8 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
     setSel(t); setPane("items");
   });
   const active = (bookings || []).filter(b => b.status === "active").sort((a, b) => String(a.roomId).localeCompare(String(b.roomId), undefined, { numeric: true }));
-  const toRoom = () => run(async () => {
-    const tab = tabOf(sel); const bk = active.find(b => b.id === roomBk); if (!tab || !bk) return;
+  const toRoom = bid => run(async () => {
+    const tab = tabOf(sel); const bk = active.find(b => b.id === (bid || roomBk)); if (!tab || !bk) return;
     const ls = linesOf(sel); if (!ls.length) return;
     if (!window.confirm("Put " + fmtMoney(sum(ls)) + " from " + label(sel) + " on Room " + bk.roomId + " (" + bk.name + ")'s bill?")) return;
     await onAddCharge(bk.id, makeChargeItems(ls, { src: "restaurant", table: sel, user }));
@@ -16469,6 +16518,7 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
           on ? _h(React.Fragment, null,
             _h("div", { style: { fontWeight: 800, fontSize: 16, color: "#b45309" } }, fmtMoney(sum(ls))),
             _h("div", { style: { fontSize: 11, color: "#92400e" } }, ls.reduce((s, l) => s + l.qty, 0) + " items · " + ago(mins(t))),
+            guestAt(t) && _h("div", { "data-t": "tf-guest", style: { fontSize: 11, fontWeight: 700, color: "#1d4ed8" } }, "🛏️ Room " + guestAt(t).roomId),
             qrN > 0 && _h("div", { style: { fontSize: 10.5, color: "#1d4ed8" } }, "📱 " + qrN + " QR order" + (qrN === 1 ? "" : "s")))
             : _h("div", { style: { fontSize: 12, color: "#15803d", fontWeight: 700, marginTop: 6 } }, "Free"));
       })));
@@ -16476,22 +16526,14 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
   if (!sel) return floor;
 
   // ── one table ──
-  const ls = linesOf(sel), amt = sum(ls), tab = tabOf(sel);
+  const ls = linesOf(sel), amt = sum(ls), tab = tabOf(sel), guest = guestAt(sel);
   const others = names.filter(t => t !== sel);
   const head = _h("div", { style: { display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", background: "var(--navy)", color: "#fff" } },
-    _h("button", { onClick: pane === "items" ? close : () => setPane("items"), "data-t": "tf-back", style: { background: "transparent", border: "1px solid rgba(255,255,255,.4)", color: "#fff", borderRadius: 8, padding: "5px 10px", cursor: "pointer" } }, "←"),
-    _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 800, fontSize: 17 } }, label(sel)), _h("div", { style: { fontSize: 11.5, opacity: .8 } }, ls.length ? fmtMoney(amt) + " · " + ago(mins(sel)) + (tab && tab.joined && tab.joined.length ? " · joined: " + tab.joined.map(label).join(", ") : "") : "Free")));
+    _h("button", { onClick: back, "data-t": "tf-back", style: { background: "transparent", border: "1px solid rgba(255,255,255,.4)", color: "#fff", borderRadius: 8, padding: "5px 10px", cursor: "pointer" } }, "←"),
+    _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 800, fontSize: 17 } }, label(sel)), _h("div", { style: { fontSize: 11.5, opacity: .8 } }, ls.length ? (guest ? "🛏️ Room " + guest.roomId + " · " + guest.name + " · " : "") + fmtMoney(amt) + " · " + ago(mins(sel)) + (tab && tab.joined && tab.joined.length ? " · joined: " + tab.joined.map(label).join(", ") : "") : "Free")));
   let body;
-  if (pane === "add") {
-    const items = cartToItems(menu, cart);
-    body = _h("div", null,
-      _h(MenuPicker, { menu, cart, setCart, height: "48vh", ctx: "rest" }),
-      _h("div", { style: { padding: "8px 14px 14px" } },
-        _h("input", { value: note, onChange: e => setNote(e.target.value), placeholder: "Kitchen note (e.g. less spicy)", "aria-label": "Kitchen note", style: { ...field, marginBottom: 8 } }),
-        _h("label", { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, marginBottom: 8 } }, _h("input", { type: "checkbox", checked: kot, onChange: e => setKot(e.target.checked), style: { width: 18, height: 18, margin: 0 } }), "Print KOT for the kitchen"),
-        _h("button", { className: "btn-p", "data-t": "tf-send", disabled: busy || !items.length, onClick: sendItems, style: { width: "100%" } }, busy ? "Saving…" : items.length ? "➕ Add " + items.reduce((s, i) => s + i.qty, 0) + " items · " + fmtMoney(sum(items)) + " to " + label(sel) : "Choose items")));
-  } else if (pane === "bill") {
-    const bl = billLines(), g = bl.length ? calcRestaurantBill(bl, disc()) : null;
+  if (pane === "bill") {
+    const bl = billLines(), g = bl.length ? calc(bl) : null, full = bl.length ? calcRestaurantBill(bl, disc()).total : 0, bad = settleBad(bl);
     body = _h("div", { style: { padding: 14, display: "grid", gap: 8 } },
       _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "To split the bill, lower the quantity of what this guest is NOT paying for now — it stays on the table."),
       ls.map(l => { const k = l.id + "|" + l.price, q = take[k] == null ? l.qty : take[k];
@@ -16504,6 +16546,13 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
         _h("span", { style: { fontSize: 12.5, fontWeight: 700 } }, "Discount"),
         _h("select", { "data-t": "tf-disc-type", "aria-label": "Discount type", value: dType, onChange: e => setDType(e.target.value), style: { ...field, width: 70 } }, _h("option", { value: "pct" }, "%"), _h("option", { value: "amt" }, "₹")),
         _h("input", { "data-t": "tf-disc", "aria-label": "Discount", type: "number", min: 0, value: dVal, onChange: e => setDVal(e.target.value), placeholder: "0", style: { ...field, flex: 1 } })),
+      boss && _h("div", null,
+        _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
+          _h("span", { style: { fontSize: 12.5, fontWeight: 700 } }, "Settlement ₹"),
+          _h("input", { "data-t": "tf-settle", "aria-label": "Settlement amount", type: "number", inputMode: "numeric", min: 1, step: 1, value: settle, onChange: e => setSettle(e.target.value), placeholder: full ? "Optional — bill is " + full : "Optional", style: { ...field, flex: 1 } })),
+        bad ? _h("div", { role: "alert", "data-t": "tf-settle-err", style: { fontSize: 12, color: "#b91c1c", marginTop: 4 } }, "Settlement can't be more than the bill (" + fmtMoney(full) + ").")
+          : g && g.settledFrom ? _h("div", { "data-t": "tf-settle-note", style: { fontSize: 12, color: "#15803d", marginTop: 4 } }, "Bill " + fmtMoney(g.settledFrom) + " → final " + fmtMoney(g.total) + " (" + fmtMoney(g.settledFrom - g.total) + " less)")
+          : _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 4 } }, "If the guest pays a round figure, enter it — the final bill and sales will be that amount.")),
       _h("div", { style: { display: "flex", gap: 6 } },
         _h("input", { "aria-label": "Customer name", value: cust, maxLength: 60, onChange: e => setCust(e.target.value), placeholder: "Customer name (optional)", style: field }),
         _h("input", { "aria-label": "Phone", value: phone, maxLength: 15, inputMode: "tel", onChange: e => setPhone(e.target.value), placeholder: "Phone (optional)", style: field })),
@@ -16515,8 +16564,8 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
         _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "GST @ " + (g.rate * 100).toFixed(0) + "%"), _h("b", null, fmtMoney(g.gst))),
         _h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 16, marginTop: 4 } }, _h("b", null, "Total"), _h("b", { "data-t": "tf-total" }, fmtMoney(g.total)))),
       _h("div", { style: { display: "flex", gap: 6 } },
-        _h("button", { className: "btn-s", "data-t": "tf-preview2", disabled: !bl.length, onClick: preview, style: { flex: 1 } }, "🖨️ Print bill"),
-        _h("button", { className: "btn-p", "data-t": "tf-confirm", disabled: busy || !bl.length, onClick: makeBill, style: { flex: 1.4 } }, busy ? "Making bill…" : "✅ Paid — make bill")));
+        _h("button", { className: "btn-s", "data-t": "tf-preview2", disabled: !bl.length || bad, onClick: preview, style: { flex: 1 } }, "🖨️ Print bill"),
+        _h("button", { className: "btn-p", "data-t": "tf-confirm", disabled: busy || !bl.length || bad, onClick: makeBill, style: { flex: 1.4 } }, busy ? "Making bill…" : "✅ Paid — make bill")));
   } else if (pane === "move") {
     body = _h("div", { style: { padding: 14 } },
       _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 8 } }, "Pick a free table to move, or a running table to join both into one bill."),
@@ -16528,20 +16577,30 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
       active.length === 0 ? _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "No guests are checked in right now.")
         : _h("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, active.map(b => _h("button", { key: b.id, "data-t": "tf-room-pick", onClick: () => setRoomBk(b.id), "aria-pressed": roomBk === b.id, style: { padding: "8px 10px", borderRadius: 10, border: "1.5px solid " + (roomBk === b.id ? "var(--gold)" : "var(--border)"), background: roomBk === b.id ? "#fff7e6" : "#fff", cursor: "pointer", textAlign: "left" } }, _h("div", { style: { fontWeight: 800, color: "var(--navy)" } }, "Room " + b.roomId), _h("div", { style: { fontSize: 11, color: "var(--muted)", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b.name)))),
       _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "The whole table (" + fmtMoney(amt) + ") goes on the room's bill; GST is worked out on the room invoice at check-out."),
-      _h("button", { className: "btn-p", "data-t": "tf-room-confirm", disabled: busy || !roomBk || !ls.length, onClick: toRoom }, "🛏️ Put on room bill"));
+      _h("button", { className: "btn-p", "data-t": "tf-room-confirm", disabled: busy || !roomBk || !ls.length, onClick: () => toRoom() }, "🛏️ Put on room bill"));
   } else {
-    body = _h("div", { style: { padding: 14 } },
-      ls.length === 0 ? _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: "8px 0 14px" } }, "This table is free. Tap ➕ Add items to start an order.")
-        : _h("div", { className: "card", style: { padding: "4px 12px", marginBottom: 10 } }, ls.map(l => _h("div", { key: l.id + "|" + l.price, "data-t": "tf-line", style: { display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border)", fontSize: 13.5 } },
+    // v5.48.5: one screen — the order so far on top, the menu right below it
+    const picked = [].concat(...(menu || []).map(menuVariants)).filter(m => cart[m.id]);
+    const pAmt = picked.reduce((s, m) => s + (Number(m.price) || 0) * cart[m.id], 0), pQty = picked.reduce((s, m) => s + cart[m.id], 0);
+    body = _h("div", null,
+      ls.length > 0 && _h("div", { style: { padding: "12px 14px 0" } },
+        _h("div", { className: "card", style: { padding: "4px 12px", marginBottom: 10 } },
+          _h("div", { className: "hs", style: { maxHeight: "26vh", overflowY: "auto" } }, ls.map(l => _h("div", { key: l.id + "|" + l.price, "data-t": "tf-line", style: { display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderBottom: "1px solid var(--border)", fontSize: 13.5 } },
             _h("b", { style: { minWidth: 30 } }, l.qty + "×"), _h("span", { style: { flex: 1, minWidth: 0 } }, l.name), _h("b", null, fmtMoney(l.price * l.qty)),
-            boss && _h("button", { "data-t": "tf-void", "aria-label": "Remove one " + l.name, onClick: () => voidOne(l), disabled: busy, style: { border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: 8, padding: "2px 9px", fontWeight: 800, cursor: "pointer" } }, "−"))),
+            boss && _h("button", { "data-t": "tf-void", "aria-label": "Remove one " + l.name, onClick: () => voidOne(l), disabled: busy, style: { border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: 8, padding: "2px 9px", fontWeight: 800, cursor: "pointer" } }, "−")))),
           _h("div", { style: { display: "flex", justifyContent: "space-between", padding: "8px 0", fontSize: 15 } }, _h("b", null, "Running total"), _h("b", { "data-t": "tf-running" }, fmtMoney(amt)))),
-      _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
-        _h("button", { className: "btn-p", "data-t": "tf-add", onClick: () => { setCart({}); setPane("add"); }, style: { gridColumn: ls.length ? "auto" : "1 / -1" } }, "➕ Add items"),
-        ls.length > 0 && _h("button", { className: "btn-p", "data-t": "tf-pay", onClick: () => setPane("bill"), style: { background: "#15803d" } }, "🧾 Bill"),
-        ls.length > 0 && _h("button", { className: "btn-s", "data-t": "tf-preview", onClick: preview }, "🖨️ Print bill"),
-        ls.length > 0 && others.length > 0 && _h("button", { className: "btn-s", "data-t": "tf-move", onClick: () => setPane("move") }, "🔀 Move / Join"),
-        ls.length > 0 && _h("button", { className: "btn-s", "data-t": "tf-room", onClick: () => setPane("room"), style: { gridColumn: "1 / -1" } }, "🛏️ Put on a room's bill")));
+        _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+          guest && _h("button", { className: "btn-p", "data-t": "tf-guest-bill", disabled: busy, onClick: () => { if (!unsent()) toRoom(guest.id); else goPane("room"); }, style: { gridColumn: "1 / -1" } }, "🛏️ Put on Room " + guest.roomId + "'s bill"),
+          _h("button", { className: "btn-p", "data-t": "tf-pay", onClick: () => goPane("bill"), style: { background: "#15803d" } }, guest ? "🧾 Pay now" : "🧾 Bill"),
+          _h("button", { className: "btn-s", "data-t": "tf-preview", onClick: () => { if (unsent()) goPane("bill"); else preview(); } }, "🖨️ Print bill"),
+          others.length > 0 && _h("button", { className: "btn-s", "data-t": "tf-move", onClick: () => goPane("move"), style: { gridColumn: guest ? "1 / -1" : "auto" } }, "🔀 Move / Join"),
+          !guest && _h("button", { className: "btn-s", "data-t": "tf-room", onClick: () => goPane("room"), style: { gridColumn: others.length ? "auto" : "1 / -1" } }, "🛏️ To room bill"))),
+      _h("div", { "data-t": "tf-menu" }, _h(MenuPicker, { key: sel + "|" + (tab && tab.orders ? tab.orders.filter(o => o.staff).length : 0), menu, cart, setCart, height: ls.length ? "44vh" : "56vh", ctx: "rest" })),
+      picked.length > 0 && _h("div", { style: { position: "sticky", bottom: "calc(-24px - env(safe-area-inset-bottom))", zIndex: 2, padding: "10px 14px calc(12px + env(safe-area-inset-bottom))", background: "#fff", borderTop: "1px solid var(--border)", boxShadow: "0 -4px 14px rgba(0,0,0,.08)" } },
+        _h("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 8 } },
+          _h("input", { value: note, onChange: e => setNote(e.target.value), placeholder: "Kitchen note (optional)", "aria-label": "Kitchen note", style: { ...field, flex: 1, minWidth: 0 } }),
+          _h("label", { style: { display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, flexShrink: 0 } }, _h("input", { type: "checkbox", checked: kot, onChange: e => setKot(e.target.checked), style: { width: 18, height: 18, margin: 0 } }), "KOT")),
+        _h("button", { className: "btn-p", "data-t": "tf-send", disabled: busy, onClick: sendItems, style: { width: "100%" } }, busy ? "Saving…" : "➕ Add " + pQty + (pQty === 1 ? " item · " : " items · ") + fmtMoney(pAmt) + " to " + label(sel))));
   }
   return _h("div", { "data-t": "tf-sheet", role: "dialog", "aria-label": label(sel), style: { position: "fixed", inset: 0, zIndex: 900, background: "var(--bg, #f8fafc)", display: "flex", flexDirection: "column" } },
     head, _h("div", { className: "scrollable hs", style: { flex: 1, overflowY: "auto", paddingBottom: "calc(24px + env(safe-area-inset-bottom))" } }, body));
@@ -17471,7 +17530,7 @@ function ReportsView({ user, bookings, rooms }) {
       t === "rest" && _h(React.Fragment, null,
         repKpis([["Bills", String(R.bills)], ["Restaurant total", money(R.rbTot)], ["Average bill", R.bills ? money(R.rbTot / R.bills) : "—"], ["GST collected", money(R.rbGst)]]),
         card("Restaurant sales by day", _h(RepDayBars, { days: R.daily, series: [{ k: "rest", label: "Restaurant", color: C.rest }], dayLbl, money }), "rep-rest-daily"),
-        card("How customers paid", _h(RepHBars, { rows: Object.keys(R.byMode).map(m => ({ k: m, v: R.byMode[m] })).sort((a, b) => b.v - a.v), color: C.rest, money, empty: "No walk-in bills this month." }), "rep-rest"),
+        card("How customers paid", _h(RepHBars, { rows: Object.keys(R.byMode).map(m => ({ k: m, v: R.byMode[m] })).sort((a, b) => b.v - a.v), color: C.rest, money, empty: "No restaurant bills this month." }), "rep-rest"),
         card("Top items", _h(RepHBars, { rows: R.top.map(x => ({ k: x.k, v: x.a, note: "× " + x.q })), color: C.rest, money, empty: "No items sold yet." }), "rep-rest-top")),
       t === "bq" && R.bq && _h(React.Fragment, null,
         repKpis([["Events this month", String(R.bq.events)], ["Billed", money(R.bq.billedTot), R.bq.nBilled + (R.bq.nBilled === 1 ? " event · " : " events · ") + R.bq.guests + " guests"], ["Received this month", money(R.bq.received), "advance + balance"], ["Balance due", money(R.bq.dueTot), "all events", R.bq.dueTot > 0 ? "#b45309" : "#15803d"]]),
@@ -19549,7 +19608,26 @@ function App() {
     }
     AuditLog.add(decision === "confirmed" ? "BOOKING_REQUEST_ACCEPTED" : "BOOKING_REQUEST_DECLINED", reqId);
   };
+  // v5.48.5: the guest ate at a restaurant table and that order is not on the
+  // room bill yet → never check out without it.
+  const tablesSettled = async bids => {
+    if (!hasFeature("restaurant")) return true;
+    const d = await TableTabs.get();
+    const open = Object.keys(d.tabs || {}).filter(t => (d.tabs[t].orders || []).some(o => bids.indexOf(o.bid) >= 0) && TableTabs.lines(d.tabs[t]).length);
+    if (!open.length) return true;
+    const nm = t => (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t);
+    const amt = t => TableTabs.lines(d.tabs[t]).reduce((s, l) => s + l.price * l.qty, 0);
+    const txt = open.map(t => nm(t) + " — " + fmtMoney(amt(t))).join("\n");
+    if (open.length > 1 || !TableTabs.roomOf(d.tabs[open[0]])) { alert("This guest has restaurant orders that are not on the bill yet:\n\n" + txt + "\n\nPlease close these tables first (Restaurant → Tables), then check out."); return false; }
+    const t = open[0], bk = bookings.find(x => x.id === TableTabs.roomOf(d.tabs[t]));
+    if (!bk || !window.confirm("This guest's restaurant order is not on the bill yet:\n\n" + txt + "\n\nOK = add it to Room " + bk.roomId + "'s bill now. Then check the new total and tap check-out again.")) return false;
+    await handleAddCharge(bk.id, makeChargeItems(TableTabs.lines(d.tabs[t]), { src: "restaurant", table: t, user }));
+    await TableTabs.closeOrders(t, d.tabs[t].orders.map(o => o.qr));
+    AuditLog.add("TABLE_TO_ROOM", nm(t) + " → Room " + bk.roomId + " · " + fmtMoney(amt(t)) + " · at check-out");
+    return false;
+  };
   const handleCheckOut = async (bid, paymentMode, coSig) => {
+    if (!(await tablesSettled([bid]))) return;
     const b = bookings.find(x => x.id === bid);
     const now = new Date();
     const invoiceNo = await generateInvoiceNumber();
@@ -19573,6 +19651,7 @@ function App() {
   const handleGroupCheckOut = async (groupId, paymentMode, coSig) => {
     const members = bookings.filter(x => x.groupId === groupId && x.status === "active");
     if (members.length < 2) { if (members[0]) return handleCheckOut(members[0].id, paymentMode, coSig); return; }
+    if (!(await tablesSettled(members.map(m => m.id)))) return;
     const now = new Date();
     const invoiceNo = await generateInvoiceNumber();
     const roomsList = members.map(m => m.roomId);
@@ -19876,6 +19955,8 @@ function App() {
       marginTop: 1
     }
   }, profile?.hotelTagline || HOTEL.tagline))), /*#__PURE__*/React.createElement("div", {
+    className: "ab-acts",
+    "data-sync": syncErr ? "Offline" : syncing ? "Syncing" : "Online",
     style: {
       display: "flex",
       alignItems: "center",
