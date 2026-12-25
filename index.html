@@ -1296,6 +1296,11 @@ function buildTaxedLineItems(booking, roomObj, allRooms) {
 // and all advances. Falls back to the single room's bill if the other
 // rooms' records aren't on this device.
 function rackOf(b, roomObj) { return b && b._groupView ? (b._rackTotal || 0) : (roomObj && roomObj.rate || 0); }
+// v5.48.7: rooms of one group can leave on different dates, so nights differ per
+// room. These keep rate, nights and discount right on the combined bill.
+const chargeOf = (b, n) => b && b._mixed ? b._mixed.charge : (n > 0 ? Math.round((b.roomTotal || 0) / n) : 0);
+const nightsOf = (b, n) => b && b._mixed ? b._mixed.nights : n;
+const rackSumOf = (b, roomObj, n) => b && b._mixed ? b._mixed.rack : (roomObj && roomObj.rate || 0) * n;
 function groupBillView(b) {
   if (!b || b._groupView || !b.groupBill || !b.groupId || !b.invoiceNo) return b;
   const mem = [];
@@ -1322,10 +1327,16 @@ function groupBillView(b) {
   const grand = sum("grandTotal");
   const advances = [].concat(...mem.map(m => Array.isArray(m.advances) && m.advances.length ? m.advances : (Number(m.advance) > 0 ? [{ amount: Number(m.advance), mode: m.advanceMode || "", date: m.checkIn }] : [])));
   const adv = advances.reduce((t, a) => t + (Number(a.amount) || 0), 0);
+  const nn = mem.map(m => nts(m.checkIn, m.checkOut)), rk = m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return Number(r && r.rate) || 0; };
+  const mixed = nn.some(x => x !== nn[0]) ? {
+    charge: Math.round(mem.reduce((t, m, i) => t + (Number(m.roomTotal) || 0) / nn[i], 0)),
+    rack: mem.reduce((t, m, i) => t + rk(m) * nn[i], 0),
+    nights: Math.min(...nn) + " to " + Math.max(...nn)
+  } : null;
   const minD = k => mem.map(m => m[k]).filter(Boolean).sort()[0] || prim[k];
   const maxD = k => mem.map(m => m[k]).filter(Boolean).sort().slice(-1)[0] || prim[k];
   return {
-    ...prim, id: b.groupId, _groupView: true, _groupCount: mem.length,
+    ...prim, id: b.groupId, _groupView: true, _mixed: mixed, _groupCount: mem.length,
     roomId: mem.map(m => m.roomId).join(", "),
     roomTotal: sum("roomTotal"), rateSegments: null, _roomLines: roomLines, charges,
     _roomType: [...new Set(mem.map(m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return r ? r.type : ""; }).filter(Boolean))].join(", "),
@@ -3836,8 +3847,8 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   kv("Arrival", fmtDateTime(b.checkIn, b.checkInTime));
   kv("Departure", fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)));
   kv(b._groupView ? "Rack Rate (" + b._groupCount + " rooms)" : "Rack Rate", money(rackOf(b, roomObj)) + "/night");
-  kv(b._groupView ? "Charge Rate (" + b._groupCount + " rooms)" : "Charge Rate", money(n > 0 ? Math.round((b.roomTotal || 0) / n) : 0) + "/night");
-  kv("Nights", n);
+  kv(b._groupView ? "Charge Rate (" + b._groupCount + " rooms)" : "Charge Rate", money(chargeOf(b, n)) + "/night");
+  kv("Nights", nightsOf(b, n));
   kv("Pay Mode", payMode);
   if (G.placeOfSupply) kv("Place of Supply", G.placeOfSupplyCode || "");
   kv("Status", b.status === "checkedout" ? "Settled" : "In-House");
@@ -3987,8 +3998,8 @@ function buildInvoicePDFBlob(b, roomObj) {
   L.push({ text: "Arrival: " + (b.checkIn || "") + " " + (b.checkInTime || ""), size: 9, lh: 0 });
   L.push({ text: "Departure: " + (b.checkOutActual || b.checkOut || "") + " " + (b.checkOutActualTime || b.checkOutTime || ""), size: 9, align: "right", lh: 12 });
   L.push({ text: "Rack Rate: Rs." + (roomObj?.rate || 0) + "/night", size: 9, lh: 0 });
-  L.push({ text: "Charge Rate: Rs." + (n > 0 ? Math.round((b.roomTotal || 0) / n) : 0) + "/night", size: 9, align: "right", lh: 12 });
-  const rackTotal = (roomObj?.rate || 0) * n;
+  L.push({ text: "Charge Rate: Rs." + chargeOf(b, n) + "/night", size: 9, align: "right", lh: 12 });
+  const rackTotal = rackSumOf(b, roomObj, n);
   const discAmt = rackTotal - (b.roomTotal || 0);
   if (discAmt > 0) {
     const discPct = rackTotal > 0 ? (discAmt / rackTotal * 100) : 0;
@@ -4215,7 +4226,7 @@ function classicInvoiceData(b, roomObj) {
     total: lineTotal, roundOff: Math.round((grand - lineTotal) * 100) / 100, discount: 0,
     advance: adv, received, due: settled ? Math.max(0, adv > grand ? 0 : grand - adv - received) : Math.max(0, grand - adv),
     refund: Math.max(0, adv - grand), grand, payMode, settled,
-    rack: rackOf(b, roomObj), charge: n > 0 ? Math.round((b.roomTotal || 0) / n) : 0,
+    rack: rackOf(b, roomObj), charge: chargeOf(b, n),
     pax: Number(b.adults || 1) + Number(b.children || 0),
     arrival: fmtDateTime(b.checkIn, b.checkInTime),
     departure: fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)),
@@ -4512,7 +4523,7 @@ const buildInvoiceHTML = (b, roomObj) => {
     "\n\n_Print/Save as PDF from the Print button and attach here._";
   const payMode = b.paymentMode || (b.status === "checkedout" ? "Cash" : "—");
   const advV = bkAdvance(b);
-  const rackTotal = (roomObj?.rate || 0) * n;
+  const rackTotal = rackSumOf(b, roomObj, n);
   const discAmt = rackTotal - (b.roomTotal || 0);
   const discPct = rackTotal > 0 ? (discAmt / rackTotal * 100) : 0;
   const itemRows = taxedLines.map(l => `<tr>
@@ -4618,9 +4629,9 @@ table.items td.center,table.items th.center{text-align:center}
   </div>
   <div class="metacol">
     <div class="metarow"><span>Rack Rate${b._groupView ? " (" + b._groupCount + " rooms)" : ""}</span><b>${inrAmt(rackOf(b, roomObj))}/night</b></div>
-    <div class="metarow"><span>Charge Rate${b._groupView ? " (" + b._groupCount + " rooms)" : ""}</span><b>${inrAmt(n > 0 ? Math.round((b.roomTotal || 0) / n) : 0)}/night</b></div>
+    <div class="metarow"><span>Charge Rate${b._groupView ? " (" + b._groupCount + " rooms)" : ""}</span><b>${inrAmt(chargeOf(b, n))}/night</b></div>
     ${discAmt > 0 ? `<div class="metarow"><span>Discount</span><b>${inrAmt(discAmt)} (${discPct.toFixed(1)}%)</b></div>` : ""}
-    <div class="metarow"><span>Nights</span><b>${n}</b></div>
+    <div class="metarow"><span>Nights</span><b>${nightsOf(b, n)}</b></div>
     ${G.placeOfSupply ? `<div class="metarow"><span>Place of Supply</span><b>${escHtml(G.placeOfSupplyCode || "")}</b></div>` : ""}
   </div>
 </div>
@@ -4824,6 +4835,7 @@ button{cursor:pointer;font-family:'Josefin Sans',sans-serif;letter-spacing:.5px;
 .fu{animation:fadeUp .35s ease both;}
 @keyframes slideUp{from{transform:translateY(100%);}to{transform:translateY(0);}}
 .su{animation:slideUp .3s ease both;}
+.ab-bm,.ab-bm-col{display:flex;flex-direction:column;gap:12px;min-width:0;}
 .ab-secs{flex-shrink:0;background:var(--navy);padding:0 12px 10px;box-shadow:0 2px 10px rgba(0,0,0,.2);position:relative;}
 .ab-secs-in{display:flex;gap:4px;padding:4px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);}
 .ab-sec{flex:1;position:relative;display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 6px;border:none;border-radius:10px;background:transparent;color:rgba(255,255,255,.66);font:700 13px 'Josefin Sans',sans-serif;letter-spacing:.4px;cursor:pointer;transition:background .2s,color .2s,box-shadow .2s;}
@@ -4885,6 +4897,7 @@ body{background:#e9edf3;}
 .ab-dash > .ab-stats{grid-column:1/-1;grid-template-columns:repeat(4,1fr)!important;gap:14px!important;}
 .ab-roommap{grid-template-columns:repeat(8,1fr)!important;}
 .ab-roommap > div{aspect-ratio:1.25!important;}
+.ab-bm{display:grid!important;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px!important;align-items:start;max-width:1200px;margin:0 auto;}
 /* bottom-sheet modals become centred dialogs */
 div[style*="position: fixed"][style*="align-items: flex-end"]{align-items:center!important;justify-content:center!important;}
 div[style*="position: fixed"][style*="align-items: flex-end"] > div{max-width:620px!important;width:100%!important;border-radius:20px!important;max-height:90vh!important;margin:0 auto;}
@@ -5726,7 +5739,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.48.6";
+const APP_VERSION = "5.48.7";
 function LoginScreen({
   onLogin
 }) {
@@ -7760,10 +7773,15 @@ function CheckInView({
   const isGroup = canBulk && ciMode === "group";
   const [kRooms, setKRooms] = useState(2); // tablet group booking: rooms the guest needs
   const askedRooms = kReq && kReq.mode === "group" ? Math.max(2, Number(kReq.rooms) || 2) : 0;
-  const pickMode = m => { setCiMode(m); setExtraRooms([]); setRateMode("same"); };
+  const [outMode, setOutMode] = useState("same"); // group: "same" = one check-out date, "diff" = own date per room
+  const pickMode = m => {
+    setCiMode(m); setExtraRooms([]); setRateMode("same"); setOutMode("same");
+    // group: only rooms the staff ticks (a room tapped on the Dashboard is already ticked)
+    if (!kiosk) { const own = checkInRoom?.id && empty.some(r => r.id === checkInRoom.id) ? checkInRoom.id : ""; setForm(p => ({ ...p, roomId: m === "group" ? own : p.roomId || own || empty[0]?.id || "" })); }
+  };
   const [rateMode, setRateMode] = useState("same"); // group: "same" = every room at the main room's rate, "diff" = rate per room
   const [form, setForm] = useState({
-    roomId: prefill?.roomId || checkInRoom?.id || empty[0]?.id || "",
+    roomId: prefill?.roomId || checkInRoom?.id || (kReq && kReq.mode === "group" && canBulk ? "" : empty[0]?.id) || "",
     name: prefill?.name || "",
     mobile: prefill?.mobile || "",
     docType: "Aadhaar Card",
@@ -8723,7 +8741,24 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
   const rt = sel ? effectiveRate * n : 0;
   const extras_ = extraRooms.filter(x => x.roomId && x.roomId !== form.roomId);
   const rateOfExtra = x => rateMode === "same" ? effectiveRate : x.rate;
+  // group: check-out date and nights of an extra room
+  const outOf = x => outMode === "same" ? form.checkOut : x.checkOut || form.checkOut;
+  const nOf = x => nts(form.checkIn, outOf(x));
+  const newExtra = r => ({ roomId: r.id, rate: String(r.rate || ""), adults: "1", checkOut: form.checkOut });
+  const toggleRoom = r => {
+    if (r.id === form.roomId) { // unticked the first room → the next ticked one takes its place
+      const [nx, ...rest] = extras_;
+      setExtraRooms(rest);
+      setForm(p => ({ ...p, roomId: nx ? nx.roomId : "", checkOut: nx && outMode === "diff" ? outOf(nx) : p.checkOut }));
+      if (rateMode === "diff" && nx) { setUseCustomRate(true); setCustomRate(String(nx.rate)); }
+      return;
+    }
+    if (!form.roomId) { setForm(p => ({ ...p, roomId: r.id })); if (rateMode === "diff") { setUseCustomRate(false); setCustomRate(""); } return; }
+    setExtraRooms(extras_.some(x => x.roomId === r.id) ? extras_.filter(x => x.roomId !== r.id) : [...extras_, newExtra(r)]);
+  };
+  const allRooms = () => { const m = form.roomId || empty[0]?.id; if (!m) return; if (!form.roomId) setForm(p => ({ ...p, roomId: m })); setExtraRooms(empty.filter(r => r.id !== m).map(r => extras_.find(x => x.roomId === r.id) || newExtra(r))); };
   useEffect(() => {
+    if (isGroup) return; // the group rate belongs to the booking, not to one room
     setUseCustomRate(false);
     setCustomRate("");
   }, [form.roomId]);
@@ -8770,7 +8805,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     } catch (e) { alert("Could not send. Please ask the reception. (" + e.message + ")"); } finally { setKBusy(false); }
   };
   const submit = () => {
-    if (!form.roomId) return alert("Select a room");
+    if (!form.roomId) return alert(isGroup ? "Tick the rooms for this group booking" : "Select a room");
     if (!form.name.trim()) return alert("Enter guest name");
     if (!form.mobile.trim()) return alert("Enter mobile number");
     if (!consent) return alert("Guest consent is required — please have the guest tick the checkbox (DPDP Act 2023)");
@@ -8784,14 +8819,15 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     const extraAdv = Number(advAmt) || 0;
     if (extraAdv < 0) return alert("Advance amount is invalid");
     const extras = isGroup ? extras_.map(x => ({ ...x, rate: String(rateOfExtra(x)) })) : [];
-    if (isGroup && extras.length === 0) return alert("Group booking needs at least one more room. Tick a room, or switch to Single booking.");
+    if (isGroup && extras.length === 0) return alert("Group booking needs at least two rooms. Tick one more room, or switch to Single booking.");
+    if (isGroup) for (const x of [{ roomId: form.roomId, checkOut: form.checkOut }, ...extras.map(x => ({ roomId: x.roomId, checkOut: outOf(x) }))]) if (!x.checkOut || x.checkOut <= form.checkIn) return alert("Room " + x.roomId + ": check-out must be after the check-in date");
     const seenRooms = new Set([form.roomId]);
     for (const x of extras) {
       if (!x.roomId) return alert("Please choose a room");
       if (seenRooms.has(x.roomId)) return alert("Room " + x.roomId + " is selected twice");
       seenRooms.add(x.roomId);
       if (!(Number(x.rate) >= 0) || x.rate === "") return alert("Please enter the rate for room " + x.roomId);
-      const c2 = roomConflict(x.roomId, form.checkIn, form.checkOut, reservations, bookings, null);
+      const c2 = roomConflict(x.roomId, form.checkIn, outOf(x), reservations, bookings, null);
       if (c2) return alert("Room " + x.roomId + " is already booked for these dates" + (c2.r ? " (" + c2.r.name + ")" : ""));
     }
     let driverInfo = null;
@@ -8848,7 +8884,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       _resId: prefill?.id || null,
       _kioskId: kReq ? kReq.id : null,
       _kenc: kReq && Array.isArray(kReq.enc) && kReq.enc.length ? { ns: kReq.id, slots: kReq.enc } : null,
-      _extraRooms: extras.map(x => ({ roomId: x.roomId, roomTotal: Math.round(Number(x.rate) * n), adults: String(Math.max(1, parseInt(x.adults, 10) || 1)) }))
+      _extraRooms: extras.map(x => ({ roomId: x.roomId, checkOut: outOf(x), roomTotal: Math.round(Number(x.rate) * nOf(x)), adults: String(Math.max(1, parseInt(x.adults, 10) || 1)) }))
     });
     setDone(true);
     setTimeout(() => {
@@ -8917,7 +8953,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     style: {
       fontSize: 20
     }
-  }, kiosk ? "Welcome — please fill your details" : "Guest Check-In"), kReq && React.createElement("div", { "data-t": "ci-kiosk-note", style: { fontSize: 12.5, background: "#eef6ff", color: "#1e3a5f", borderRadius: 8, padding: "6px 10px", marginTop: 6 } }, "📲 Filled by the guest on the tablet. Check the details, choose the room and rate, then confirm.", askedRooms > 0 && _h("div", { "data-t": "ci-asked", style: { fontWeight: 700, marginTop: 3 } }, "🏨 Group booking: the guest asked for " + askedRooms + " rooms" + (isGroup ? " (" + (extras_.length + 1) + " selected)" : ""))), canBulk && /*#__PURE__*/React.createElement("div", { "data-t": "ci-mode-strip", style: { display: "flex", alignItems: "center", gap: 8, marginTop: 6, fontSize: 13 } },
+  }, kiosk ? "Welcome — please fill your details" : "Guest Check-In"), kReq && React.createElement("div", { "data-t": "ci-kiosk-note", style: { fontSize: 12.5, background: "#eef6ff", color: "#1e3a5f", borderRadius: 8, padding: "6px 10px", marginTop: 6 } }, "📲 Filled by the guest on the tablet. Check the details, choose the room and rate, then confirm.", askedRooms > 0 && _h("div", { "data-t": "ci-asked", style: { fontWeight: 700, marginTop: 3 } }, "🏨 Group booking: the guest asked for " + askedRooms + " rooms" + (isGroup ? " (" + (extras_.length + (form.roomId ? 1 : 0)) + " selected)" : ""))), canBulk && /*#__PURE__*/React.createElement("div", { "data-t": "ci-mode-strip", style: { display: "flex", alignItems: "center", gap: 8, marginTop: 6, fontSize: 13 } },
     /*#__PURE__*/React.createElement("span", { style: { background: isGroup ? "#dbeafe" : "#f1ebde", color: "var(--navy)", fontWeight: 700, borderRadius: 20, padding: "3px 10px" } }, isGroup ? "🏨 Group booking" : "🛏️ Single booking"),
     /*#__PURE__*/React.createElement("button", { type: "button", "data-t": "ci-mode-change", onClick: () => pickMode(isGroup ? "single" : "group"), style: { background: "none", border: "none", color: "var(--navy)", textDecoration: "underline", cursor: "pointer", fontSize: 12.5, padding: 4 } }, isGroup ? "Switch to single" : "Switch to group"))), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -8944,7 +8980,19 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       flexDirection: "column",
       gap: 10
     }
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  }, isGroup ? _h("div", { "data-t": "bulk-rooms" },
+    _h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 2 } }, "SELECT ROOMS *"),
+    _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginBottom: 8 } }, "Tick every room this guest is taking. All go under one booking ID."),
+    empty.length < 2 ? _h("div", { style: { fontSize: 12, color: "#b91c1c", marginBottom: 6 } }, "A group booking needs at least two empty rooms.") : null,
+    _h("div", { "data-t": "bulk-pick", role: "group", "aria-label": "Select rooms", style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(96px,1fr))", gap: 6 } },
+      empty.map(r => { const on = r.id === form.roomId || extras_.some(x => x.roomId === r.id);
+        return _h("label", { key: r.id, "data-t": "bulk-pick-" + r.id, style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 8px", borderRadius: 10, cursor: "pointer", border: "1.5px solid " + (on ? "var(--navy)" : "var(--border)"), background: on ? "#dbeafe" : "#fff" } },
+          _h("input", { type: "checkbox", checked: on, onChange: () => toggleRoom(r), style: { width: 18, height: 18, flex: "0 0 auto" } }),
+          _h("span", { style: { lineHeight: 1.15 } }, _h("b", { style: { fontSize: 13, color: "var(--navy)" } }, r.id), _h("br"), _h("span", { style: { fontSize: 10.5, color: "var(--muted)" } }, r.type + " · ₹" + r.rate))); })),
+    _h("div", { style: { display: "flex", gap: 8, alignItems: "center", marginTop: 8 } },
+      _h("button", { type: "button", className: "btn-s", "data-t": "bulk-all", onClick: allRooms, style: { minHeight: 34, fontSize: 12 } }, "Select all"),
+      form.roomId && _h("button", { type: "button", className: "btn-s", "data-t": "bulk-none", onClick: () => { setExtraRooms([]); fld("roomId", ""); }, style: { minHeight: 34, fontSize: 12 } }, "Clear"),
+      _h("b", { "data-t": "bulk-count", style: { fontSize: 12.5, color: "var(--navy)", marginLeft: "auto" } }, (extras_.length + (form.roomId ? 1 : 0)) + " selected"))) : /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -8960,7 +9008,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
   }, "-- Choose Available Room --"), empty.map(r => /*#__PURE__*/React.createElement("option", {
     key: r.id,
     value: r.id
-  }, "Room ", r.id, " – ", r.type, " · ₹", r.rate, "/night")))), sel && /*#__PURE__*/React.createElement("div", {
+  }, "Room ", r.id, " – ", r.type, " · ₹", r.rate, "/night")))), !isGroup && sel && /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       justifyContent: "space-between",
@@ -8974,7 +9022,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       fontWeight: 700,
       color: "var(--gold2)"
     }
-  }, "₹", sel.rate, "/night")), sel && /*#__PURE__*/React.createElement("div", {
+  }, "₹", sel.rate, "/night")), sel && !(isGroup && rateMode === "diff") && /*#__PURE__*/React.createElement("div", {
     style: {
       background: "#fffbeb",
       border: "1px solid #fde68a",
@@ -8988,7 +9036,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     checked: useCustomRate,
     onChange: e => { setUseCustomRate(e.target.checked); if (!e.target.checked) setCustomRate(""); },
     style: { width: 16, height: 16 }
-  }), "💰 Use a different rate for this booking (season/negotiated)"), useCustomRate && /*#__PURE__*/React.createElement("div", {
+  }), isGroup ? "💰 Use a different rate for all rooms (now " + fmtMoney(sel.rate) + ", Room " + sel.id + "'s rate)" : "💰 Use a different rate for this booking (season/negotiated)"), useCustomRate && /*#__PURE__*/React.createElement("div", {
     style: { marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }
   }, /*#__PURE__*/React.createElement("input", {
     type: "number",
@@ -9026,13 +9074,13 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       display: "block",
       marginBottom: 5
     }
-  }, "CHECK-OUT (Expected)"), /*#__PURE__*/React.createElement("input", {
-    type: "date",
+  }, isGroup && outMode === "diff" ? "CHECK-OUT (Room " + form.roomId + ")" : "CHECK-OUT (Expected)"), /*#__PURE__*/React.createElement("input", {
+    type: "date", "data-t": "ci-out",
     value: form.checkOut,
     onChange: e => fld("checkOut", e.target.value)
   }), /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 11, color: "var(--muted)", marginTop: 6 }
-  }, "\u23F1\uFE0F Actual time recorded at checkout"))), n > 0 && /*#__PURE__*/React.createElement("div", {
+  }, "\u23F1\uFE0F Actual time recorded at checkout"))), !isGroup && n > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       justifyContent: "space-between",
@@ -9046,45 +9094,36 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     style: {
       color: "var(--gold2)"
     }
-  }, "Room: ", fmtMoney(rt))), isGroup && sel && _h("div", { "data-t": "bulk-rooms", style: { background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: 10, padding: 12 } },
-    _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--navy)" } }, "🏨 MORE ROOMS FOR THIS GUEST (same booking ID)"),
-    _h("div", { style: { fontSize: 11.5, color: "var(--muted)", margin: "2px 0 8px" } }, "Tick every extra room this guest is taking. Room " + form.roomId + " above is the main room."),
+  }, "Room: ", fmtMoney(rt))), isGroup && extras_.length > 0 && _h("div", { "data-t": "bulk-setup", style: { background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: 10, padding: 12 } },
     (() => {
-      const avail = empty.filter(r => r.id !== form.roomId);
-      if (!avail.length) return _h("div", { style: { fontSize: 12, color: "#b91c1c" } }, "No other empty room is available.");
-      const ticked = new Set(extras_.map(x => x.roomId));
-      const toggle = r => setExtraRooms(ticked.has(r.id) ? extraRooms.filter(x => x.roomId !== r.id) : [...extraRooms.filter(x => x.roomId !== form.roomId), { roomId: r.id, rate: String(r.rate || ""), adults: "1" }]);
-      return _h("div", { "data-t": "bulk-pick", role: "group", "aria-label": "Select rooms", style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(96px,1fr))", gap: 6 } },
-        avail.map(r => _h("label", { key: r.id, "data-t": "bulk-pick-" + r.id, style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 8px", borderRadius: 10, cursor: "pointer", border: "1.5px solid " + (ticked.has(r.id) ? "var(--navy)" : "var(--border)"), background: ticked.has(r.id) ? "#dbeafe" : "#fff" } },
-          _h("input", { type: "checkbox", checked: ticked.has(r.id), onChange: () => toggle(r), style: { width: 18, height: 18, flex: "0 0 auto" } }),
-          _h("span", { style: { lineHeight: 1.15 } }, _h("b", { style: { fontSize: 13, color: "var(--navy)" } }, r.id), _h("br"), _h("span", { style: { fontSize: 10.5, color: "var(--muted)" } }, r.type + " · ₹" + r.rate)))));
+      const seg = (t, title, val, set, opts) => _h("div", { style: { marginBottom: 10 } },
+        _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--navy)", marginBottom: 6 } }, title),
+        _h("div", { "data-t": t, role: "radiogroup", "aria-label": title, style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 } }, opts.map(([v, l, d, id]) => _h("button", {
+          key: v, type: "button", role: "radio", "aria-checked": val === v, "data-t": id, onClick: () => set(v),
+          style: { padding: "8px 8px", borderRadius: 10, cursor: "pointer", textAlign: "left", border: "1.5px solid " + (val === v ? "var(--navy)" : "var(--border)"), background: val === v ? "#dbeafe" : "#fff" }
+        }, _h("div", { style: { fontSize: 12.5, fontWeight: 700, color: "var(--navy)" } }, (val === v ? "● " : "○ ") + l), _h("div", { style: { fontSize: 10.5, color: "var(--muted)" } }, d)))));
+      const rows = [{ roomId: form.roomId, main: true }, ...extras_];
+      const setX = (id, patch) => setExtraRooms(extras_.map(y => y.roomId === id ? { ...y, ...patch } : y));
+      const cap = (l, el, w) => _h("label", { style: { fontSize: 10.5, color: "var(--muted)", fontWeight: 700, display: "block", flex: w, minWidth: 0 } }, l, _h("div", { style: { marginTop: 3 } }, el));
+      const nights = rows.reduce((t, x) => t + (x.main ? n : nOf(x)), 0);
+      return _h(React.Fragment, null,
+        seg("bulk-outmode", "📅 Check-out date", outMode, v => { if (v === "diff") setExtraRooms(extras_.map(x => ({ ...x, checkOut: form.checkOut }))); setOutMode(v); }, [["same", "Same for all rooms", "All leave on " + (form.checkOut ? fmtDate(form.checkOut) : "the date above"), "bulk-out-same"], ["diff", "Different per room", "Set a date for each room below", "bulk-out-diff"]]),
+        seg("bulk-ratemode", "💰 Room rate", rateMode, setRateMode, [["same", "Same rate for all rooms", "Every room at " + fmtMoney(effectiveRate) + "/night", "bulk-rate-same"], ["diff", "Different rate per room", "Enter a rate for each room below", "bulk-rate-diff"]]),
+        rows.map(x => {
+          const r = rooms.find(z => z.id === x.roomId) || {}, nn = x.main ? n : nOf(x), rate = x.main ? effectiveRate : Number(rateOfExtra(x)) || 0;
+          return _h("div", { key: x.roomId, "data-t": "bulk-row", "data-room": x.roomId, style: { background: "#fff", border: "1px solid #dbeafe", borderRadius: 10, padding: "9px 10px", marginBottom: 6 } },
+            _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, marginBottom: 6 } }, _h("span", null, _h("b", { style: { color: "var(--navy)" } }, "Room " + x.roomId), " · " + (r.type || "")),
+              _h("span", { style: { color: "var(--muted)", fontSize: 12, whiteSpace: "nowrap" } }, nn + "N × " + fmtMoney(rate) + " = ", _h("b", { style: { color: "var(--gold2)" } }, fmtMoney(Math.round(rate * nn))))),
+            _h("div", { style: { display: "flex", gap: 8 } },
+              outMode === "diff" && cap("CHECK-OUT", _h("input", { "aria-label": "Check-out date for room " + x.roomId, "data-t": "bulk-out", type: "date", style: { padding: "11px 8px" }, min: form.checkIn, value: x.main ? form.checkOut : outOf(x), onChange: e => x.main ? fld("checkOut", e.target.value) : setX(x.roomId, { checkOut: e.target.value }) }), "2.1 1 0"),
+              rateMode === "diff" && cap("RATE (₹)", _h("input", { "aria-label": "Rate per night for room " + x.roomId, "data-t": "bulk-rate", style: { padding: "11px 6px", MozAppearance: "textfield" }, type: "number", min: 0, inputMode: "numeric", placeholder: "₹/night", value: x.main ? (useCustomRate ? customRate : String(r.rate || "")) : x.rate, onChange: e => { if (x.main) { setUseCustomRate(true); setCustomRate(e.target.value); } else setX(x.roomId, { rate: e.target.value }); } }), "1.2 1 0"),
+              cap("ADULTS", x.main ? _h("select", { "aria-label": "Adults in room " + x.roomId, style: { padding: "11px 4px" }, value: form.adults, onChange: e => fld("adults", e.target.value) }, [1, 2, 3, 4].map(k => _h("option", { key: k }, k))) : _h("input", { "aria-label": "Adults in room " + x.roomId, "data-t": "bulk-adults", style: { padding: "11px 8px" }, type: "number", min: 1, value: x.adults, onChange: e => setX(x.roomId, { adults: e.target.value }) }), ".85 1 0")));
+        }),
+        _h("div", { "data-t": "bulk-total", style: { display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, marginTop: 8, color: "var(--navy)" } },
+          _h("span", null, rows.length + " rooms · " + (outMode === "diff" ? nights + " room-nights" : n + " night" + (n > 1 ? "s" : ""))),
+          _h("span", null, "Total room rent: " + fmtMoney(rt + extras_.reduce((t, x) => t + Math.round((Number(rateOfExtra(x)) || 0) * nOf(x)), 0)))));
     })(),
-    extras_.length > 0 && _h("div", { style: { display: "flex", gap: 8, alignItems: "center", marginTop: 6 } },
-      _h("button", { type: "button", className: "btn-s", "data-t": "bulk-all", onClick: () => setExtraRooms(empty.filter(r => r.id !== form.roomId).map(r => extraRooms.find(x => x.roomId === r.id) || { roomId: r.id, rate: String(r.rate || ""), adults: "1" })), style: { minHeight: 34, fontSize: 12 } }, "Select all"),
-      _h("button", { type: "button", className: "btn-s", "data-t": "bulk-none", onClick: () => setExtraRooms([]), style: { minHeight: 34, fontSize: 12 } }, "Clear")),
-    extras_.length > 0 && _h("div", { style: { marginTop: 10 } },
-      _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--navy)", marginBottom: 6 } }, "💰 Room rate for the selected rooms"),
-      _h("div", { "data-t": "bulk-ratemode", role: "radiogroup", "aria-label": "Room rate", style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 } },
-        [["same", "Same rate for all rooms", "Every room at " + fmtMoney(effectiveRate) + "/night, like the main room"], ["diff", "Different rate per room", "Enter a rate for each room below"]].map(([v, l, d]) => _h("button", {
-          key: v, type: "button", role: "radio", "aria-checked": rateMode === v, "data-t": "bulk-rate-" + v, onClick: () => setRateMode(v),
-          style: { padding: "8px 8px", borderRadius: 10, cursor: "pointer", textAlign: "left", border: "1.5px solid " + (rateMode === v ? "var(--navy)" : "var(--border)"), background: rateMode === v ? "#dbeafe" : "#fff" }
-        }, _h("div", { style: { fontSize: 12.5, fontWeight: 700, color: "var(--navy)" } }, (rateMode === v ? "● " : "○ ") + l), _h("div", { style: { fontSize: 10.5, color: "var(--muted)" } }, d)))),
-      rateMode === "same" && _h("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 6 } }, "To change this rate, change the main room's rate above."),
-      _h("div", { style: { marginTop: 8 } },
-        _h("div", { style: { display: "grid", gridTemplateColumns: rateMode === "diff" ? "1.2fr 1fr .8fr" : "1.6fr .8fr", gap: 6, fontSize: 10.5, color: "var(--muted)", fontWeight: 700, marginBottom: 4 } },
-          _h("span", null, "ROOM"), rateMode === "diff" && _h("span", null, "RATE / NIGHT (₹)"), _h("span", null, "ADULTS")),
-        extras_.map(x => {
-          const r = rooms.find(z => z.id === x.roomId) || {};
-          const setX = patch => setExtraRooms(extraRooms.map(y => y.roomId === x.roomId ? { ...y, ...patch } : y));
-          return _h("div", { key: x.roomId, "data-t": "bulk-row", style: { display: "grid", gridTemplateColumns: rateMode === "diff" ? "1.2fr 1fr .8fr" : "1.6fr .8fr", gap: 6, marginBottom: 6, alignItems: "center" } },
-            _h("div", { style: { fontSize: 13 } }, _h("b", { style: { color: "var(--navy)" } }, x.roomId), " · ", r.type || "", rateMode === "same" ? _h("span", { style: { color: "var(--muted)", fontSize: 11.5 } }, " · " + fmtMoney(effectiveRate)) : null),
-            rateMode === "diff" && _h("input", { "aria-label": "Rate per night for room " + x.roomId, "data-t": "bulk-rate", type: "number", min: 0, inputMode: "numeric", placeholder: "₹/night", value: x.rate, onChange: e => setX({ rate: e.target.value }) }),
-            _h("input", { "aria-label": "Adults in room " + x.roomId, "data-t": "bulk-adults", type: "number", min: 1, value: x.adults, onChange: e => setX({ adults: e.target.value }) }));
-        }))),
-    extras_.length > 0 && n > 0 && _h("div", { "data-t": "bulk-total", style: { display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, marginTop: 8, color: "var(--navy)" } },
-      _h("span", null, (extras_.length + 1) + " rooms · " + n + " night" + (n > 1 ? "s" : "")),
-      _h("span", null, "Total room rent: " + fmtMoney(rt + extras_.reduce((t, x) => t + Math.round((Number(rateOfExtra(x)) || 0) * n), 0)))),
-    _h("div", { style: { fontSize: 10.5, color: "var(--muted)", marginTop: 6 } }, "ID photos are saved once, with the main room. At checkout you can make one combined bill or a separate bill per room.")))), !kiosk && _h("div", { className: "card", "data-t": "advance-card", style: { padding: "14px 16px" } },
+    _h("div", { style: { fontSize: 10.5, color: "var(--muted)", marginTop: 6 } }, "ID photos are saved once, with Room " + form.roomId + ". At checkout you can make one combined bill or a separate bill per room.")))), !kiosk && _h("div", { className: "card", "data-t": "advance-card", style: { padding: "14px 16px" } },
     _h("div", { className: "st" }, "💵 ADVANCE / DEPOSIT"),
     preAdv > 0 ? _h("div", { style: { fontSize: 12.5, background: "#dcfce7", color: "#166534", borderRadius: 8, padding: "8px 10px", marginBottom: 8, fontWeight: 600 } }, "Advance received at booking: ₹" + preAdv.toLocaleString("en-IN") + " — will be adjusted in the final bill") : null,
     _h("input", { type: "number", inputMode: "numeric", "data-t": "ci-adv", value: advAmt, onChange: e => setAdvAmt(e.target.value), placeholder: preAdv > 0 ? "Additional advance received now? (optional)" : "Advance amount ₹ (optional)" }),
@@ -11055,7 +11094,7 @@ function BookingModal({
   const [tabSigned, setTabSigned] = useState(false);
   useEffect(() => {
     if (!showPayMode || !b) return;
-    Kiosk.read(Kiosk.IDX, []).then(l => { const e = (Array.isArray(l) ? l : []).find(x => x.bid === b.id); setTabSigned(!!(e && (e.out || e.outPending))); }).catch(() => {});
+    Kiosk.read(Kiosk.IDX, []).then(l => { const e = (Array.isArray(l) ? l : []).find(x => x.bid === b.id); setTabSigned(!!(e && (e.out || e.outPending))); if (e && e.outAll && canCombine) setBillScope("all"); }).catch(() => {});
   }, [showPayMode]);
   const [payMode, setPayMode] = useState("Cash");
   const [showExtend, setShowExtend] = useState(false);
@@ -11114,28 +11153,24 @@ function BookingModal({
     style: {
       position: "fixed",
       inset: 0,
-      background: "rgba(0,0,0,.5)",
-      zIndex: 50,
+      background: "var(--cream)",
+      zIndex: 70, // above the PC side menu (60/61), below its own pop-ups (80+)
       display: "flex",
-      alignItems: "flex-end"
+      alignItems: "stretch"
     },
-    onClick: onClose
+    "data-t": "bm-full", role: "dialog", "aria-label": "Room " + b.roomId + " bill"
   }, /*#__PURE__*/React.createElement("div", {
-    className: "card su",
-    style: {
+    style: { // v5.48.7: the room bill opens on the full screen
       width: "100%",
-      borderRadius: "20px 20px 0 0",
-      maxHeight: "90vh",
+      height: "100%",
       display: "flex",
       flexDirection: "column",
       overflow: "hidden"
-    },
-    onClick: e => e.stopPropagation()
+    }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      padding: "16px 16px 12px",
-      background: "var(--navy)",
-      borderRadius: "20px 20px 0 0"
+      padding: "calc(14px + env(safe-area-inset-top, 0px)) 16px 12px",
+      background: "var(--navy)", flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -11162,7 +11197,7 @@ function BookingModal({
       marginTop: 2
     }
   }, room?.type, " · ", n, " Night", n > 1 ? "s" : "", " · ", b.id)), /*#__PURE__*/React.createElement("button", {
-    onClick: onClose,
+    onClick: onClose, "aria-label": "Close", "data-t": "bm-close",
     style: {
       background: "rgba(255,255,255,.15)",
       border: "none",
@@ -11174,16 +11209,10 @@ function BookingModal({
     }
   }, "✕"))), /*#__PURE__*/React.createElement("div", {
     className: "scrollable hs",
+    style: { flex: 1, minHeight: 0, padding: "14px 16px calc(24px + env(safe-area-inset-bottom, 0px))" }
+  }, /*#__PURE__*/React.createElement("div", { className: "ab-bm" }, /*#__PURE__*/React.createElement("div", { className: "ab-bm-col" }, /*#__PURE__*/React.createElement("div", {
     style: {
-      flex: 1,
-      padding: "14px 16px",
-      display: "flex",
-      flexDirection: "column",
-      gap: 12
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: "var(--cream)",
+      background: "#fff", border: "1px solid var(--border)",
       borderRadius: 12,
       padding: "12px 14px"
     }
@@ -11211,7 +11240,7 @@ function BookingModal({
     }
   }, v)) : null)), /*#__PURE__*/React.createElement("div", {
     style: {
-      background: "var(--cream)",
+      background: "#fff", border: "1px solid var(--border)",
       borderRadius: 12,
       padding: "12px 14px"
     }
@@ -11280,7 +11309,7 @@ function BookingModal({
       color: "var(--navy)",
       marginTop: 6
     }
-  }, /*#__PURE__*/React.createElement("span", null, "TOTAL"), /*#__PURE__*/React.createElement("span", null, fmtMoney(grand))), advRows), isGroup && /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("span", null, "TOTAL"), /*#__PURE__*/React.createElement("span", null, fmtMoney(grand))), advRows)), /*#__PURE__*/React.createElement("div", { className: "ab-bm-col" }, isGroup && /*#__PURE__*/React.createElement("div", {
     "data-t": "group-banner", style: { background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: 12, padding: "10px 12px", fontSize: 12.5, color: "var(--navy)" }
   }, /*#__PURE__*/React.createElement("b", null, "👥 Group booking " + b.groupId), " · Rooms: ", grpAll.map(m => m.roomId + (m.status === "active" ? "" : " (checked out)")).join(", ")), showExtend && /*#__PURE__*/React.createElement("div", {
     style: {
@@ -11390,7 +11419,7 @@ function BookingModal({
       if (window.confirm(`Check out ${b.name}${all ? " — all " + grpActive.length + " rooms (" + grpActive.map(m => m.roomId).join(", ") + "), one combined bill" : ""}?\nTotal: ${fmtMoney(payGrand)} (incl. GST)` + (payAdv > 0 ? `\nAdvance: ${fmtMoney(payAdv)}\n${payAdv > payGrand ? "Refund due" : "Balance due"}: ${fmtMoney(Math.abs(payGrand - payAdv))}` : "") + `\nPayment: ${payMode}`)) { if (all) onGroupCheckOut(b.groupId, payMode, coSig); else onCheckOut(b.id, payMode, coSig); }
     },
     style: { flex: 1.5, padding: "10px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }
-  }, "✅ Confirm Check Out"))))))), showC && /*#__PURE__*/React.createElement(ChargesModal, {
+  }, "✅ Confirm Check Out"))))))))), showC && /*#__PURE__*/React.createElement(ChargesModal, {
     booking: b,
     user: user,
     canEditMenu: canEditMenu,
@@ -15155,8 +15184,9 @@ const Kiosk = {
     if (String(id).indexOf("out_") !== 0) { try { await WS.set(this.reqKey(id), { used: true, at: Date.now() }); } catch (e) {} }
     await this.txList(this.Q, q => q.filter(x => x.id !== id));
   },
-  async noteCheckout(b) {
-    await this.txList(this.Q, q => q.filter(x => x.id !== "out_" + b.id).concat([{ id: "out_" + b.id, kind: "out", at: Date.now(), name: b.name, room: b.roomId, bid: b.id }]));
+  async noteCheckout(b, list) {
+    const grp = Array.isArray(list) && list.length > 1, ids = grp ? list.map(x => "out_" + x.id) : ["out_" + b.id];
+    await this.txList(this.Q, q => q.filter(x => !ids.includes(x.id)).concat([{ id: "out_" + b.id, kind: "out", at: Date.now(), name: b.name, room: grp ? list.map(x => x.roomId).join(", ") : b.roomId, bid: b.id, ...(grp ? { grp: list.length } : {}) }]));
   },
   outKey: bid => "kyc_out_" + String(bid).replace(/[^A-Za-z0-9_-]/g, ""),
   async getKyc(bid) { const v = await this.read(this.kycKey(bid), null); return v && v.img ? v : null; },
@@ -15173,11 +15203,11 @@ const Kiosk = {
   async clearKyc(bid, by) { await WS.set(this.kycKey(bid), { bid, cleared: true, savedBy: by || "", at: Date.now() }); },
   // check-out info waiting for the Owner/Manager device: {sig, sigAt} from the
   // guest's signature and/or {outAt} from the staff check-out (merged)
-  async sendOut(b, sig, at, outAt) {
+  async sendOut(b, sig, at, outAt, grp) {
     const old = await this.getOut(b.id).catch(() => null);
     const m = { sig: sig || (old && old.sig) || null, sigAt: sig ? at : (old && old.sigAt) || null, outAt: outAt || (old && old.outAt) || null };
     await WS.set(this.outKey(b.id), { bid: b.id, ...m, at: m.outAt || m.sigAt || at, b: { id: b.id, name: b.name, mobile: b.mobile || "", roomId: b.roomId, adults: b.adults, children: b.children, aadhaar: b.aadhaar || "", docType: b.docType || "", address: b.address || "", createdAt: b.createdAt || "" } });
-    await this.index(l => { const i = l.findIndex(x => x.bid === b.id); if (i >= 0) l[i] = { ...l[i], outPending: true }; else l.push({ bid: b.id, name: b.name, room: b.roomId, in: new Date(b.createdAt || at).getTime(), out: null, v: 0, outPending: true }); return l; });
+    await this.index(l => { const i = l.findIndex(x => x.bid === b.id); if (i >= 0) l[i] = { ...l[i], outPending: true, ...(sig ? { outAll: !!grp } : {}) }; else l.push({ bid: b.id, name: b.name, room: b.roomId, in: new Date(b.createdAt || at).getTime(), out: null, v: 0, outPending: true, ...(grp ? { outAll: true } : {}) }); return l; });
   },
   async getOut(bid) { const v = await this.read(this.outKey(bid), null); return v && !v.cleared && (v.sig || v.outAt) ? v : null; },
   async clearOut(bid) { await WS.set(this.outKey(bid), { bid, cleared: true, at: Date.now() }); }
@@ -15648,15 +15678,21 @@ function KioskCheckout({ bookings, onDone }) {
     if (!hit) { setErr("We could not find this stay. Please check the room number and mobile digits, or ask the reception."); return; }
     setB(hit);
   };
+  // v5.48.7: group booking → sign for this room only, or for all its rooms
+  const mates = b && b.groupId ? (bookings || []).filter(x => x.status === "active" && x.groupId === b.groupId).sort((x, y) => String(x.roomId).localeCompare(String(y.roomId), undefined, { numeric: true })) : [];
+  const [scope, setScope] = useState(""); // "" (not chosen) | "one" | "all"
+  const grp = mates.length > 1, all = grp && scope === "all";
+  const billOf = x => { try { return calcBillGST(x, (CURRENT_ROOMS || []).find(r => r.id === x.roomId), CURRENT_ROOMS).grandTotal; } catch (e) { return 0; } };
   const submit = async () => {
     if (!sig) { alert("Please sign and tap Confirm Signature first."); return; }
     setBusy(true);
     try {
       const at = Date.now();
       // only the signature travels; the Owner/Manager device adds it to its own copy
-      await Kiosk.sendOut(b, await kioskShrink(sig, 600), at, null);
-      await Kiosk.noteCheckout(b);
-      AuditLog.add("KIOSK_CHECKOUT_SIGNED", b.id + " · Room " + b.roomId);
+      const small = await kioskShrink(sig, 600), list = all ? mates : [b];
+      for (const x of list) await Kiosk.sendOut(x, small, at, null, all);
+      await Kiosk.noteCheckout(b, list);
+      AuditLog.add("KIOSK_CHECKOUT_SIGNED", (all ? b.groupId : b.id) + " · Room " + list.map(x => x.roomId).join(", "));
       setDone(true);
     } catch (e) { alert("Could not save. Please ask the reception. (" + e.message + ")"); } finally { setBusy(false); }
   };
@@ -15665,23 +15701,33 @@ function KioskCheckout({ bookings, onDone }) {
   const wrap = (...kids) => _h("div", { "data-t": "kiosk-out", className: "scrollable hs", style: { height: "100%", overflowY: "auto", padding: "22px 16px calc(120px + env(safe-area-inset-bottom, 0px))", boxSizing: "border-box", maxWidth: 620, margin: "0 auto" } },
     _h("button", { className: "btn-s", onClick: onDone, style: { width: "auto", marginBottom: 14 } }, "‹ Start again"), ...kids);
   const field = { width: "100%", boxSizing: "border-box", padding: "14px 16px", borderRadius: 12, border: "1.5px solid var(--border)", fontSize: 20 };
-  if (done) return wrap(_h("div", { "data-t": "kiosk-out-done", style: { textAlign: "center", padding: "40px 10px" } }, _h("div", { style: { fontSize: 64 } }, "🙏"), _h("div", { style: { fontSize: 24, fontWeight: 800, color: "var(--green)" } }, "Thank you, " + b.name + "!"), _h("div", { style: { fontSize: 16, color: "var(--muted)", marginTop: 8 } }, "Please hand over the key and settle the bill at the reception. Have a safe journey.")));
+  if (done) return wrap(_h("div", { "data-t": "kiosk-out-done", style: { textAlign: "center", padding: "40px 10px" } }, _h("div", { style: { fontSize: 64 } }, "🙏"), _h("div", { style: { fontSize: 24, fontWeight: 800, color: "var(--green)" } }, "Thank you, " + b.name + "!"), _h("div", { style: { fontSize: 16, color: "var(--muted)", marginTop: 8 } }, (all ? "Please hand over the keys of all " + mates.length + " rooms" : "Please hand over the key") + " and settle the bill at the reception. Have a safe journey.")));
   if (!b) return wrap(
     _h("h2", { style: { fontSize: 24, color: "var(--navy)", margin: "0 0 14px" } }, "🧳 Check-out"),
+    hasFeature("bulk_booking") && _h("div", { "data-t": "kiosk-out-hint", style: { fontSize: 14, background: "#eef6ff", color: "#1e3a5f", borderRadius: 10, padding: "9px 12px", marginBottom: 14 } }, "🏨 Group booking? Enter any one of your rooms. You can then check out one room or all of them."),
     _h("label", { style: { display: "block", fontSize: 14, fontWeight: 700, color: "var(--muted)", marginBottom: 12 } }, "Room number", _h("input", { "data-t": "kiosk-room", value: room, onChange: e => setRoom(e.target.value), style: { ...field, marginTop: 6 } })),
     _h("label", { style: { display: "block", fontSize: 14, fontWeight: 700, color: "var(--muted)", marginBottom: 12 } }, "Last 4 digits of your mobile number", _h("input", { "data-t": "kiosk-ph4", inputMode: "numeric", maxLength: 4, value: ph4, onChange: e => setPh4(e.target.value), style: { ...field, marginTop: 6, letterSpacing: 6 } })),
     err && _h("div", { role: "alert", style: { color: "#b91c1c", fontSize: 14, marginBottom: 10 } }, err),
     _h("button", { className: "btn-p", "data-t": "kiosk-find", onClick: find, style: { width: "100%", fontSize: 18, padding: 16 } }, "Continue"));
-  const room_ = (CURRENT_ROOMS || []).find(r => r.id === b.roomId);
-  let G = null; try { G = calcBillGST(b, room_, CURRENT_ROOMS); } catch (e) {}
-  const adv = bkAdvance(b), total = G ? G.grandTotal : 0;
+  const pick = (v, icon, title, sub) => _h("button", { key: v, type: "button", "data-t": "kiosk-out-" + v, onClick: () => { setSig(null); setScope(v); }, style: { display: "flex", alignItems: "center", gap: 14, width: "100%", padding: "18px 16px", marginBottom: 12, borderRadius: 14, border: "1.5px solid var(--border)", background: "#fff", cursor: "pointer", textAlign: "left" } },
+    _h("span", { style: { fontSize: 34 }, "aria-hidden": "true" }, icon), _h("span", null, _h("div", { style: { fontSize: 18, fontWeight: 700, color: "var(--navy)" } }, title), _h("div", { style: { fontSize: 14, color: "var(--muted)", marginTop: 3 } }, sub)));
+  if (grp && !scope) return wrap(
+    _h("h2", { style: { fontSize: 22, color: "var(--navy)", margin: "0 0 4px" } }, "Namaste, " + b.name),
+    _h("div", { style: { fontSize: 15, color: "var(--muted)", marginBottom: 14 } }, "Which rooms are you checking out?"),
+    pick("one", "🛏️", "Only Room " + b.roomId, "Bill " + fmtMoney(billOf(b)) + " · the other rooms stay checked in"),
+    pick("all", "🏨", "All " + mates.length + " rooms", "Rooms " + mates.map(x => x.roomId).join(", ") + " · one combined bill " + fmtMoney(mates.reduce((t, x) => t + billOf(x), 0))));
+  const list = all ? mates : [b];
+  const total = list.reduce((t, x) => t + billOf(x), 0), adv = list.reduce((t, x) => t + bkAdvance(x), 0);
+  const line = (l, v, st) => _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 10, ...st } }, _h("span", null, l), _h("span", null, v));
   return wrap(
     _h("h2", { style: { fontSize: 22, color: "var(--navy)", margin: "0 0 10px" } }, "Namaste, " + b.name),
+    grp && _h("div", { style: { marginBottom: 10, fontSize: 14 } }, _h("b", { style: { background: "#dbeafe", color: "var(--navy)", borderRadius: 20, padding: "4px 12px" } }, all ? "🏨 All " + mates.length + " rooms" : "🛏️ Only Room " + b.roomId),
+      _h("button", { type: "button", "data-t": "kiosk-out-change", onClick: () => { setSig(null); setScope(""); }, style: { background: "none", border: "none", color: "var(--navy)", textDecoration: "underline", cursor: "pointer", fontSize: 14, padding: 8 } }, "Change")),
     _h("div", { className: "card", "data-t": "kiosk-bill", style: { padding: 16, marginBottom: 12, fontSize: 16, lineHeight: 1.8 } },
-      _h("div", null, "Room " + b.roomId + " · since " + fmtDate(b.checkIn)),
-      G && _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Bill total"), _h("b", null, fmtMoney(total))),
-      adv > 0 && _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Advance paid"), _h("span", null, fmtMoney(adv))),
-      G && _h("div", { style: { display: "flex", justifyContent: "space-between", fontWeight: 800, color: "var(--navy)", fontSize: 18 } }, _h("span", null, "To pay at reception"), _h("span", null, fmtMoney(Math.max(0, total - adv)))),
+      all ? list.map(x => _h("div", { key: x.id }, line("Room " + x.roomId + " · since " + fmtDate(x.checkIn), fmtMoney(billOf(x))))) : _h("div", null, "Room " + b.roomId + " · since " + fmtDate(b.checkIn)),
+      line("Bill total", _h("b", null, fmtMoney(total)), all ? { borderTop: "1px solid var(--border)", marginTop: 6, paddingTop: 6 } : null),
+      adv > 0 && line("Advance paid", fmtMoney(adv)),
+      line(adv > total ? "Refund at reception" : "To pay at reception", fmtMoney(Math.abs(total - adv)), { fontWeight: 800, color: "var(--navy)", fontSize: 18 }),
       _h("div", { style: { fontSize: 12.5, color: "var(--muted)" } }, "The final bill is made at the reception.")),
     _h(SignaturePad, { onSign: setSig }),
     _h("button", { className: "btn-n", "data-t": "kiosk-out-submit", disabled: busy, onClick: submit, style: { marginTop: 8, fontSize: 18, padding: 16, opacity: sig ? 1 : 0.6 } }, busy ? "Saving…" : "✅ Confirm check-out signature"));
@@ -15708,7 +15754,7 @@ function KioskQueueBar({ onStart }) {
   return _h("div", { "data-t": "kiosk-queue", style: { margin: "10px 14px", padding: "10px 12px", borderRadius: 12, background: "#eef6ff", border: "1.5px solid #bfdbfe", flexShrink: 0, maxHeight: "34%", overflowY: "auto" } },
     _h("div", { style: { fontWeight: 700, color: "var(--navy)", fontSize: 13.5, marginBottom: 6 } }, "📲 From the reception tablet"),
     q.slice().sort((a, b) => a.at - b.at).map(it => _h("div", { key: it.id, "data-t": "kiosk-q-" + it.kind, style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "6px 0", borderTop: "1px solid #dbeafe", fontSize: 13 } },
-      it.kind === "in" ? _h("span", null, _h("b", null, it.name), it.rooms ? _h("b", { "data-t": "kiosk-q-group", style: { color: "#1d4ed8" } }, " · 🏨 Group, " + it.rooms + " rooms") : null, " · " + it.mobile + " · " + (it.adults || 1) + " adult(s) · " + roTimeAgo(it.at)) : _h("span", null, "🧳 ", _h("b", null, it.name), " (Room " + it.room + ") signed check-out · collect payment · " + roTimeAgo(it.at)),
+      it.kind === "in" ? _h("span", null, _h("b", null, it.name), it.rooms ? _h("b", { "data-t": "kiosk-q-group", style: { color: "#1d4ed8" } }, " · 🏨 Group, " + it.rooms + " rooms") : null, " · " + it.mobile + " · " + (it.adults || 1) + " adult(s) · " + roTimeAgo(it.at)) : _h("span", null, "🧳 ", _h("b", null, it.name), (it.grp ? " (Group, Rooms " : " (Room ") + it.room + ") signed check-out · collect payment · " + roTimeAgo(it.at)),
       it.kind === "in" ? _h("button", { className: "btn-p", "data-t": "kiosk-q-start", disabled: busy === it.id, onClick: () => start(it), style: { width: "auto", padding: "6px 12px", fontSize: 12.5 } }, busy === it.id ? "…" : it.rooms ? "Assign rooms" : "Assign room")
         : _h("button", { className: "btn-s", "data-t": "kiosk-q-ok", onClick: () => Kiosk.finish(it.id).then(load), style: { width: "auto", padding: "6px 12px", fontSize: 12.5 } }, "OK"))));
 }
@@ -19245,7 +19291,7 @@ function App() {
       extras.forEach(x => {
         members.push({
           ...clean, id: id + "-" + String(x.roomId).replace(/[^A-Za-z0-9]/g, ""), status: "active", charges: [], createdAt: nb.createdAt,
-          roomId: x.roomId, roomTotal: Number(x.roomTotal) || 0, adults: x.adults || "1", children: "0",
+          roomId: x.roomId, checkOut: x.checkOut || clean.checkOut, roomTotal: Number(x.roomTotal) || 0, adults: x.adults || "1", children: "0",
           family: [], advances: [], advance: 0, groupId: id, groupRooms
         });
       });
