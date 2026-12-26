@@ -1620,7 +1620,7 @@ const StorageGuard = {
     // 3. local copies of cloud documents: archived months and earlier days'
     //    restaurant bills (both re-fetched from the cloud when opened).
     const todayBills = "ab_rbills_" + localDateStr().replace(/-/g, "_");
-    ks.filter(k => /^ab_bookings_archive_/.test(k) || (/^ab_rbills_/.test(k) && k !== todayBills)).forEach(rm);
+    ks.filter(k => /^ab_bookings_archive_/.test(k) || (/^ab_rbills_/.test(k) && k !== todayBills) || /^ab_cashday_/.test(k)).forEach(rm);
     if (freed > 0) return true;
     // 4. last resort — same rule the app already applies when saving
     //    bookings: photos of guests who checked out more than 3 days ago
@@ -2866,76 +2866,90 @@ function billThermalHead() {
   return { name: P.hotelName || HOTEL.name || "", addr: String(P.hotelAddr || "").replace(/\n/g, ", "), gstin: P.hotelGstin || "", phone: P.hotelPhone || "" };
 }
 function rsAmt(v) { const n = Math.round((Number(v) || 0) * 100) / 100; return "Rs " + n; }
+// v5.49.2: one restaurant-bill layout (Item | Qty | Rate | Amount, big TOTAL,
+// Scan & Pay QR) for the thermal slip, the normal print, the screen and the PDF.
+// The ROOM bill has its own functions (roomSlipRows / buildInvoiceHTML).
+const rs2 = v => (Math.round((Number(v) || 0) * 100) / 100).toFixed(2);
+const UPI_RE = /^[A-Za-z0-9._-]{2,}@[A-Za-z][A-Za-z0-9.]{1,}$/;
+function loadQrLib() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  return new Promise((res, rej) => { const x = document.createElement("script"); x.src = "/qrcode.js"; x.onload = () => res(window.qrcode); x.onerror = () => rej(new Error("Could not load the QR maker")); document.head.appendChild(x); });
+}
+// UPI QR only where money is still to come by UPI: an unpaid preview, or a bill
+// marked UPI. A bill already paid in cash / card must not ask to pay again.
+function billUpi(bill) {
+  const pa = String((CURRENT_PROFILE && CURRENT_PROFILE.hotelUpi) || "").trim();
+  if (!UPI_RE.test(pa) || !(Number(bill.total) > 0) || !(bill.preview || bill.payMode === "UPI")) return null;
+  const q = encodeURIComponent, name = (CURRENT_PROFILE.hotelName || "Hotel").slice(0, 40);
+  return { pa, uri: "upi://pay?pa=" + pa + "&pn=" + q(name) + "&am=" + rs2(bill.total) + "&cu=INR" + (bill.preview ? "" : "&tn=" + q("Bill " + bill.id)) };
+}
+function billQr(uri) { try { const q = window.qrcode(0, "M"); q.addData(uri); q.make(); return q; } catch (e) { return null; } }
+function restBillModel(bill) {
+  const H = billThermalHead(), pct = ((Number(bill.rate) || 0) * 100 / 2).toFixed(1), n = v => Number(v) || 0;
+  const head = [[H.addr], [H.gstin && "GSTIN: " + H.gstin], [H.phone && "Ph: " + H.phone]].map(x => x[0]).filter(Boolean);
+  const meta = [];
+  if (!bill.preview) meta.push({ t: "Bill No: " + (bill.id || "") });
+  meta.push({ t: [fmtDate(bill.date), fmtTime(bill.time)].filter(Boolean).join(" ") });
+  if (bill.table) meta.push({ t: "Table " + bill.table, b: 1 });
+  if (bill.cust || bill.phone) meta.push({ t: [bill.cust, bill.phone].filter(Boolean).join(" ") });
+  const sums = [];
+  if (n(bill.discount) > 0) { sums.push(["Items total", rs2(bill.gross)]); sums.push(["Discount" + (bill.discLabel ? " (" + bill.discLabel + ")" : ""), "-" + rs2(bill.discount), 1]); }
+  sums.push([bill.inclusive ? "Subtotal (before GST)" : "Subtotal", rs2(bill.taxable)]);
+  sums.push(["CGST (" + pct + "%)", rs2(bill.cgst)]); sums.push(["SGST (" + pct + "%)", rs2(bill.sgst)]);
+  const off = Math.round((n(bill.total) - n(bill.taxable) - n(bill.cgst) - n(bill.sgst)) * 100) / 100;
+  if (off !== 0) sums.push(["Round off", rs2(off)]);
+  return { name: H.name, head, title: bill.preview ? "BILL (NOT PAID YET)" : "TAX INVOICE", meta, items: (bill.items || []).map(i => ({ name: i.name, qty: String(i.qty), rate: rs2(i.price), amt: rs2(n(i.price) * n(i.qty)) })), sums, total: rs2(bill.total), paid: !bill.preview && bill.payMode ? bill.payMode : "", upi: billUpi(bill),
+    note: bill.inclusive ? "Rates include GST" : "" };
+}
 function billEscPos(bill, widthMm) {
-  const cols = widthMm === 58 ? 32 : 48;
-  const H = billThermalHead();
-  const bytes = [];
+  const w58 = widthMm === 58, cols = w58 ? 32 : 48, W = w58 ? [11, 4, 8, 9] : [22, 5, 10, 11];
+  const M = restBillModel(bill), bytes = [], A = escposAscii;
   const push = (...b) => b.forEach(x => bytes.push(x & 0xff));
-  const text = s => { const t = escposAscii(s); for (let i = 0; i < t.length; i++) bytes.push(t.charCodeAt(i)); };
-  const line = s => { text(s); push(0x0a); };
-  const pad = (a, b) => { a = escposAscii(a); b = escposAscii(b); const sp = Math.max(1, cols - a.length - b.length); return a + " ".repeat(sp) + b; };
-  const wrap = (s, w) => escposWrap(escposAscii(s), w || cols);
-  const pct = ((Number(bill.rate) || 0) * 100 / 2).toFixed(1);
-  push(0x1b, 0x40);
-  push(0x1b, 0x61, 0x01);
-  push(0x1b, 0x45, 0x01); push(0x1d, 0x21, 0x01);
-  wrap(H.name, cols).forEach(line);
-  push(0x1d, 0x21, 0x00); push(0x1b, 0x45, 0x00);
-  if (H.addr) wrap(H.addr).forEach(line);
-  if (H.gstin) line("GSTIN: " + H.gstin);
-  if (H.phone) line("Ph: " + H.phone);
-  line("-".repeat(cols));
-  push(0x1b, 0x45, 0x01); line(bill.preview ? "BILL (NOT PAID YET)" : "TAX INVOICE"); push(0x1b, 0x45, 0x00);
-  push(0x1b, 0x61, 0x00);
-  if (!bill.preview) line("Bill No: " + (bill.id || ""));
-  line(pad(fmtDate(bill.date) || "", fmtTime(bill.time) || ""));
-  if (bill.table) line("Table: " + bill.table);
-  if (bill.cust) wrap("Customer: " + bill.cust + (bill.phone ? " " + bill.phone : "")).forEach(line);
-  line("-".repeat(cols));
-  (bill.items || []).forEach(i => {
-    wrap(i.name).forEach(line);
-    line(pad("  " + i.qty + " x " + rsAmt(i.price), rsAmt((Number(i.price) || 0) * (Number(i.qty) || 0))));
-  });
-  line("-".repeat(cols));
-  if (bill.discount > 0) {
-    line(pad("Items total", rsAmt(bill.gross)));
-    line(pad("Discount" + (bill.discLabel ? " (" + bill.discLabel + ")" : ""), "- " + rsAmt(bill.discount)));
+  const line = t => { t = A(t); for (let i = 0; i < t.length; i++) bytes.push(t.charCodeAt(i)); push(0x0a); };
+  const wrap = t => escposWrap(A(t), cols).forEach(line);
+  const bold = on => push(0x1b, 0x45, on ? 1 : 0), align = v => push(0x1b, 0x61, v), tall = on => push(0x1d, 0x21, on ? 1 : 0);
+  const hr = c => line((c || "-").repeat(cols));
+  const pad = (l, v) => { l = A(l); v = A(v); const ls = escposWrap(l, cols - v.length - 1); ls.forEach((x, i) => line(i === ls.length - 1 ? x + " ".repeat(cols - x.length - v.length) + v : x)); };
+  // a number too wide for its column loses the paise rather than the alignment
+  const cell = (v, w) => { v = String(v); if (v.length >= w && /\.\d\d$/.test(v)) v = v.replace(/\.\d\d$/, ""); return v.padStart(w); };
+  const rs = v => (v[0] === "-" ? "-Rs." + v.slice(1) : "Rs." + v);
+  push(0x1b, 0x40); align(1); bold(1); wrap(M.name); bold(0); M.head.forEach(wrap); hr();
+  bold(1); line(M.title); bold(0); M.meta.forEach(m => { if (m.b) bold(1); wrap(m.t); if (m.b) bold(0); });
+  align(0); hr(); bold(1); line("Item".padEnd(W[0]) + "Qty".padStart(W[1]) + "Rate".padStart(W[2]) + "Amount".padStart(W[3])); bold(0); hr();
+  M.items.forEach(i => escposWrap(A(i.name), W[0] - 1).forEach((p, k) => line(k ? p : p.padEnd(W[0]) + cell(i.qty, W[1]) + cell(i.rate, W[2]) + cell(i.amt, W[3]))));
+  hr("="); M.sums.forEach(x => pad(x[0], rs(x[1])));
+  bold(1); tall(1); pad("TOTAL", rs(M.total)); tall(0); bold(0);
+  if (M.paid) pad("Paid by", M.paid);
+  hr(); align(1);
+  const q = M.upi && window.qrcode ? billQr(M.upi.uri) : null;
+  if (q) {
+    bold(1); line("Scan & Pay Rs." + M.total); bold(0);
+    // picture of the QR (GS v 0): works on printers without a QR command
+    const c = q.getModuleCount(), k = Math.max(4, Math.floor((w58 ? 224 : 256) / c)), wb = Math.ceil(c * k / 8);
+    push(0x1d, 0x76, 0x30, 0, wb, wb >> 8, c * k, (c * k) >> 8);
+    for (let y = 0; y < c; y++) { const row = new Array(wb).fill(0); for (let x = 0; x < c; x++) if (q.isDark(y, x)) for (let j = x * k; j < (x + 1) * k; j++) row[j >> 3] |= 0x80 >> (j & 7); for (let r = 0; r < k; r++) push(...row); }
+    push(0x0a); wrap("UPI: " + M.upi.pa); hr();
   }
-  line(pad("Taxable value", rsAmt(bill.taxable)));
-  line(pad("CGST @ " + pct + "%", rsAmt(bill.cgst)));
-  line(pad("SGST @ " + pct + "%", rsAmt(bill.sgst)));
-  push(0x1b, 0x45, 0x01); push(0x1d, 0x21, 0x01);
-  line(pad("TOTAL", rsAmt(bill.total)));
-  push(0x1d, 0x21, 0x00); push(0x1b, 0x45, 0x00);
-  if (!bill.preview && bill.payMode) line(pad("Paid by", bill.payMode));
-  line("-".repeat(cols));
-  push(0x1b, 0x61, 0x01);
-  wrap(bill.inclusive ? "Rates are inclusive of GST." : "GST charged in addition to menu rates.").forEach(line);
-  line("Thank you! Please visit again.");
-  push(0x1b, 0x61, 0x00);
-  push(0x1b, 0x64, 0x04);
-  push(0x1d, 0x56, 0x42, 0x00);
+  if (M.note) wrap(M.note);
+  line("Thank you! Visit again :)"); line("Powered by AtithiBook");
+  align(0); push(0x1b, 0x64, 0x04); push(0x1d, 0x56, 0x42, 0x00);
   return new Uint8Array(bytes);
+}
+const REST_BILL_CSS = ".rb{font-family:'Courier New',Courier,monospace;color:#000;line-height:1.35;font-size:1em}.rb .c{text-align:center}.rb .b{font-weight:700}.rb .hn{font-size:1.35em;font-weight:700}.rb .hr{border-top:1px dashed #000;margin:.45em 0}.rb .hr2{border-top:3px double #000;margin:.45em 0}.rb table{width:100%;border-collapse:collapse;table-layout:fixed}.rb td,.rb th{border:0;background:none;padding:.15em 0;font-size:1em;text-align:right;vertical-align:top;font-family:inherit;text-transform:none;color:#000}.rb td:first-child,.rb th:first-child{text-align:left;width:40%;overflow-wrap:anywhere;padding-right:.3em}.rb th:nth-child(2),.rb td:nth-child(2){width:12%}.rb .r{display:flex;justify-content:space-between;gap:.6em}.rb .r span:last-child{white-space:nowrap}.rb .g{font-size:1.45em;font-weight:700}.rb .qr{display:block;margin:.3em auto;image-rendering:pixelated}.rb .pw{font-size:.85em}";
+function restBillBody(bill, qrSize) {
+  const M = restBillModel(bill), e = escHtml, rs = v => (v[0] === "-" ? "-Rs." + v.slice(1) : "Rs." + v);
+  const r = (l, v, k) => "<div class='r" + (k ? " " + k : "") + "'><span>" + e(l) + "</span><span>" + e(v) + "</span></div>";
+  const q = M.upi && window.qrcode ? billQr(M.upi.uri) : null;
+  return "<div class=rb><div class='c hn'>" + e(M.name) + "</div>" + M.head.map(x => "<div class=c>" + e(x) + "</div>").join("") + "<div class=hr></div><div class='c b'>" + e(M.title) + "</div>" + M.meta.map(m => "<div class='c" + (m.b ? " b" : "") + "'>" + e(m.t) + "</div>").join("") +
+    "<div class=hr></div><table><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></table><div class=hr></div><table>" + M.items.map(i => "<tr><td>" + e(i.name) + "</td><td>" + e(i.qty) + "</td><td>" + e(i.rate) + "</td><td>" + e(i.amt) + "</td></tr>").join("") + "</table><div class=hr2></div>" +
+    M.sums.map(x => r(x[0], rs(x[1]))).join("") + r("TOTAL", rs(M.total), "g") + (M.paid ? r("Paid by", M.paid) : "") + "<div class=hr></div>" +
+    (q ? "<div class='c b'>Scan &amp; Pay Rs." + e(M.total) + "</div><img class=qr alt='UPI QR' width=" + qrSize + " height=" + qrSize + " src='" + q.createDataURL(6, 0) + "'><div class=c>UPI: " + e(M.upi.pa) + "</div><div class=hr></div>" : "") +
+    (M.note ? "<div class=c>" + e(M.note) + "</div>" : "") + "<div class=c>Thank you! Visit again :)</div><div class='c pw'>Powered by AtithiBook</div></div>";
 }
 function billThermalHTML(bill, widthMm) {
   const w58 = widthMm === 58;
-  const H = billThermalHead();
-  const pct = ((Number(bill.rate) || 0) * 100 / 2).toFixed(1);
-  const r = (a, b, cls) => "<div class='r" + (cls ? " " + cls : "") + "'><span>" + a + "</span><span>" + b + "</span></div>";
-  const items = (bill.items || []).map(i => "<div class=it><div>" + escHtml(i.name) + "</div>" + r("&nbsp;&nbsp;" + escHtml(i.qty) + " x ₹" + escHtml(i.price), "₹" + escHtml(Math.round((Number(i.price) || 0) * (Number(i.qty) || 0) * 100) / 100)) + "</div>").join("");
   return "<!DOCTYPE html><html><head><meta charset=utf-8><title>Bill " + escHtml(bill.id || "") + "</title><style>" +
-    "@page{size:" + (w58 ? "58mm" : "80mm") + " auto;margin:" + (w58 ? "2mm" : "3mm") + "}*{box-sizing:border-box}body{font-family:Arial,sans-serif;width:" + (w58 ? "52mm" : "72mm") + ";margin:0 auto;font-size:" + (w58 ? 11 : 12) + "px;color:#000}" +
-    ".c{text-align:center}.hn{font-size:" + (w58 ? 15 : 17) + "px;font-weight:700}.hr{border-top:1px dashed #000;margin:4px 0}.r{display:flex;justify-content:space-between;gap:6px}.it{padding:2px 0}.b{font-weight:700}.g{font-size:" + (w58 ? 14 : 16) + "px;font-weight:700}</style></head><body>" +
-    "<div class=c><div class=hn>" + escHtml(H.name) + "</div>" + (H.addr ? "<div>" + escHtml(H.addr) + "</div>" : "") +
-    (H.gstin ? "<div>GSTIN: " + escHtml(H.gstin) + "</div>" : "") + (H.phone ? "<div>Ph: " + escHtml(H.phone) + "</div>" : "") + "</div><div class=hr></div>" +
-    "<div class='c b'>" + (bill.preview ? "BILL (NOT PAID YET)" : "TAX INVOICE") + "</div>" +
-    (bill.preview ? "" : "<div>Bill No: " + escHtml(bill.id || "") + "</div>") + r(escHtml(fmtDate(bill.date)), escHtml(fmtTime(bill.time))) +
-    (bill.table ? "<div>Table: " + escHtml(bill.table) + "</div>" : "") + (bill.cust ? "<div>Customer: " + escHtml(bill.cust) + (bill.phone ? " " + escHtml(bill.phone) : "") + "</div>" : "") +
-    "<div class=hr></div>" + items + "<div class=hr></div>" +
-    (bill.discount > 0 ? r("Items total", "₹" + escHtml(bill.gross)) + r("Discount" + (bill.discLabel ? " (" + escHtml(bill.discLabel) + ")" : ""), "− ₹" + escHtml(bill.discount)) : "") +
-    r("Taxable value", "₹" + escHtml(bill.taxable)) + r("CGST @ " + pct + "%", "₹" + escHtml(bill.cgst)) + r("SGST @ " + pct + "%", "₹" + escHtml(bill.sgst)) +
-    r("TOTAL", "₹" + escHtml(bill.total), "g") + (!bill.preview && bill.payMode ? r("Paid by", escHtml(bill.payMode)) : "") +
-    "<div class=hr></div><div class=c>" + (bill.inclusive ? "Rates are inclusive of GST." : "GST charged in addition to menu rates.") + "<br>Thank you! Please visit again.</div></body></html>";
+    "@page{size:" + (w58 ? "58mm" : "80mm") + " auto;margin:" + (w58 ? "2mm" : "3mm") + "}*{box-sizing:border-box;margin:0;padding:0}body{width:" + (w58 ? "52mm" : "72mm") + ";margin:0 auto;font-size:" + (w58 ? 10.5 : 13) + "px;color:#000}" + REST_BILL_CSS + "</style></head><body>" + restBillBody(bill, w58 ? 115 : 135) + "</body></html>";
 }
 // One slip to this device's thermal printer. make(width) → { bytes(), html() }
 async function printSlip(bytes, html) {
@@ -2949,7 +2963,8 @@ async function printSlip(bytes, html) {
   }
   return { ok: printHtmlFrame(html(cfg.width)), via: "browser" };
 }
-const printBillThermal = bill => printSlip(w => billEscPos(bill, w), w => billThermalHTML(bill, w));
+const printBillThermal = async bill => { if (billUpi(bill)) await loadQrLib().catch(() => {}); return printRestSlip(bill); };
+const printRestSlip = bill => printSlip(w => billEscPos(bill, w), w => billThermalHTML(bill, w));
 // ── ROOM BILL ON THE THERMAL PRINTER (v5.48.9) ────────────────────────
 // Same figures as the A4 invoice (group bills merged the same way), as a list
 // of slip rows drawn by both roomEscPos and roomThermalHTML.
@@ -3100,32 +3115,15 @@ const RestaurantBills = {
 function buildRestaurantBillHTML(bill) {
   const P = CURRENT_PROFILE || {};
   const name = P.hotelName || HOTEL.name;
-  const rows = bill.items.map(i => "<tr><td>" + escHtml(i.name) + "</td><td class=num>" + escHtml(i.qty) + "</td><td class=num>₹" + escHtml(i.price) + "</td><td class=num>₹" + escHtml(Math.round(i.price * i.qty * 100) / 100) + "</td></tr>").join("");
-  const pct = (bill.rate * 100 / 2).toFixed(1);
   const shareText = "🍽️ *" + name + "*\nRestaurant Bill: " + bill.id + "\nTotal: ₹" + bill.total + "\n_Dhanyavaad!_";
   return "<!DOCTYPE html><html><head><meta charset=utf-8><title>Bill " + escHtml(bill.id) + "</title><style>" +
-    "*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif}body{background:#e8e8e8;padding:16px}" +
-    ".sheet{max-width:520px;margin:0 auto;background:#fff;border:2px solid #000}.actbar{display:flex;gap:10px;padding:12px;background:#e8e8e8}" +
+    "*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,sans-serif;background:#e8e8e8;padding:16px}" +
+    ".sheet{max-width:420px;margin:0 auto;background:#fff;border:1px solid #999;font-size:15px}.pd{padding:18px 20px}.actbar{display:flex;gap:10px;padding:12px;background:#e8e8e8}" +
     ".actbtn{flex:1;padding:11px;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer}.p{background:#1e3a5f;color:#fff}.s{background:#25d366;color:#fff}" +
-    ".hd{text-align:center;padding:12px;border-bottom:2px solid #000}.hn{font-size:22px;font-weight:700;color:#1e3a5f}.ad{font-size:11px;color:#444;margin-top:3px}" +
-    ".tt{display:flex;justify-content:space-between;padding:8px 12px;border-bottom:1px solid #000;font-size:12px}.tt b{font-size:15px;color:#1e3a5f}" +
-    ".mt{padding:8px 12px;font-size:12px;border-bottom:1px solid #000;line-height:1.6}" +
-    "table{width:100%;border-collapse:collapse}th{background:#f0f0f0;font-size:11px;text-transform:uppercase;padding:6px;border-bottom:1px solid #000;text-align:left}" +
-    "td{padding:6px;font-size:12px;border-bottom:1px solid #ddd}.num{text-align:right}" +
-    ".tot{padding:8px 12px;font-size:12px}.tot div{display:flex;justify-content:space-between;padding:2px 0}.g{font-size:16px;font-weight:700;border-top:1px solid #000;margin-top:4px;padding-top:4px;color:#1e3a5f}" +
-    ".ft{padding:8px 12px;font-size:10px;color:#555;border-top:1px solid #000;text-align:center}@media print{body{padding:0;background:#fff}.actbar{display:none}.sheet{border:none}}" +
+    REST_BILL_CSS + "@media print{body{padding:0;background:#fff}.actbar{display:none}.sheet{border:none}}@page{margin:10mm}" +
     "</style><script>if (window.self !== window.top) { document.write('<style>.actbar{display:none!important}<\\/style>'); }<\/script></head><body><div class=sheet>" +
     "<div class=actbar><button class='actbtn p' onclick='window.print()'>🖨️ Print</button><button class='actbtn s' onclick='shareBill()'>📤 WhatsApp</button></div>" +
-    "<div class=hd><div class=hn>" + escHtml(name) + "</div><div class=ad>" + escHtml(String(P.hotelAddr || "").replace(/\n/g, ", ")) + "</div>" +
-    "<div class=ad>" + [P.hotelGstin ? "GSTIN: " + escHtml(P.hotelGstin) : "", P.hotelPhone ? "Ph: " + escHtml(P.hotelPhone) : ""].filter(Boolean).join(" · ") + "</div></div>" +
-    (bill.preview ? "<div class=tt><b>BILL (NOT PAID YET)</b><span>Preview — not a tax invoice</span></div>" : "<div class=tt><b>TAX INVOICE — RESTAURANT</b><span>Bill No: <b style='font-size:12px'>" + escHtml(bill.id) + "</b></span></div>") +
-    "<div class=mt>Date: " + escHtml(fmtDate(bill.date)) + ", " + escHtml(fmtTime(bill.time)) + (bill.table ? " · Table " + escHtml(bill.table) : "") +
-    (bill.cust ? "<br>Customer: " + escHtml(bill.cust) : "") + (bill.phone ? " · " + escHtml(bill.phone) : "") + "</div>" +
-    "<table><tr><th>Item</th><th class=num>Qty</th><th class=num>Rate</th><th class=num>Amount</th></tr>" + rows + "</table>" +
-    "<div class=tot>" + (bill.discount > 0 ? "<div><span>Items total</span><b>₹" + escHtml(bill.gross) + "</b></div><div><span>Discount" + (bill.discLabel ? " (" + escHtml(bill.discLabel) + ")" : "") + "</span><b>− ₹" + escHtml(bill.discount) + "</b></div>" : "") + "<div><span>Taxable value (SAC " + escHtml(bill.sac) + ")</span><b>₹" + escHtml(bill.taxable) + "</b></div>" +
-    "<div><span>CGST @ " + pct + "%</span><b>₹" + escHtml(bill.cgst) + "</b></div><div><span>SGST @ " + pct + "%</span><b>₹" + escHtml(bill.sgst) + "</b></div>" +
-    "<div class=g><span>Total</span><span>₹" + escHtml(bill.total) + "</span></div>" + (bill.preview ? "" : "<div><span>Paid by</span><b>" + escHtml(bill.payMode) + "</b></div>") + "</div>" +
-    "<div class=ft>" + (bill.inclusive ? "Rates are inclusive of GST. " : "GST charged in addition to menu rates. ") + "Computer-generated invoice.<br>🙏 Dhanyavaad — phir padhariye!</div>" +
+    "<div class=pd>" + restBillBody(bill, 190) + "</div>" +
     "</div><script>function shareBill(){var t=" + jsonForScript(shareText) + ";if(navigator.share){navigator.share({title:'Bill',text:t}).catch(function(){})}else{window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank')}}<\/script></body></html>";
 }
 const TYPE_META = {
@@ -5823,7 +5821,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.48.9";
+const APP_VERSION = "5.49.3";
 function LoginScreen({
   onLogin
 }) {
@@ -10155,6 +10153,7 @@ function ProfileEditModal({
   const [hotelPhone, setHotelPhone] = useState(profile.hotelPhone || "");
   const [hotelEmail, setHotelEmail] = useState(profile.hotelEmail || "");
   const [hotelGstin, setHotelGstin] = useState(profile.hotelGstin || "");
+  const [hotelUpi, setHotelUpi] = useState(profile.hotelUpi || "");
   const [invoiceFooterName, setInvoiceFooterName] = useState(profile.invoiceFooterName || "");
   const [gstMode, setGstMode] = useState(profile.gstMode || "exclusive");
   const [aadhaarPhotoPolicy, setAadhaarPhotoPolicy] = useState(profile.aadhaarPhotoPolicy || "none");
@@ -10197,6 +10196,7 @@ function ProfileEditModal({
       hotelPhone: hotelPhone.trim(),
       hotelEmail: hotelEmail.trim(),
       hotelGstin: hotelGstin.trim().toUpperCase(),
+      hotelUpi: hotelUpi.trim(),
       invoiceFooterName: invoiceFooterName.trim(),
       gstMode,
       aadhaarPhotoPolicy,
@@ -10359,7 +10359,9 @@ function ProfileEditModal({
       color: "var(--muted)",
       marginTop: 4
     }
-  }, "If you are GST registered, it will be printed on the invoice")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  }, "If you are GST registered, it will be printed on the invoice")), hasFeature("restaurant") && React.createElement("div", null, React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", display: "block", marginBottom: 5 } }, "UPI ID for restaurant bills (Optional)"),
+    React.createElement("input", { value: hotelUpi, "data-t": "set-upi", maxLength: 80, autoCapitalize: "none", onChange: e => setHotelUpi(e.target.value), placeholder: "e.g. hotelname@bank", style: { fontFamily: "monospace" } }),
+    React.createElement("div", { style: { fontSize: 10, color: hotelUpi.trim() && !UPI_RE.test(hotelUpi.trim()) ? "#b91c1c" : "var(--muted)", marginTop: 4 } }, hotelUpi.trim() && !UPI_RE.test(hotelUpi.trim()) ? "This UPI ID does not look right. It should be like name@bank" : "Prints a 'Scan & Pay' QR with the exact amount on restaurant bills. Guests' money goes straight to this UPI ID, so please check it.")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -11479,7 +11481,7 @@ function BookingModal({
   }, "➕ Add Food / Services"), b.status === "active" && onAddAdvance && advUI, /*#__PURE__*/React.createElement("button", {
     className: "btn-p",
     onClick: () => openInvoice(b, room)
-  }, "🖨️ Print / Share Invoice"), onOwnerEdit && user && user.role === "Owner" && /*#__PURE__*/React.createElement(BookingOwnerActions, {
+  }, "🖨️ Print / Share Invoice"), onOwnerEdit && user && /*#__PURE__*/React.createElement(BookingOwnerActions, {
     b: b, rooms: CURRENT_ROOMS, onEdit: onOwnerEdit, onDelete: onOwnerDelete
   }), !showPayMode ? /*#__PURE__*/React.createElement("button", {
     className: "btn-d",
@@ -11534,13 +11536,13 @@ function BookingModal({
 // A deleted entry is kept as a small "deleted" stub (no ID photos,
 // Aadhaar or address) so other devices can't bring it back and the
 // missing bill number stays explainable.
-function BookingOwnerActions({ b, rooms, onEdit, onDelete, after }) {
+function BookingOwnerActions({ b, rooms, onEdit, onDelete, after }) { // onDelete: Owner only
   const _h = React.createElement;
   const [mode, setMode] = useState(null); // "edit" | "delete"
   return _h(React.Fragment, null,
     _h("div", { "data-t": "owner-actions", style: { display: "flex", gap: 8 } },
       _h("button", { className: "btn-o", "data-t": "owner-edit", onClick: () => setMode("edit"), style: { flex: 1 } }, "✏️ Edit entry"),
-      _h("button", { "data-t": "owner-delete", onClick: () => setMode("delete"), style: { flex: 1, minHeight: 44, borderRadius: 10, border: "1.5px solid #dc2626", background: "#fff", color: "#dc2626", fontWeight: 700, fontSize: 13, cursor: "pointer" } }, b.status === "active" ? "🗑️ Cancel / delete check-in" : "🗑️ Delete bill")),
+      onDelete && _h("button", { "data-t": "owner-delete", onClick: () => setMode("delete"), style: { flex: 1, minHeight: 44, borderRadius: 10, border: "1.5px solid #dc2626", background: "#fff", color: "#dc2626", fontWeight: 700, fontSize: 13, cursor: "pointer" } }, b.status === "active" ? "🗑️ Cancel / delete check-in" : "🗑️ Delete bill")),
     mode === "edit" && _h(BookingEditModal, { b, rooms, onClose: () => setMode(null), onSave: async (changes, reason) => { const ok = await onEdit(b.id, changes, reason); if (ok) { setMode(null); after && after(); } } }),
     mode === "delete" && _h(BookingDeleteModal, { b, onClose: () => setMode(null), onConfirm: async reason => { const ok = await onDelete(b.id, reason); if (ok) { setMode(null); after && after(); } } }));
 }
@@ -11876,7 +11878,7 @@ function DocumentsView({
         flexDirection: "column",
         gap: 12
       }
-    }, onOwnerEdit && user && user.role === "Owner" && (sel.status === "active" || sel.status === "checkedout") && /*#__PURE__*/React.createElement(BookingOwnerActions, {
+    }, onOwnerEdit && user && (sel.status === "active" || sel.status === "checkedout") && /*#__PURE__*/React.createElement(BookingOwnerActions, {
       b: sel, rooms: rooms, onEdit: onOwnerEdit, onDelete: onOwnerDelete, after: () => setSel(null)
     }), /*#__PURE__*/React.createElement("div", {
       className: "card",
@@ -14298,7 +14300,7 @@ function AccessControlView({
       flexDirection: "column",
       gap: 8
     }
-  }, ALL_FEATURES.filter(f => !FEATURE_GATED_VIEWS[f.id] || hasFeature(FEATURE_GATED_VIEWS[f.id])).map(f => {
+  }, ALL_FEATURES.filter(f => (!f.roles || f.roles.includes(role)) && (!FEATURE_GATED_VIEWS[f.id] || hasFeature(FEATURE_GATED_VIEWS[f.id]))).map(f => {
     const checked = permsFor(local, role).includes(f.id);
     return /*#__PURE__*/React.createElement("label", {
       key: f.id,
@@ -14360,10 +14362,10 @@ function AccessControlView({
 // v5.41: top sections — Hotel | Restaurant | Banquet. The bottom bar shows only the
 // current section's tabs. Every view not listed here belongs to Hotel.
 const NAV_SECTIONS = [{ id: "hotel", icon: "🏨", label: "Hotel" }, { id: "rest", icon: "🍽️", label: "Restaurant" }, { id: "bq", icon: "🎉", label: "Banquet" }, { id: "office", icon: "📒", label: "Office" }];
-const NAV_SECTION_OF = { restaurant: "rest", orders: "rest", kitchen: "rest", banquet: "bq", staff: "office", stock: "office", expenses: "office", reports: "office" };
+const NAV_SECTION_OF = { restaurant: "rest", orders: "rest", kitchen: "rest", banquet: "bq", staff: "office", stock: "office", expenses: "office", cash: "office", reports: "office" };
 // Reports sits in the Hotel section until one of the Office add-ons is on
 // (so a hotel without them doesn't get an extra section just for Reports)
-const navSectionOf = v => v === "reports" && !(hasFeature("staff_attendance") || hasFeature("stock") || hasFeature("expenses")) ? "hotel" : (NAV_SECTION_OF[v] || "hotel");
+const navSectionOf = v => v === "reports" && !(hasFeature("staff_attendance") || hasFeature("stock") || hasFeature("expenses") || hasFeature("cash_book")) ? "hotel" : (NAV_SECTION_OF[v] || "hotel");
 const NAV_LAST = {};
 const DASH_VIEWS = ["rooms", "checkin", "reserve"];
 const RECORD_VIEWS = ["history", "docs", "kyc", "storage"];
@@ -14457,7 +14459,7 @@ function navItemsFor(role, permissions) {
     id: "kitchen",
     icon: "👨‍🍳",
     label: "Kitchen"
-  }, { id: "staff", icon: "👥", label: "Staff" }, { id: "stock", icon: "📦", label: "Stock" }, { id: "expenses", icon: "💸", label: "Expenses" }, { id: "reports", icon: "📈", label: "Reports" }];
+  }, { id: "staff", icon: "👥", label: "Staff" }, { id: "stock", icon: "📦", label: "Stock" }, { id: "expenses", icon: "💸", label: "Expenses" }, { id: "cash", icon: "💵", label: "Cash Book" }, { id: "reports", icon: "📈", label: "Reports" }];
   // Owner sees everything + Access Control. Manager/Receptionist see only
   // what Owner has allowed them via the permissions settings. Plan features
   // apply on top — a hotel without "history" or "storage" enabled on their
@@ -14465,7 +14467,7 @@ function navItemsFor(role, permissions) {
   const isOwner = role === "Owner";
   // the tablet screen belongs only to the fixed "checkin" login
   const allowed = isOwner ? baseItems.map(i => i.id).filter(v => v !== "kiosk") : permsFor(permissions, role);
-  const planGated = { history: hasFeature("history"), storage: hasFeature("storage"), restaurant: hasFeature("restaurant"), drivers: hasFeature("driver_commission"), staff: hasFeature("staff_attendance"), stock: hasFeature("stock"), expenses: hasFeature("expenses"), orders: hasFeature("qr_any"), kitchen: hasFeature("qr_any"), banquet: hasFeature("banquet"), kiosk: hasFeature("kiosk") };
+  const planGated = { history: hasFeature("history"), storage: hasFeature("storage"), restaurant: hasFeature("restaurant"), drivers: hasFeature("driver_commission"), staff: hasFeature("staff_attendance"), stock: hasFeature("stock"), expenses: hasFeature("expenses"), cash: hasFeature("cash_book"), orders: hasFeature("qr_any"), kitchen: hasFeature("qr_any"), banquet: hasFeature("banquet"), kiosk: hasFeature("kiosk") };
   let items = baseItems.filter(i => (allowed.includes(i.id) || (i.id === "reserve" && allowed.includes("checkin"))) && (planGated[i.id] === undefined || planGated[i.id]));
   // v5.48.6: Rooms / Check-In / Bookings are run from the Dashboard, so their
   // tabs are hidden — unless this login has no Dashboard at all.
@@ -14599,7 +14601,7 @@ function BottomNav({
 // Default access — Owner always has everything; these control what
 // Manager/Receptionist can see. Owner can change this from Access Control.
 const DEFAULT_PERMISSIONS = {
-  Manager: ["dash", "rooms", "checkin", "billing", "history", "docs", "kyc", "storage", "restaurant", "orders", "kitchen", "banquet", "staff", "stock", "expenses", "reports"],
+  Manager: ["dash", "rooms", "checkin", "billing", "history", "docs", "kyc", "storage", "restaurant", "orders", "kitchen", "banquet", "staff", "stock", "expenses", "cash", "reports"],
   // QR room ordering (paid add-on "qr_ordering")
   Captain: ["orders", "kitchen"],
   Chef: ["kitchen"],
@@ -14621,13 +14623,15 @@ function permsFor(permissions, role) {
   if (role === "Manager" && p.indexOf("qrv1") < 0) p = p.concat(["orders", "kitchen"].filter(v => p.indexOf(v) < 0));
   // Banquet (v5.31) — same idea, marker "bqv1"
   if (role === "Manager" && p.indexOf("bqv1") < 0 && p.indexOf("banquet") < 0) p = p.concat(["banquet"]);
+  // Cash Book (v5.49) — same idea, marker "cbv1"
+  if (role === "Manager" && p.indexOf("cbv1") < 0 && p.indexOf("cash") < 0) p = p.concat(["cash"]);
   // KYC copies (v5.44 own tab; before, a card in Settings) — Owner/Manager only
   if (role === "Manager" && p.indexOf("kyc") < 0) p = p.concat(["kyc"]);
   else if (role !== "Manager") p = p.filter(v => v !== "kyc");
   return p;
 }
 // Views that also need a plan feature / paid add-on.
-const FEATURE_GATED_VIEWS = { access: "roles", history: "history", storage: "storage", restaurant: "restaurant", drivers: "driver_commission", orders: "qr_any", kitchen: "qr_any", staff: "staff_attendance", stock: "stock", expenses: "expenses", banquet: "banquet", kiosk: "kiosk" };
+const FEATURE_GATED_VIEWS = { access: "roles", history: "history", storage: "storage", restaurant: "restaurant", drivers: "driver_commission", orders: "qr_any", kitchen: "qr_any", staff: "staff_attendance", stock: "stock", expenses: "expenses", cash: "cash_book", banquet: "banquet", kiosk: "kiosk" };
 const ALL_FEATURES = [
   { id: "dash", label: "Dashboard", icon: "📊" },
   { id: "rooms", label: "Room list (from the Dashboard)", icon: "🏨" },
@@ -14644,8 +14648,13 @@ const ALL_FEATURES = [
   { id: "staff", label: "Staff & attendance (Receptionist: marking only)", icon: "👥" },
   { id: "stock", label: "Stock", icon: "📦" },
   { id: "expenses", label: "Expenses", icon: "💸" },
-  { id: "reports", label: "Reports", icon: "📈" }
+  { id: "cash", label: "Cash Book (cash in/out, handover, day closing)", icon: "💵" },
+  { id: "reports", label: "Reports", icon: "📈" },
+  { id: "editbill", label: "Edit room entries & bills (deleting stays with the Owner)", icon: "✏️", roles: ["Manager", "Receptionist"] }
 ];
+// v5.49.1: a right, not a screen — the Owner can let a Manager / Receptionist
+// correct a check-in entry or a settled room bill. Off unless switched on.
+const canEditEntries = (user, permissions) => !!user && (user.role === "Owner" || ((user.role === "Manager" || user.role === "Receptionist") && permsFor(permissions, user.role).includes("editbill")));
 
 // ── QR ROOM ORDERING (paid add-on "qr_ordering") ─────────────────────
 // A guest scans the QR code kept in the room (…/?order=<TOKEN>&room=101)
@@ -17058,6 +17067,287 @@ function ExpensesView({ user }) {
       boss && _h("button", { "aria-label": "Delete expense", "data-t": "exp-del", onClick: () => del(e), style: { border: "none", background: "transparent", cursor: "pointer", fontSize: 15 } }, "🗑️")))));
 }
 
+// ── CASH BOOK (paid add-on "cash_book", v5.49.0) ───────────────────────
+// One cash drawer for the whole hotel. Cash entries of the other modules are
+// NOT copied: they are read live from bookings, restaurant bills, banquet,
+// expenses, salary and driver commission (only mode "Cash"), so a corrected
+// bill corrects the cash book too. Stored here: what staff type by hand,
+// remarks, openings, shift handovers and day closings.
+//   cash_YYYY_MM     [{k:"m" manual | "r" remark | "o" opening | "h" handover | "c" closing | "x" reopened, …}]
+//   cashday_YYYY_MM_DD  the entries exactly as they were when the day was closed
+const CASH_IN = ["Other cash received", "Cash taken out from bank", "Owner gave cash"];
+const CASH_OUT = ["Expense", "Deposited in bank", "Owner took cash", "Refund to guest", "Other payment"];
+const CASH_NOTES = [500, 200, 100, 50, 20, 10];
+const r2 = v => Math.round(BO.num(v) * 100) / 100;
+const cashIs = m => /^\s*cash\s*$/i.test(String(m || ""));
+const cashAddDay = (d, n) => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + n); return localDateStr(x); };
+const cashHM = at => { const x = new Date(at); return isNaN(x) ? "" : String(x.getHours()).padStart(2, "0") + ":" + String(x.getMinutes()).padStart(2, "0"); };
+const cashDayOf = at => { const x = new Date(at); return isNaN(x) ? "" : localDateStr(x); };
+const CashStore = {
+  key: ym => BO.mk("cash", ym),
+  dayKey: d => "cashday_" + d.replace(/-/g, "_"),
+  // records around day d: last month … this month (closings after d lock it)
+  async around(d) {
+    const ym = BO.ym(d), ks = [BO.ymAdd(ym, -1), ym]; for (let n = BO.ymAdd(ym, 1); n <= BO.ym(); n = BO.ymAdd(n, 1)) ks.push(n);
+    return (await Promise.all(ks.map(k => BO.list(this.key(k))))).flat().filter(x => x && x.date);
+  },
+  lastClosed(recs) { return recs.filter(x => x.k === "c").reduce((m, x) => x.date > m ? x.date : m, ""); },
+  // every write re-checks the lock on the server copy
+  async put(rec) {
+    return BO.tx(this.key(BO.ym(rec.date)), l => {
+      if (l.some(x => x.k === "c" && x.date >= rec.date)) throw new Error("This day is already closed. Ask the Owner to reopen it.");
+      return l.filter(x => x.id !== rec.id).concat([rec]);
+    });
+  },
+  async del(rec) {
+    return BO.tx(this.key(BO.ym(rec.date)), l => { if (l.some(x => x.k === "c" && x.date >= rec.date)) throw new Error("This day is already closed."); return l.filter(x => x.id !== rec.id); });
+  },
+  async reopen(d, by, rmk) { return BO.tx(this.key(BO.ym(d)), l => l.filter(x => !(x.k === "c" && x.date === d)).concat([{ id: BO.id("X"), k: "x", date: d, by, rmk, at: Date.now() }])); }
+};
+// Cash rows of the other modules, from..to (both included).
+async function cashSources(from, to, ctx) {
+  const out = [], inR = d => d >= from && d <= to;
+  const add = (ref, d, at, dir, src, label, amt, by) => { amt = r2(amt); if (!inR(d) || !(Math.abs(amt) > 0)) return; if (amt < 0) { amt = -amt; dir = -dir; } out.push({ ref, d, at: at || null, t: at && cashDayOf(at) === d ? cashHM(at) : "", dir, src, label, amt, by: by || "" }); };
+  const bks = [], seen = {}, months = []; for (let m = BO.ymAdd(BO.ym(from), -1); m <= BO.ym(to); m = BO.ymAdd(m, 1)) months.push(m);
+  const arch = (await Promise.all(months.map(m => WS.get("bookings_archive_" + m.replace("-", "_"), true).catch(() => [])))).filter(Array.isArray).flat();
+  (ctx.bookings || []).concat(arch).forEach(b => { if (b && b.id && !seen[b.id]) { seen[b.id] = 1; bks.push(b); } });
+  const inBk = {}, groups = {};
+  bks.forEach(b => {
+    if (b.status === "deleted") return;
+    if (b.reservationId) inBk[b.reservationId] = 1;
+    const who = (b.name || "") + " · Room " + (b.roomId || "");
+    const advs = Array.isArray(b.advances) && b.advances.length ? b.advances : BO.num(b.advance) > 0 ? [{ amount: b.advance, mode: "Cash", date: b.checkIn }] : [];
+    // the reference stays the same when a reservation becomes a stay
+    advs.forEach((a, i) => { if (cashIs(a.mode)) add("A:" + (b.reservationId || b.id) + ":" + i, String(a.date || b.checkIn || "").slice(0, 10), a.at || (a.src === "checkin" && b.checkInTime ? new Date(a.date + "T" + b.checkInTime).getTime() : null), 1, "Hotel", "Advance · " + who, a.amount, a.by); });
+    if (b.status !== "checkedout" || !cashIs(b.paymentMode || "Cash")) return;
+    const g = b.groupBill && b.invoiceNo ? "G:" + b.invoiceNo : b.id; (groups[g] = groups[g] || []).push(b);
+  });
+  Object.keys(groups).forEach(g => {
+    const m = groups[g], b = m[0], d = String(b.checkOutActual || b.checkOut || "").slice(0, 10);
+    const net = m.reduce((t, x) => t + BO.num(x.grandTotal) - bkAdvance(x), 0);
+    add("C:" + g, d, b.checkOutActualTime ? new Date(d + "T" + b.checkOutActualTime).getTime() : null, 1, "Hotel", (net < 0 ? "Refund at check-out · " : "Room bill " + (b.invoiceNo || "") + " · ") + (b.name || "") + " · Room " + m.map(x => x.roomId).join(", "), net, "");
+  });
+  (ctx.reservations || []).forEach(r => {
+    if (!r || inBk[r.id] || (r.status !== "reserved" && r.status !== "cancelled")) return;
+    const who = (r.name || "") + " · Room " + (r.roomId || "") + " (booking)"; let cash = 0;
+    (r.advances || []).forEach((a, i) => { if (!cashIs(a.mode)) return; cash += BO.num(a.amount); add("A:" + r.id + ":" + i, String(a.date || "").slice(0, 10), a.at, 1, "Hotel", "Advance · " + who, a.amount, a.by); });
+    if (r.status === "cancelled" && r.advanceOutcome === "refunded" && cash > 0) add("RF:" + r.id, cashDayOf(r.cancelledAt), Date.parse(r.cancelledAt), -1, "Hotel", "Advance refunded · " + who, cash, r.cancelledBy);
+  });
+  const jobs = [];
+  if (hasFeature("restaurant") || hasFeature("table_qr")) for (let d = from; d <= to; d = cashAddDay(d, 1)) { const day = d; jobs.push(RestaurantBills.list(day).then(l => (l || []).forEach(x => { if (x && !x.voided && !x.cancelled && cashIs(x.payMode)) add("B:" + x.id, day, x.time ? new Date(day + "T" + String(x.time).slice(0, 5)).getTime() || null : null, 1, "Restaurant", "Restaurant bill " + x.id + (x.table ? " · Table " + x.table : ""), x.total, x.by); })).catch(() => {})); }
+  if (hasFeature("banquet")) jobs.push(BQ.events().then(l => { const s = {}; (l || []).forEach(e => { if (!e || s[e.id]) return; s[e.id] = 1; (e.payments || []).forEach(p => { if (cashIs(p.mode)) add("Q:" + e.id + ":" + p.id, String(p.date || "").slice(0, 10), Date.parse(p.at) || null, 1, "Banquet", "Banquet " + (p.receiptNo || e.id) + " · " + ((e.client && e.client.name) || ""), p.amt, p.by); }); }); }).catch(() => {}));
+  const yms = months.slice(1);
+  if (hasFeature("expenses")) yms.forEach(m => jobs.push(ExpStore.list(m).then(l => l.forEach(e => { if (cashIs(e.mode)) add("E:" + e.id, e.date, e.at, -1, "Expense", e.cat + (e.to ? " · " + e.to : ""), e.amt, e.by); }))));
+  else if (hasFeature("staff_attendance")) jobs.push(StaffStore.list().then(st => Promise.all(yms.map(m => PayStore.list(m).then(l => l.forEach(p => { if (cashIs(p.mode)) add("P:" + p.id, p.date, p.at, -1, "Staff", (p.type === "advance" ? "Staff advance" : "Salary") + " · " + ((st.find(x => x.id === p.sid) || {}).name || ""), p.amt, p.by); }))))).catch(() => {}));
+  if (hasFeature("driver_commission")) jobs.push(BO.list("commissions").then(l => l.forEach(c => { if (c && c.status === "paid" && /cash/i.test(c.paidMode || "Cash") && c.paidAt) add("D:" + c.id, cashDayOf(c.paidAt), Date.parse(c.paidAt), -1, "Hotel", "Driver commission · " + (c.driverName || "") + " · Room " + (c.roomId || ""), c.amount, ""); })));
+  await Promise.all(jobs);
+  // an expense carries its own note: show it as the remark
+  if (hasFeature("expenses")) { const notes = {}; for (const m of yms) (await BO.list(ExpStore.key(m))).forEach(e => { if (e.note) notes["E:" + e.id] = e.note; }); out.forEach(r => { if (notes[r.ref]) r.rmk = notes[r.ref]; }); }
+  return out;
+}
+const cashManual = recs => recs.filter(x => x.k === "m").map(x => ({ ref: x.id, d: x.date, at: x.at, t: cashDayOf(x.at) === x.date ? cashHM(x.at) : "", dir: x.dir, src: "Manual", label: x.type + (x.who ? " · " + x.who : ""), amt: r2(x.amt), by: x.by, rmk: x.rmk, m: x }));
+const cashNet = rows => r2(rows.reduce((t, r) => t + r.dir * r.amt, 0));
+// Cash that moved on a closed day AFTER its closing → goes to the next day.
+// (A back-dated entry typed on a later day was already in the counted cash.)
+const cashLate = (c, rows) => { const s = new Set(c.refs || []); return rows.filter(r => r.d === c.date && !s.has(r.ref) && (r.at == null || (cashHM(r.at) >= cashHM(c.at) && cashDayOf(r.at) === c.date && cashDayOf(c.at) === c.date))); };
+const cashAnchor = (recs, d) => {
+  let a = null;
+  recs.filter(x => x.k === "c" && x.date < d).forEach(c => { const eff = cashAddDay(c.date, 1); if (!a || eff > a.eff) a = { eff, amt: r2(c.count), c }; });
+  recs.filter(x => x.k === "o" && x.date <= d).forEach(o => { if (!a || o.date >= a.eff) a = { eff: o.date, amt: r2(o.amt), o }; });
+  return a;
+};
+// The cash book of days from..to. → { recs, days:[{d, open, rows, in, out, exp, c, late, …}] }
+async function cashBook(from, to, ctx) {
+  const recs = await CashStore.around(from);
+  const a = cashAnchor(recs, from), last = CashStore.lastClosed(recs);
+  const start = !a ? from : a.c && a.c.date < from ? a.c.date : a.eff < from ? a.eff : from;
+  const rm = {}; recs.filter(x => x.k === "r").forEach(x => { rm[x.ref] = x; });
+  const all = (await cashSources(start, to, ctx)).concat(cashManual(recs)).map(r => rm[r.ref] ? { ...r, rmk: rm[r.ref].rmk } : r);
+  const days = []; let cur = null, prevC = null;
+  if (a && a.c) { prevC = a.c; }
+  for (let d = start; d <= to; d = cashAddDay(d, 1)) {
+    const o = recs.filter(x => x.k === "o" && x.date === d).pop(), c = recs.find(x => x.k === "c" && x.date === d);
+    const rows = all.filter(r => r.d === d).sort((x, y) => (x.t || "00:00").localeCompare(y.t || "00:00") || BO.num(x.at) - BO.num(y.at));
+    const carried = cur;
+    let open = o ? r2(o.amt) : cur;
+    if (c) { if (d >= from) days.push({ d, open: r2(c.open), o, carried, rows, in: c.in, out: c.out, exp: r2(c.exp), c, late: cashLate(c, rows), locked: true }); cur = r2(c.count + cashNet(cashLate(c, rows))); prevC = c; continue; }
+    const i = r2(rows.filter(r => r.dir > 0).reduce((t, r) => t + r.amt, 0)), u = r2(rows.filter(r => r.dir < 0).reduce((t, r) => t + r.amt, 0));
+    const exp = open == null ? null : r2(open + i - u);
+    if (d >= from) days.push({ d, open, o, carried, rows, in: i, out: u, exp, c: null, late: [], locked: last >= d, prevC });
+    cur = exp;
+  }
+  // earlier days left open
+  const openBefore = []; if (a) for (let d = a.eff; d < from; d = cashAddDay(d, 1)) openBefore.push(d);
+  return { recs, days, last, openBefore };
+}
+function CashCount({ onChange, first }) {
+  const _h = React.createElement;
+  const [n, setN] = useState({}), [tot, setTot] = useState(first || "");
+  const calc = o => r2(CASH_NOTES.reduce((t, v) => t + v * BO.num(o[v]), 0) + BO.num(o.c));
+  const put = (k, v) => { const o = { ...n, [k]: v }; setN(o); const t = calc(o); setTot(String(t)); onChange(t, o); };
+  return _h("div", { "data-t": "cash-count" },
+    _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(92px,1fr))", gap: 6 } }, CASH_NOTES.map(v => _h("label", { key: v, style: { fontSize: 11.5, fontWeight: 700, color: "var(--muted)" } }, "₹" + v + " ×", _h("input", { "data-t": "cn-" + v, type: "number", min: 0, inputMode: "numeric", value: n[v] || "", onChange: e => put(v, e.target.value), style: { ...BO_FIELD, padding: "8px" } }))),
+      _h("label", { style: { fontSize: 11.5, fontWeight: 700, color: "var(--muted)" } }, "Coins ₹", _h("input", { "data-t": "cn-c", type: "number", min: 0, inputMode: "decimal", value: n.c || "", onChange: e => put("c", e.target.value), style: { ...BO_FIELD, padding: "8px" } }))),
+    _h("label", { style: BO_LABEL }, "Total cash counted (₹) — count the notes above, or type the total"),
+    _h("input", { "data-t": "cn-total", type: "number", min: 0, inputMode: "decimal", value: tot, onChange: e => { setTot(e.target.value); setN({}); onChange(e.target.value === "" ? null : r2(e.target.value), {}); }, style: BO_FIELD }));
+}
+const cashDiffText = x => x === 0 ? "✅ Matches" : x > 0 ? "▲ " + fmtMoney(x) + " extra" : "▼ " + fmtMoney(-x) + " short";
+const cashNotesText = n => n ? CASH_NOTES.filter(v => BO.num(n[v]) > 0).map(v => "₹" + v + "×" + n[v]).concat(BO.num(n.c) > 0 ? ["coins ₹" + n.c] : []).join(", ") : "";
+function cashDayHTML(D, rows, recs) {
+  const e = escHtml, H = invoiceHeader(); let bal = BO.num(D.open);
+  const tr = rows.map(r => { bal = r2(bal + r.dir * r.amt); return "<tr><td>" + e(r.t ? fmtTime(r.t) : "") + "</td><td>" + e(r.label) + "<div class=s>" + e([r.src, r.by, r.rmk].filter(Boolean).join(" · ")) + "</div></td><td class=n>" + (r.dir > 0 ? e(fmtMoney(r.amt)) : "") + "</td><td class=n>" + (r.dir < 0 ? e(fmtMoney(r.amt)) : "") + "</td><td class=n>" + e(fmtMoney(bal)) + "</td></tr>"; }).join("");
+  const hs = recs.filter(x => x.k === "h" && x.date === D.d);
+  return "<!DOCTYPE html><html><head><meta charset=utf-8><title>Cash book " + e(D.d) + "</title><style>*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif}body{background:#e8e8e8;padding:16px;color:#000}.sheet{max-width:820px;margin:0 auto;background:#fff;padding:18px;border:1px solid #000}h1{font-size:20px;text-align:center;color:#1e3a5f}h2{font-size:14px;text-align:center;margin:4px 0 12px}table{width:100%;border-collapse:collapse;font-size:12px}td,th{border:1px solid #999;padding:5px 6px;text-align:left;vertical-align:top}th{background:#f0f0f0}.n{text-align:right;white-space:nowrap}.s{font-size:10.5px;color:#555}.b td{font-weight:700;background:#f7f7f7}.p{font-size:12px;margin-top:8px;line-height:1.6}.sg{display:flex;justify-content:space-between;margin-top:44px;font-size:12px}@page{margin:10mm}@media print{body{padding:0;background:#fff}.sheet{border:none;max-width:100%;padding:0}tr{page-break-inside:avoid}}</style></head><body><div class=sheet><h1>" + e(H.name || "") + "</h1><h2>Cash Book · " + e(fmtDate(D.d)) + (D.c ? "" : " (day not closed yet)") + "</h2><table><thead><tr><th>Time</th><th>Particulars</th><th class=n>Cash in</th><th class=n>Cash out</th><th class=n>Balance</th></tr></thead><tbody><tr class=b><td></td><td>Opening cash" + (D.o ? "<div class=s>" + e(D.o.rmk || "") + "</div>" : "") + "</td><td></td><td></td><td class=n>" + e(fmtMoney(D.open)) + "</td></tr>" + tr + "<tr class=b><td></td><td>Total / closing balance</td><td class=n>" + e(fmtMoney(D.in)) + "</td><td class=n>" + e(fmtMoney(D.out)) + "</td><td class=n>" + e(fmtMoney(D.exp)) + "</td></tr></tbody></table>" +
+    (D.c ? "<div class=p><b>Cash counted:</b> " + e(fmtMoney(D.c.count)) + (cashNotesText(D.c.notes) ? " (" + e(cashNotesText(D.c.notes)) + ")" : "") + "<br><b>Difference:</b> " + e(cashDiffText(D.c.diff)) + (D.c.rmk ? "<br><b>Remarks:</b> " + e(D.c.rmk) : "") + "<br><b>Closed by:</b> " + e(D.c.by) + ", " + e(fmtDate(cashDayOf(D.c.at))) + " " + e(fmtTime(cashHM(D.c.at))) + "</div>" : "") +
+    (hs.length ? "<div class=p><b>Shift handover</b><br>" + hs.map(h => e(fmtTime(cashHM(h.at)) + " · " + h.from + " → " + h.to + " · " + fmtMoney(h.count) + " (" + cashDiffText(h.diff) + ")" + (h.rmk ? " · " + h.rmk : ""))).join("<br>") + "</div>" : "") +
+    "<div class=sg><span>Cashier: ________________</span><span>Manager / Owner: ________________</span></div></div></body></html>";
+}
+function CashBookView({ user, bookings, reservations, openHtml }) {
+  const _h = React.createElement, boss = BO.boss(user), owner = !!user && user.role === "Owner", by = BO.by(user), today = localDateStr();
+  const [tab, setTab] = useState("day"), [d, setD] = useState(today), [ym, setYm] = useState(BO.ym());
+  const [book, setBook] = useState(null), [mon, setMon] = useState(null), [snap, setSnap] = useState(null);
+  const [panel, setPanel] = useState(""), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
+  const [f, setF] = useState({}), [cnt, setCnt] = useState(null), [notes, setNotes] = useState({}), [rmk, setRmk] = useState("");
+  const live = useRef(0), ctx = { bookings, reservations };
+  const load = async () => {
+    const my = ++live.current;
+    const b = await cashBook(d, d, ctx); let s = null;
+    if (b.days[0] && b.days[0].c) s = await BO.list(CashStore.dayKey(d));
+    if (my === live.current) { setBook(b); setSnap(s && s.length ? s : null); }
+    return b;
+  };
+  // reload only when a cash-related field really changed (the app refreshes
+  // these lists often, and every reload reads the cloud)
+  const sig = (bookings || []).map(b => [b.id, b.status, b.paymentMode, b.grandTotal, bkAdvance(b)].join()).join(";") + "|" + (reservations || []).map(r => [r.id, r.status, resAdvTotal(r)].join()).join(";");
+  useEffect(() => { load().catch(e => setMsg("❌ " + e.message)); }, [d, sig]);
+  useEffect(() => { setBook(null); setSnap(null); setPanel(""); setMsg(""); }, [d]);
+  useEffect(() => { if (tab !== "month") return; let ok = true; setMon(null); const end = ym === BO.ym() ? today : ym + "-" + String(BO.daysIn(ym)).padStart(2, "0"); cashBook(ym + "-01", end, ctx).then(b => ok && setMon(b)).catch(e => setMsg("❌ " + e.message)); return () => { ok = false; }; }, [tab, ym]);
+  const D = book && book.days[0];
+  const run = async (fn, okMsg) => { if (busy) return; setBusy(true); setMsg(""); try { if (await fn() !== false) { setPanel(""); if (okMsg) setMsg("✅ " + okMsg); } } catch (e) { setMsg("❌ " + e.message); } finally { try { await load(); } catch (e) {} setBusy(false); } };
+  const openPanel = p => { setMsg(""); setCnt(null); setNotes({}); setRmk(""); setF(p === "in" ? { type: CASH_IN[0], amt: "", who: "", rmk: "" } : p === "out" ? { type: CASH_OUT[0], cat: "Other", amt: "", who: "", rmk: "" } : { amt: "", to: "" }); setPanel(panel === p ? "" : p); };
+  const needRmk = v => { if (String(v || "").trim()) return true; alert("Please write the remarks"); return false; };
+  const saveEntry = () => run(async () => {
+    const amt = r2(f.amt), dir = panel === "in" ? 1 : -1;
+    if (!(amt > 0)) { alert("Enter the amount"); return false; }
+    if (!needRmk(f.rmk)) return false;
+    if (dir < 0 && amt > BO.num(D.exp) && !window.confirm("Only " + fmtMoney(D.exp) + " should be in the drawer. Save a payment of " + fmtMoney(amt) + " anyway?")) return false;
+    // with the Expenses add-on an expense is saved there (and shows here by itself), so it is never counted twice
+    if (f.type === "Expense" && hasFeature("expenses")) {
+      if (CashStore.lastClosed(await CashStore.around(d)) >= d) throw new Error("This day is already closed. Ask the Owner to reopen it.");
+      await ExpStore.add({ date: d, cat: f.cat, amt, mode: "Cash", to: f.who, note: f.rmk.trim(), by });
+    } else await CashStore.put({ id: BO.id("K"), k: "m", date: d, dir, type: f.type === "Expense" ? "Expense: " + f.cat : f.type, amt, who: String(f.who || "").trim().slice(0, 60), rmk: f.rmk.trim().slice(0, 160), by, at: Date.now() });
+    AuditLog.add(dir > 0 ? "CASH_IN" : "CASH_OUT", d + " · " + f.type + " · " + fmtMoney(amt));
+  }, "Saved");
+  const saveOpen = () => run(async () => {
+    if (f.amt === "" || !(r2(f.amt) >= 0)) { alert("Enter the opening cash"); return false; }
+    if (!needRmk(rmk)) return false;
+    await CashStore.put({ id: "O" + d, k: "o", date: d, amt: r2(f.amt), was: D.carried, rmk: rmk.trim().slice(0, 160), by, at: Date.now() });
+    AuditLog.add("CASH_OPENING", d + " · " + fmtMoney(r2(f.amt)));
+  }, "Opening cash saved");
+  const fresh = async () => { const b = await load(), x = b.days[0]; if (r2(x.exp) !== r2(D.exp)) { alert("New cash entries came in while you were counting. The balance is now " + fmtMoney(x.exp) + ". Please check and try again."); return null; } return x; };
+  const saveHand = () => run(async () => {
+    if (cnt == null) { alert("Count the cash first"); return false; }
+    if (!String(f.to || "").trim()) { alert("Who is taking the cash?"); return false; }
+    const diff = r2(cnt - D.exp);
+    if (diff !== 0 && !String(rmk).trim()) { alert("The cash does not match. Please write the reason in remarks."); return false; }
+    const x = await fresh(); if (!x) return false;
+    await CashStore.put({ id: BO.id("H"), k: "h", date: d, from: by, to: String(f.to).trim().slice(0, 40), exp: x.exp, count: cnt, diff, notes, rmk: rmk.trim().slice(0, 160), by, at: Date.now() });
+    AuditLog.add("CASH_HANDOVER", d + " · " + by + " → " + f.to + " · " + fmtMoney(cnt));
+  }, "Handover saved");
+  const saveClose = () => run(async () => {
+    if (cnt == null) { alert("Count the cash first"); return false; }
+    const diff = r2(cnt - D.exp);
+    if (diff !== 0 && !String(rmk).trim()) { alert("The cash does not match. Please write the reason in remarks."); return false; }
+    const x = await fresh(); if (!x) return false;
+    if (!window.confirm("Close " + fmtDate(d) + "?\nShould be: " + fmtMoney(x.exp) + "\nCounted: " + fmtMoney(cnt) + "\n" + cashDiffText(diff) + "\n\nAfter closing, only the Owner can reopen this day.")) return false;
+    const rows = x.rows.map(({ m, ...r }) => r);
+    await BO.tx(CashStore.dayKey(d), () => rows);
+    await CashStore.put({ id: "C" + d, k: "c", date: d, open: x.open, in: x.in, out: x.out, exp: x.exp, count: cnt, diff, notes, rmk: rmk.trim().slice(0, 160), refs: rows.map(r => r.ref), by, at: Date.now() });
+    AuditLog.add("CASH_DAY_CLOSED", d + " · " + fmtMoney(cnt) + (diff ? " · " + cashDiffText(diff) : ""));
+  }, "Day closed. " + "This cash is the opening of the next day.");
+  const reopen = () => run(async () => {
+    if (!owner) return false;
+    if (book.last !== d) { alert("A later day (" + fmtDate(book.last) + ") is closed. Reopen that one first."); return false; }
+    const why = window.prompt("Reopen " + fmtDate(d) + "? Write the reason:"); if (why === null) return false;
+    if (!needRmk(why)) return false;
+    await CashStore.reopen(d, by, why.trim().slice(0, 160)); AuditLog.add("CASH_DAY_REOPENED", d + " · " + why.trim());
+  }, "Day reopened");
+  const remark = r => { const v = window.prompt("Remarks for: " + r.label, r.rmk || ""); if (v === null) return; run(async () => { if (r.m) { if (!needRmk(v)) return false; await CashStore.put({ ...r.m, rmk: v.trim().slice(0, 160) }); } else await CashStore.put({ id: "R" + r.ref, k: "r", date: r.d, ref: r.ref, rmk: v.trim().slice(0, 160), by, at: Date.now() }); }); };
+  const del = r => { if (!window.confirm("Delete this entry?\n" + r.label + " · " + fmtMoney(r.amt))) return; run(async () => { await CashStore.del(r.m); AuditLog.add("CASH_ENTRY_DELETED", r.d + " · " + r.label + " · " + fmtMoney(r.amt)); }, "Entry deleted"); };
+  const rows = D ? (D.c && snap ? snap : D.rows) : [];
+  const head = "Date,Time,Particulars,From,Cash in,Cash out,Balance,Remarks,By";
+  const csvRows = (x, rs) => { let b = BO.num(x.open); return [[x.d, "", "Opening cash", "", "", "", b, x.o ? x.o.rmk : "", ""].map(BO.csvCell).join(",")].concat(rs.map(r => { b = r2(b + r.dir * r.amt); return [x.d, r.t, r.label, r.src, r.dir > 0 ? r.amt : "", r.dir < 0 ? r.amt : "", b, r.rmk, r.by].map(BO.csvCell).join(","); })).concat(x.c ? [[x.d, "", "Counted at closing", "", "", "", x.c.count, (x.c.diff ? cashDiffText(x.c.diff) + " " : "") + (x.c.rmk || ""), x.c.by].map(BO.csvCell).join(",")] : []); };
+  const inp = (label, el, full) => _h("div", { style: full ? { gridColumn: "1 / -1" } : null }, _h("label", { style: BO_LABEL }, label), el);
+  const tile = (l, v, c, t) => _h("div", { key: l, className: "card", style: { padding: "10px 12px" } }, _h("div", { style: { fontSize: 11.5, color: "var(--muted)", fontWeight: 700 } }, l), _h("div", { "data-t": t, style: { fontSize: 18, fontWeight: 800, color: c || "var(--navy)" } }, v == null ? "—" : typeof v === "string" ? v : fmtMoney(v)));
+  const small = { width: "auto", padding: "8px 12px", fontSize: 12.5 };
+  const diffLine = cnt != null && D && _h("div", { "data-t": "cash-diff", role: "status", style: { margin: "10px 0 0", padding: "9px 12px", borderRadius: 10, fontWeight: 700, fontSize: 13.5, background: r2(cnt - D.exp) === 0 ? "#dcfce7" : "#fef2f2", color: r2(cnt - D.exp) === 0 ? "#166534" : "#b91c1c" } }, "Should be " + fmtMoney(D.exp) + " · counted " + fmtMoney(cnt) + " · " + cashDiffText(r2(cnt - D.exp)));
+  const rmkBox = (l) => inp(l, _h("input", { "data-t": "cash-rmk", value: rmk, maxLength: 160, onChange: e => setRmk(e.target.value), style: BO_FIELD }), true);
+  const form = panel === "in" || panel === "out" ? _h("div", { className: "card", "data-t": "cash-form", style: { padding: 14, marginBottom: 12 } },
+      _h("b", { style: { color: "var(--navy)" } }, panel === "in" ? "➕ Cash in" : "➖ Cash out"),
+      _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
+        inp("Type", _h("select", { "data-t": "cash-type", value: f.type, onChange: e => setF({ ...f, type: e.target.value }), style: BO_FIELD }, (panel === "in" ? CASH_IN : CASH_OUT).map(x => _h("option", { key: x }, x)))),
+        inp("Amount (₹)", _h("input", { "data-t": "cash-amt", type: "number", min: 0, inputMode: "decimal", value: f.amt, onChange: e => setF({ ...f, amt: e.target.value }), style: BO_FIELD })),
+        f.type === "Expense" && inp("Category", _h("select", { "data-t": "cash-cat", value: f.cat, onChange: e => setF({ ...f, cat: e.target.value }), style: BO_FIELD }, EXP_CATS.map(x => _h("option", { key: x }, x)))),
+        inp(panel === "in" ? "Received from" : "Paid to", _h("input", { "data-t": "cash-who", value: f.who, maxLength: 60, onChange: e => setF({ ...f, who: e.target.value }), style: BO_FIELD }), f.type !== "Expense"),
+        inp("Remarks *", _h("input", { "data-t": "cash-rmk", value: f.rmk, maxLength: 160, onChange: e => setF({ ...f, rmk: e.target.value }), style: BO_FIELD }), true)),
+      f.type === "Expense" && hasFeature("expenses") && _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 6 } }, "Also shows in Expenses. No need to enter it there again."),
+      _h("button", { className: "btn-p", "data-t": "cash-save", disabled: busy, onClick: saveEntry, style: { width: "100%", marginTop: 10 } }, busy ? "Saving…" : "Save"))
+    : panel === "hand" || panel === "close" ? _h("div", { className: "card", "data-t": "cash-form", style: { padding: 14, marginBottom: 12 } },
+      _h("b", { style: { color: "var(--navy)" } }, panel === "hand" ? "🤝 Shift handover" : "🔒 Close the day"),
+      panel === "hand" && inp("Handing over to", _h("input", { "data-t": "cash-to", value: f.to, maxLength: 40, onChange: e => setF({ ...f, to: e.target.value }), placeholder: "Name of the person taking the cash", style: BO_FIELD })),
+      _h("div", { style: { marginTop: 10 } }, _h(CashCount, { key: panel, onChange: (t, n) => { setCnt(t); setNotes(n); } })), diffLine,
+      rmkBox(cnt != null && D && r2(cnt - D.exp) !== 0 ? "Remarks * (why does it not match?)" : "Remarks"),
+      _h("button", { className: "btn-p", "data-t": "cash-save", disabled: busy, onClick: panel === "hand" ? saveHand : saveClose, style: { width: "100%", marginTop: 10 } }, busy ? "Saving…" : panel === "hand" ? "Save handover" : "🔒 Close the day"))
+    : panel === "open" || (D && D.open == null && !D.locked) ? _h("div", { className: "card", "data-t": "cash-form", style: { padding: 14, marginBottom: 12, background: "#fffbeb" } },
+      _h("b", { style: { color: "var(--navy)" } }, D.open == null ? "Start the cash book" : "✏️ Change opening cash"),
+      D.open == null && _h("div", { style: { fontSize: 12.5, margin: "4px 0" } }, "How much cash was in the drawer at the start of " + fmtDate(d) + "? You enter this only once. After that each closing becomes the next opening."),
+      inp("Opening cash (₹)", _h("input", { "data-t": "cash-open-amt", type: "number", min: 0, inputMode: "decimal", value: f.amt || "", onChange: e => setF({ ...f, amt: e.target.value }), style: BO_FIELD })),
+      rmkBox("Remarks *"),
+      _h("button", { className: "btn-p", "data-t": "cash-save", disabled: busy, onClick: saveOpen, style: { width: "100%", marginTop: 10 } }, "Save opening cash")) : null;
+  let bal = D ? BO.num(D.open) : 0;
+  const hands = D ? book.recs.filter(x => x.date === d && (x.k === "h" || x.k === "x")).sort((a, b) => a.at - b.at) : [];
+  const chg = D && D.c && snap ? (() => { const lv = {}; D.rows.forEach(r => { lv[r.ref] = r; }); const lt = new Set(D.late.map(r => r.ref)), sn = new Set(snap.map(r => r.ref)); return snap.filter(r => !lv[r.ref]).map(r => "Removed: " + r.label + " · " + fmtMoney(r.amt)).concat(snap.filter(r => lv[r.ref] && (lv[r.ref].amt !== r.amt || lv[r.ref].dir !== r.dir)).map(r => "Changed: " + r.label + " · " + fmtMoney(r.amt) + " → " + fmtMoney(lv[r.ref].amt))).concat(D.rows.filter(r => !sn.has(r.ref) && !lt.has(r.ref)).map(r => "Added: " + r.label + " · " + fmtMoney(r.amt))); })() : [];
+  const rowEl = r => { bal = r2(bal + r.dir * r.amt); return _h("div", { key: r.ref, className: "card", "data-t": "cash-row", style: { padding: "9px 12px", marginBottom: 6, display: "flex", gap: 10, alignItems: "center" } },
+    _h("div", { style: { flex: 1, minWidth: 0 } }, _h("div", { style: { fontWeight: 700, fontSize: 13.5 } }, r.label), _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, [r.t && fmtTime(r.t), r.src === "Manual" ? "" : r.src, r.by].filter(Boolean).join(" · ")), r.rmk && _h("div", { style: { fontSize: 12, color: "#1e3a5f", marginTop: 2, overflowWrap: "anywhere" } }, "📝 " + r.rmk)),
+    !D.locked && _h("button", { "aria-label": "Remarks for " + r.label, title: "Remarks", "data-t": "cash-note", onClick: () => remark(r), style: { border: "none", background: "transparent", cursor: "pointer", fontSize: 15, padding: 6 } }, "✏️"),
+    !D.locked && r.m && boss && _h("button", { "aria-label": "Delete " + r.label, "data-t": "cash-del", onClick: () => del(r), style: { border: "none", background: "transparent", cursor: "pointer", fontSize: 15, padding: 6 } }, "🗑️"),
+    _h("div", { style: { textAlign: "right", whiteSpace: "nowrap" } }, _h("b", { style: { color: r.dir > 0 ? "#15803d" : "#b91c1c" } }, (r.dir > 0 ? "+ " : "− ") + fmtMoney(r.amt)), D.open != null && _h("div", { style: { fontSize: 11, color: "var(--muted)" } }, "Bal " + fmtMoney(bal)))); };
+  const dayBody = _h(React.Fragment, null,
+    _h("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 10 } },
+      _h("button", { className: "btn-s", "aria-label": "Previous day", "data-t": "cash-prev", onClick: () => setD(cashAddDay(d, -1)), style: { width: 42 } }, "‹"),
+      _h("input", { type: "date", "aria-label": "Date", "data-t": "cash-date", value: d, max: today, onChange: e => e.target.value && e.target.value <= today && setD(e.target.value), style: { ...BO_FIELD, textAlign: "center", fontWeight: 700 } }),
+      _h("button", { className: "btn-s", "aria-label": "Next day", "data-t": "cash-next", disabled: d >= today, onClick: () => setD(cashAddDay(d, 1)), style: { width: 42 } }, "›"),
+      _h("button", { className: "btn-s", "aria-label": "Refresh", title: "Refresh", onClick: () => run(async () => {}), style: { width: 42 } }, "🔄")),
+    !D ? _h("div", { style: { padding: 16, color: "var(--muted)" } }, "Loading…") : _h(React.Fragment, null,
+      D.c && _h("div", { "data-t": "cash-closed", style: { background: "#dcfce7", color: "#166534", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 10 } }, _h("b", null, "🔒 Day closed"), " by " + D.c.by + " · " + fmtTime(cashHM(D.c.at)) + " · counted ", _h("b", null, fmtMoney(D.c.count)), " · " + cashDiffText(D.c.diff), cashNotesText(D.c.notes) && _h("div", { style: { fontSize: 12 } }, cashNotesText(D.c.notes)), D.c.rmk && _h("div", { style: { fontSize: 12.5 } }, "📝 " + D.c.rmk)),
+      !D.c && D.locked && _h("div", { style: { background: "#f1f5f9", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 10 } }, "🔒 This day was not closed separately. It is locked because " + fmtDate(book.last) + " is closed."),
+      !D.locked && book.openBefore.length > 0 && _h("div", { "data-t": "cash-open-before", role: "alert", style: { background: "#fffbeb", color: "#92400e", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 10 } }, "⚠️ " + fmtDate(book.openBefore[book.openBefore.length - 1]) + " is not closed yet. Its balance has been carried forward. ", _h("button", { onClick: () => setD(book.openBefore[book.openBefore.length - 1]), style: { border: "none", background: "none", textDecoration: "underline", color: "inherit", fontWeight: 700, cursor: "pointer", padding: 4 } }, "Open that day")),
+      _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8, marginBottom: 6 } }, tile("Opening cash", D.open, null, "cash-open"), tile("Cash in", D.in, "#15803d", "cash-in"), tile("Cash out", D.out, "#b91c1c", "cash-out"), tile(D.c ? "Closing (by entries)" : "Cash in drawer should be", D.exp, null, "cash-exp")),
+      _h("div", { style: { fontSize: 12, color: "var(--muted)", margin: "0 2px 10px" } }, D.o ? "Opening set by " + D.o.by + " · 📝 " + D.o.rmk + (D.o.was != null && D.o.was !== D.o.amt ? " (carried forward was " + fmtMoney(D.o.was) + ")" : "") + " " : D.open != null ? "Opening = previous closing. " : "", !D.locked && boss && D.open != null && _h("button", { "data-t": "cash-open-edit", onClick: () => { openPanel("open"); }, style: { border: "none", background: "none", color: "var(--navy)", textDecoration: "underline", cursor: "pointer", fontSize: 12, padding: 2 } }, "Change opening")),
+      _h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 } },
+        !D.locked && D.open != null && [["in", "➕ Cash in"], ["out", "➖ Cash out"], ["hand", "🤝 Handover"], ["close", "🔒 Close day"]].map(([p, l]) => _h("button", { key: p, className: panel === p ? "btn-p" : "btn-s", "data-t": "cash-b-" + p, "aria-pressed": panel === p, onClick: () => openPanel(p), style: small }, l)),
+        D.c && owner && _h("button", { className: "btn-s", "data-t": "cash-reopen", disabled: busy, onClick: reopen, style: small }, "🔓 Reopen day"),
+        D.open != null && _h("button", { className: "btn-s", "data-t": "cash-print", onClick: () => openHtml("CashBook_" + d, cashDayHTML(D, rows, book.recs)), style: small }, "🖨️ Print"),
+        D.open != null && _h("button", { className: "btn-s", "data-t": "cash-csv", onClick: () => downloadCSV([head].concat(csvRows(D, rows)).join("\n"), "AtithiBook_CashBook_" + d + ".csv"), style: small }, "⬇️ CSV")),
+      msg && _h("div", { role: "status", "data-t": "cash-msg", style: { fontSize: 13, marginBottom: 10, color: /^❌/.test(msg) ? "#b91c1c" : "#166534" } }, msg),
+      form,
+      hands.map(h => _h("div", { key: h.id, "data-t": "cash-hand", style: { background: "#eff6ff", borderRadius: 10, padding: "9px 12px", fontSize: 12.5, marginBottom: 6 } }, h.k === "x" ? "🔓 Reopened by " + h.by + " · " + fmtDate(cashDayOf(h.at)) + " " + fmtTime(cashHM(h.at)) : ["🤝 " + fmtTime(cashHM(h.at)) + " · ", _h("b", { key: 1 }, h.from + " → " + h.to), " · " + fmtMoney(h.count) + " · " + cashDiffText(h.diff)], h.rmk && _h("div", null, "📝 " + h.rmk))),
+      rows.length === 0 && _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: 8 } }, "No cash entries on this day."),
+      rows.map(rowEl),
+      D.late.length > 0 && _h("div", { "data-t": "cash-late", style: { marginTop: 10, background: "#fffbeb", borderRadius: 10, padding: "10px 12px", fontSize: 12.5 } }, _h("b", null, "After closing (added to the next day's opening)"), D.late.map(r => _h("div", { key: r.ref }, r.label + " · " + (r.dir > 0 ? "+ " : "− ") + fmtMoney(r.amt)))),
+      chg.length > 0 && _h("div", { "data-t": "cash-changed", style: { marginTop: 10, background: "#fef2f2", color: "#991b1b", borderRadius: 10, padding: "10px 12px", fontSize: 12.5 } }, _h("b", null, "⚠️ Entries changed after this day was closed"), chg.map((x, i) => _h("div", { key: i }, x)))));
+  const md = mon ? mon.days.filter(x => x.open != null) : [], sum = k => r2(md.reduce((t, x) => t + BO.num(x[k]), 0));
+  const td = (v, o) => _h("td", { style: { padding: "7px 8px", textAlign: "right", whiteSpace: "nowrap", ...(o || {}) } }, v);
+  const monBody = _h(React.Fragment, null, boMonthPicker(ym, setYm), !mon ? _h("div", { style: { padding: 16, color: "var(--muted)" } }, "Loading…") : md.length === 0 ? _h("div", { style: { padding: 8, color: "var(--muted)", fontSize: 13 } }, "The cash book was not started in this month.") : _h(React.Fragment, null,
+    _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 8, marginBottom: 10 } }, tile("Opening", md[0].open), tile("Total cash in", sum("in"), "#15803d", "cm-in"), tile("Total cash out", sum("out"), "#b91c1c", "cm-out"), tile("Closing", md[md.length - 1].c ? md[md.length - 1].c.count : md[md.length - 1].exp, null, "cm-close"), tile("Total short / extra", cashDiffText(r2(md.reduce((t, x) => t + (x.c ? x.c.diff : 0), 0))), "#b45309", "cm-diff")),
+    _h("button", { className: "btn-s", "data-t": "cm-csv", onClick: () => downloadCSV(["Date,Opening,Cash in,Cash out,Should be,Counted,Difference,Closed by,Remarks"].concat(md.map(x => [x.d, x.open, x.in, x.out, x.exp, x.c ? x.c.count : "", x.c ? x.c.diff : "", x.c ? x.c.by : "not closed", x.c ? x.c.rmk : ""].map(BO.csvCell).join(","))).concat(["", "ALL ENTRIES", head]).concat(md.flatMap(x => csvRows(x, x.rows))).join("\n"), "AtithiBook_CashBook_" + ym + ".csv"), style: { ...small, marginBottom: 10 } }, "⬇️ Month CSV (for CA)"),
+    _h("div", { className: "card", style: { overflowX: "auto", padding: 4 } }, _h("table", { "data-t": "cm-table", style: { width: "100%", borderCollapse: "collapse", fontSize: 12.5 } },
+      _h("thead", null, _h("tr", null, ["Date", "Opening", "In", "Out", "Closing", "Short / extra"].map((x, i) => _h("th", { key: x, style: { padding: "7px 8px", textAlign: i ? "right" : "left", color: "var(--muted)", whiteSpace: "nowrap" } }, x)))),
+      _h("tbody", null, md.map((x, i) => _h("tr", { key: x.d, onClick: () => { setD(x.d); setTab("day"); }, style: { cursor: "pointer", background: i % 2 ? "#f8fafc" : "transparent" } }, td((x.c ? "🔒 " : "🟡 ") + Number(x.d.slice(8)), { textAlign: "left", fontWeight: 700 }), td(fmtMoney(x.open)), td(fmtMoney(x.in), { color: "#15803d" }), td(fmtMoney(x.out), { color: "#b91c1c" }), td(fmtMoney(x.c ? x.c.count : x.exp), { fontWeight: 700 }), td(x.c ? cashDiffText(x.c.diff) : "not closed", { color: x.c && x.c.diff ? "#b91c1c" : "var(--muted)" })))))),
+    _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 6 } }, "🔒 closed · 🟡 not closed. Tap a day to open it.")));
+  return boPage("💵 Cash Book", "Cash only. Room, restaurant, advance and expense entries paid in cash come here by themselves.", _h(React.Fragment, null, boTabs([["day", "Day"], ["month", "Month"]], tab, setTab), tab === "day" ? dayBody : monBody));
+}
+
 // ── Stock & Inventory ──────────────────────────────────────────────────
 const STOCK_UNITS = ["pcs", "kg", "g", "litre", "ml", "packet", "box", "bottle", "dozen", "set"];
 const StockStore = {
@@ -18449,7 +18739,7 @@ function App() {
     // switched off) show a neutral screen — never fall back to the
     // revenue dashboard.
     const allowed = permsFor(permissions, user.role).filter(v => !FEATURE_GATED_VIEWS[v] || hasFeature(FEATURE_GATED_VIEWS[v]));
-    const fallback = allowed.includes("dash") ? "dash" : allowed[0] || "none";
+    const fallback = allowed.includes("dash") ? "dash" : allowed.find(v => v !== "editbill") || "none";
     if (RECORD_VIEWS.includes(view) && recordTabsFor(user.role, permissions).some(t => t.id === view)) return;
     if (view === "access") { setView(fallback); return; }
     if (view !== "none" && !allowed.includes(view) && !(view === "reserve" && allowed.includes("checkin"))) { setView(fallback); return; }
@@ -19335,7 +19625,7 @@ function App() {
   };
   const savePermissions = async p0 => {
     const p = { ...(p0 || {}) };
-    Object.keys(p).forEach(r => { if (Array.isArray(p[r]) && p[r].indexOf("qrv1") < 0) p[r] = p[r].concat(["qrv1"]); if (Array.isArray(p[r]) && p[r].indexOf("bqv1") < 0) p[r] = p[r].concat(["bqv1"]); });
+    Object.keys(p).forEach(r => { if (Array.isArray(p[r]) && p[r].indexOf("qrv1") < 0) p[r] = p[r].concat(["qrv1"]); if (Array.isArray(p[r]) && p[r].indexOf("bqv1") < 0) p[r] = p[r].concat(["bqv1"]); if (Array.isArray(p[r]) && p[r].indexOf("cbv1") < 0) p[r] = p[r].concat(["cbv1"]); });
     setPermissions(p);
     await WS.set("permissions", p);
     AuditLog.add('ACCESS_CONTROL_CHANGED', user?.u || '');
@@ -19492,7 +19782,7 @@ function App() {
       roomId: d.roomId, checkIn: d.checkIn, checkOut: d.checkOut,
       name: d.name, mobile: d.mobile, adults: d.adults, children: d.children,
       rate: d.rate, roomTotal: d.roomTotal, note: d.note || "",
-      advances: d.advance > 0 ? [{ amount: d.advance, mode: d.mode, date: todayStr(), by: user?.name || user?.u || "" }] : [],
+      advances: d.advance > 0 ? [{ amount: d.advance, mode: d.mode, date: todayStr(), at: Date.now(), by: user?.name || user?.u || "" }] : [],
       status: "reserved", createdAt: now, updatedAt: now, createdBy: user?.name || user?.u || ""
     };
     await saveRes([...reservations, r]);
@@ -19501,7 +19791,7 @@ function App() {
   const handleResAdvance = async (id, amount, mode) => {
     const r = reservations.find(x => x.id === id);
     if (!r) return;
-    await patchRes(id, { advances: [...(r.advances || []), { amount, mode, date: todayStr(), by: user?.name || user?.u || "" }] });
+    await patchRes(id, { advances: [...(r.advances || []), { amount, mode, date: todayStr(), at: Date.now(), by: user?.name || user?.u || "" }] });
     AuditLog.add("RESERVATION_ADVANCE", r.name + " · ₹" + amount + " " + mode);
   };
   const handleResCancel = async (id, outcome) => {
@@ -19522,7 +19812,7 @@ function App() {
   const handleBookingAdvance = async (bid, amount, mode) => {
     const b = bookings.find(x => x.id === bid);
     if (!b) return;
-    const advs = [...(Array.isArray(b.advances) ? b.advances : (Number(b.advance) > 0 ? [{ amount: Number(b.advance), mode: "Cash", date: b.checkIn }] : [])), { amount, mode, date: todayStr(), by: user?.name || user?.u || "" }];
+    const advs = [...(Array.isArray(b.advances) ? b.advances : (Number(b.advance) > 0 ? [{ amount: Number(b.advance), mode: "Cash", date: b.checkIn }] : [])), { amount, mode, date: todayStr(), at: Date.now(), by: user?.name || user?.u || "" }];
     const updated = { ...b, advances: advs, advance: advs.reduce((t, a) => t + (Number(a.amount) || 0), 0) };
     await saveBk(bookings.map(x => x.id === bid ? updated : x));
     AuditLog.add("ADVANCE_RECEIVED", b.name + " · Room " + b.roomId + " · ₹" + amount + " " + mode);
@@ -19779,7 +20069,7 @@ function App() {
   };
   // ── Owner: fix / delete a wrong entry (see BookingOwnerActions) ──
   const handleOwnerEdit = async (bid, changes, reason) => {
-    if (!user || user.role !== "Owner") { alert("Only the Owner can edit entries"); return false; }
+    if (!canEditEntries(user, permissions)) { alert("Editing entries is not enabled for your login. Please ask the Owner."); return false; }
     const b = bookings.find(x => x.id === bid);
     if (!b || (b.status !== "active" && b.status !== "checkedout")) { alert("Entry not found — please refresh and try again"); return false; }
     const isActive = b.status === "active";
@@ -19815,7 +20105,7 @@ function App() {
       const base = driverCommissionBase(ub);
       DriverComm._write("commissions", cur => cur.map(r => r.bookingId === bid && r.status !== "paid" ? { ...r, base, amount: DriverComm.amount(base, r.pct), guest: ub.name, roomId: ub.roomId, updatedAt: nowIso } : r)).catch(() => {});
     }
-    AuditLog.add(isActive ? "OWNER_EDIT_CHECKIN" : "OWNER_EDIT_BILL", bid + (b.invoiceNo ? " " + b.invoiceNo : "") + " — " + (reason || "no reason"));
+    AuditLog.add((user.role === "Owner" ? "OWNER_" : "STAFF_") + (isActive ? "EDIT_CHECKIN" : "EDIT_BILL"), bid + (b.invoiceNo ? " " + b.invoiceNo : "") + " — " + (reason || "no reason"));
     if (modal?.b?.id === bid) setModal(p => ({ ...p, b: ub, room: newRoom }));
     alert("✅ Entry updated" + (isActive ? "" : " — new bill: " + fmtMoney(ub.grandTotal)));
     return true;
@@ -20071,7 +20361,7 @@ function App() {
       // login (e.g. Restaurant) never renders the dashboard even briefly.
       if (u && u.role !== "Owner") {
         const ok = permsFor(permissions, u.role).filter(v => !FEATURE_GATED_VIEWS[v] || hasFeature(FEATURE_GATED_VIEWS[v]));
-        setView(ok.includes("dash") ? "dash" : ok[0] || "none");
+        setView(ok.includes("dash") ? "dash" : ok.find(v => v !== "editbill") || "none");
       }
       if (u.mustChange) setChangePwd(true);
     }
@@ -20353,8 +20643,8 @@ function App() {
     bookings: viewBookings,
     rooms: rooms,
     user: user,
-    onOwnerEdit: handleOwnerEdit,
-    onOwnerDelete: handleOwnerDelete
+    onOwnerEdit: canEditEntries(user, permissions) ? handleOwnerEdit : null,
+    onOwnerDelete: user && user.role === "Owner" ? handleOwnerDelete : null
   }), view === "restaurant" && hasFeature("restaurant") && /*#__PURE__*/React.createElement(RestaurantView, {
     rooms: rooms,
     bookings: viewBookings,
@@ -20362,7 +20652,10 @@ function App() {
     onAddCharge: handleAddCharge,
     profile: profile,
     onSaveTables: list => saveProfile({ ...profile, restaurantTables: list }),
-    openHtmlBill: bill => setInvoiceView({ kind: "rbill", bill, label: bill.preview ? "Bill preview" : bill.id, html: buildRestaurantBillHTML(bill) })
+    openHtmlBill: async bill => {
+      if (billUpi(bill)) await loadQrLib().catch(() => {}); // the Scan & Pay QR
+      setInvoiceView({ kind: "rbill", bill, label: bill.preview ? "Bill preview" : bill.id, html: buildRestaurantBillHTML(bill) });
+    }
   }), view === "kiosk" && hasFeature("kiosk") && user.role === "Kiosk" && React.createElement(KioskView, {
     user: user, rooms: rooms, bookings: viewBookings
   }), view === "banquet" && hasFeature("banquet") && /*#__PURE__*/React.createElement(BanquetView, {
@@ -20378,6 +20671,7 @@ function App() {
   }), view === "staff" && hasFeature("staff_attendance") && React.createElement(StaffView, { user }),
   view === "stock" && hasFeature("stock") && React.createElement(StockView, { user }),
   view === "expenses" && hasFeature("expenses") && React.createElement(ExpensesView, { user }),
+  view === "cash" && hasFeature("cash_book") && React.createElement(CashBookView, { user, bookings, reservations, openHtml: (label, html) => setInvoiceView({ kind: "rbill", bill: null, label, html }) }),
   view === "reports" && React.createElement(ReportsView, { user, bookings, rooms }),
   view === "kitchen" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(KitchenView, {
     user: user, orders: roomOrders, token: profile.roomOrderToken || ""
@@ -20456,8 +20750,8 @@ function App() {
     groupMembers: liveB.groupId ? bookings.filter(x => x.groupId === liveB.groupId && x.status !== "deleted") : [],
     onExtendStay: handleExtendStay,
     onAddAdvance: handleBookingAdvance,
-    onOwnerEdit: handleOwnerEdit,
-    onOwnerDelete: handleOwnerDelete,
+    onOwnerEdit: canEditEntries(user, permissions) ? handleOwnerEdit : null,
+    onOwnerDelete: user && user.role === "Owner" ? handleOwnerDelete : null,
     onClose: () => setModal(null)
   }), modal?.type === "editRoom" && /*#__PURE__*/React.createElement(RoomEditModal, {
     room: modal.room,
