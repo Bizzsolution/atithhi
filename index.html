@@ -2894,7 +2894,7 @@ function restBillModel(bill) {
   if (bill.cust || bill.phone) meta.push({ t: [bill.cust, bill.phone].filter(Boolean).join(" ") });
   const sums = [];
   if (n(bill.discount) > 0) { sums.push(["Items total", rs2(bill.gross)]); sums.push(["Discount" + (bill.discLabel ? " (" + bill.discLabel + ")" : ""), "-" + rs2(bill.discount), 1]); }
-  sums.push([bill.inclusive ? "Subtotal (before GST)" : "Subtotal", rs2(bill.taxable)]);
+  sums.push([bill.inclusive ? "Subtotal (excl. GST)" : "Subtotal", rs2(bill.taxable)]);
   sums.push(["CGST (" + pct + "%)", rs2(bill.cgst)]); sums.push(["SGST (" + pct + "%)", rs2(bill.sgst)]);
   const off = Math.round((n(bill.total) - n(bill.taxable) - n(bill.cgst) - n(bill.sgst)) * 100) / 100;
   if (off !== 0) sums.push(["Round off", rs2(off)]);
@@ -2902,23 +2902,23 @@ function restBillModel(bill) {
     note: bill.inclusive ? "Rates include GST" : "" };
 }
 function billEscPos(bill, widthMm) {
-  const w58 = widthMm === 58, cols = w58 ? 32 : 48, W = w58 ? [11, 4, 8, 9] : [22, 5, 10, 11];
+  const w58 = widthMm === 58, cols = w58 ? 32 : 48, W = w58 ? [12, 3, 8, 9] : [21, 6, 10, 11]; // same columns as BillBlitz
   const M = restBillModel(bill), bytes = [], A = escposAscii;
   const push = (...b) => b.forEach(x => bytes.push(x & 0xff));
   const line = t => { t = A(t); for (let i = 0; i < t.length; i++) bytes.push(t.charCodeAt(i)); push(0x0a); };
   const wrap = t => escposWrap(A(t), cols).forEach(line);
-  const bold = on => push(0x1b, 0x45, on ? 1 : 0), align = v => push(0x1b, 0x61, v), tall = on => push(0x1d, 0x21, on ? 1 : 0);
+  const bold = on => push(0x1b, 0x45, on ? 1 : 0), align = v => push(0x1b, 0x61, v), tall = on => push(0x1b, 0x21, on ? 0x18 : 0) /* tall + bold */;
   const hr = c => line((c || "-").repeat(cols));
   const pad = (l, v) => { l = A(l); v = A(v); const ls = escposWrap(l, cols - v.length - 1); ls.forEach((x, i) => line(i === ls.length - 1 ? x + " ".repeat(cols - x.length - v.length) + v : x)); };
   // a number too wide for its column loses the paise rather than the alignment
   const cell = (v, w) => { v = String(v); if (v.length >= w && /\.\d\d$/.test(v)) v = v.replace(/\.\d\d$/, ""); return v.padStart(w); };
   const rs = v => (v[0] === "-" ? "-Rs." + v.slice(1) : "Rs." + v);
-  push(0x1b, 0x40); align(1); bold(1); wrap(M.name); bold(0); M.head.forEach(wrap); hr();
+  push(0x1b, 0x40); push(0x1b, 0x21, 0); align(1); bold(1); wrap(M.name); bold(0); M.head.forEach(wrap); hr();
   bold(1); line(M.title); bold(0); M.meta.forEach(m => { if (m.b) bold(1); wrap(m.t); if (m.b) bold(0); });
   align(0); hr(); bold(1); line("Item".padEnd(W[0]) + "Qty".padStart(W[1]) + "Rate".padStart(W[2]) + "Amount".padStart(W[3])); bold(0); hr();
   M.items.forEach(i => escposWrap(A(i.name), W[0] - 1).forEach((p, k) => line(k ? p : p.padEnd(W[0]) + cell(i.qty, W[1]) + cell(i.rate, W[2]) + cell(i.amt, W[3]))));
   hr("="); M.sums.forEach(x => pad(x[0], rs(x[1])));
-  bold(1); tall(1); pad("TOTAL", rs(M.total)); tall(0); bold(0);
+  tall(1); pad("TOTAL", rs(M.total)); tall(0); bold(0);
   if (M.paid) pad("Paid by", M.paid);
   hr(); align(1);
   const q = M.upi && window.qrcode ? billQr(M.upi.uri) : null;
@@ -2935,21 +2935,27 @@ function billEscPos(bill, widthMm) {
   align(0); push(0x1b, 0x64, 0x04); push(0x1d, 0x56, 0x42, 0x00);
   return new Uint8Array(bytes);
 }
-const REST_BILL_CSS = ".rb{font-family:'Courier New',Courier,monospace;color:#000;line-height:1.35;font-size:1em}.rb .c{text-align:center}.rb .b{font-weight:700}.rb .hn{font-size:1.35em;font-weight:700}.rb .hr{border-top:1px dashed #000;margin:.45em 0}.rb .hr2{border-top:3px double #000;margin:.45em 0}.rb table{width:100%;border-collapse:collapse;table-layout:fixed}.rb td,.rb th{border:0;background:none;padding:.15em 0;font-size:1em;text-align:right;vertical-align:top;font-family:inherit;text-transform:none;color:#000}.rb td:first-child,.rb th:first-child{text-align:left;width:40%;overflow-wrap:anywhere;padding-right:.3em}.rb th:nth-child(2),.rb td:nth-child(2){width:12%}.rb .r{display:flex;justify-content:space-between;gap:.6em}.rb .r span:last-child{white-space:nowrap}.rb .g{font-size:1.45em;font-weight:700}.rb .qr{display:block;margin:.3em auto;image-rendering:pixelated}.rb .pw{font-size:.85em}";
+const REST_BILL_CSS = ".rb{font-family:'Courier New',Courier,monospace;color:#000;line-height:1.35;font-size:1em}.rb .c{text-align:center}.rb .b{font-weight:700}.rb .hn{font-size:1.35em;font-weight:700}.rb .hr{border-top:1px dashed #000;margin:.45em 0}.rb .hr2{border-top:3px double #000;margin:.45em 0}.rb table{width:100%;border-collapse:collapse;table-layout:fixed}.rb td,.rb th{border:0;background:none;padding:.15em 0;font-size:1em;text-align:right;vertical-align:top;font-family:inherit;text-transform:none;color:#000}.rb td,.rb th{white-space:nowrap}.rb td:first-child,.rb th:first-child{text-align:left;white-space:normal;overflow-wrap:break-word;padding-right:.4em}.rb thead th{border-bottom:1px dashed #000;padding-bottom:.35em}.rb tbody tr:first-child td{padding-top:.4em}.rb .r{display:flex;justify-content:space-between;gap:.6em}.rb .r span:last-child{white-space:nowrap}.rb .g{font-size:1.45em;font-weight:700}.rb .qr{display:block;margin:.3em auto;image-rendering:pixelated}.rb .pw{font-size:.85em}";
 function restBillBody(bill, qrSize) {
   const M = restBillModel(bill), e = escHtml, rs = v => (v[0] === "-" ? "-Rs." + v.slice(1) : "Rs." + v);
   const r = (l, v, k) => "<div class='r" + (k ? " " + k : "") + "'><span>" + e(l) + "</span><span>" + e(v) + "</span></div>";
   const q = M.upi && window.qrcode ? billQr(M.upi.uri) : null;
   return "<div class=rb><div class='c hn'>" + e(M.name) + "</div>" + M.head.map(x => "<div class=c>" + e(x) + "</div>").join("") + "<div class=hr></div><div class='c b'>" + e(M.title) + "</div>" + M.meta.map(m => "<div class='c" + (m.b ? " b" : "") + "'>" + e(m.t) + "</div>").join("") +
-    "<div class=hr></div><table><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></table><div class=hr></div><table>" + M.items.map(i => "<tr><td>" + e(i.name) + "</td><td>" + e(i.qty) + "</td><td>" + e(i.rate) + "</td><td>" + e(i.amt) + "</td></tr>").join("") + "</table><div class=hr2></div>" +
+    "<div class=hr></div><table><colgroup><col><col style='width:2.6em'><col style='width:5.1em'><col style='width:5.6em'></colgroup><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>" + M.items.map(i => "<tr><td>" + e(i.name) + "</td><td>" + e(i.qty) + "</td><td>" + e(i.rate) + "</td><td>" + e(i.amt) + "</td></tr>").join("") + "</tbody></table><div class=hr2></div>" +
     M.sums.map(x => r(x[0], rs(x[1]))).join("") + r("TOTAL", rs(M.total), "g") + (M.paid ? r("Paid by", M.paid) : "") + "<div class=hr></div>" +
     (q ? "<div class='c b'>Scan &amp; Pay Rs." + e(M.total) + "</div><img class=qr alt='UPI QR' width=" + qrSize + " height=" + qrSize + " src='" + q.createDataURL(6, 0) + "'><div class=c>UPI: " + e(M.upi.pa) + "</div><div class=hr></div>" : "") +
     (M.note ? "<div class=c>" + e(M.note) + "</div>" : "") + "<div class=c>Thank you! Visit again :)</div><div class='c pw'>Powered by AtithiBook</div></div>";
 }
+// v5.49.4: like BillBlitz, no page size is forced — the printer driver decides
+// the paper, and the slip is a fixed-width block that shrinks (text too) when
+// the real paper is narrower. So nothing is cut on the right, whatever is set.
 function billThermalHTML(bill, widthMm) {
   const w58 = widthMm === 58;
   return "<!DOCTYPE html><html><head><meta charset=utf-8><title>Bill " + escHtml(bill.id || "") + "</title><style>" +
-    "@page{size:" + (w58 ? "58mm" : "80mm") + " auto;margin:" + (w58 ? "2mm" : "3mm") + "}*{box-sizing:border-box;margin:0;padding:0}body{width:" + (w58 ? "52mm" : "72mm") + ";margin:0 auto;font-size:" + (w58 ? 10.5 : 13) + "px;color:#000}" + REST_BILL_CSS + "</style></head><body>" + restBillBody(bill, w58 ? 115 : 135) + "</body></html>";
+    "@page{size:auto;margin:0}*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;background:#fff}.slip{width:" + (w58 ? "48mm" : "72mm") + ";max-width:100%;margin:0 auto;padding:2mm 0;container-type:inline-size;color:#000}" +
+    // driver left on A4 / Letter: a thermal head prints only the left side
+    "@media print and (min-width:120mm){.slip{margin-left:4mm}}" + REST_BILL_CSS +
+    ".slip .rb{font-size:" + (w58 ? 9 : 13) + "px;font-size:min(" + (w58 ? "9.4px" : "13px") + ",5.1cqw);font-weight:700}.slip .qr{width:" + (w58 ? "30mm" : "36mm") + ";max-width:70%;height:auto}</style></head><body><div class=slip>" + restBillBody(bill, w58 ? 113 : 136) + "</div></body></html>";
 }
 // One slip to this device's thermal printer. make(width) → { bytes(), html() }
 async function printSlip(bytes, html) {
@@ -5821,7 +5827,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.49.3";
+const APP_VERSION = "5.49.4";
 function LoginScreen({
   onLogin
 }) {
