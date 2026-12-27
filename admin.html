@@ -358,8 +358,10 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
       </div>
       <div class="section">
         <div class="section-title">➕ Ek saath banao</div>
+        <div data-qt-for="table" style="margin-bottom:10px"><label style="display:block;font-size:11px;color:#94a3b8">Table ke naam — jo likhoge wahi dikhega (kai ho to comma se)<input id="qtFree" data-t="qt-free" maxlength="600" placeholder="jaise Garden Table, Family Cabin, Rooftop 1" oninput="qtPreview()" style="margin-top:4px"></label>
+          <div style="font-size:11px;color:#64748b;margin-top:-4px">Ya khaali chhodo aur neeche se number wale naam ek saath banao (T1, T2, T3…).</div></div>
         <div class="qt-grid">
-          <label>Naam ka shuru<input id="qtPrefix" maxlength="9" value="T" placeholder="jaise T ya A" oninput="this.dataset.touched=1;qtPreview()"></label>
+          <label>Naam ka shuru<input id="qtPrefix" maxlength="18" value="T" placeholder="jaise T ya A" oninput="this.dataset.touched=1;qtPreview()"></label>
           <label>Se<input id="qtFrom" type="number" min="0" value="1" oninput="qtPreview()"></label>
           <label>Tak<input id="qtTo" type="number" min="0" value="10" oninput="qtPreview()"></label>
           <label data-qt-for="table">Section<input id="qtSection" maxlength="20" value="Indoor" placeholder="Indoor / Rooftop"></label>
@@ -686,7 +688,7 @@ const ADMIN_PAGES = [
 ];
 const HOTEL_TOOLS = {
   features: ["🎛️ Features", "Hotel chuno → uske features / add-ons ON-OFF karo.", "openFeatureControl", "🎛️ Features"],
-  rooms: ["🛏️ Rooms", "Hotel chuno → rooms add / edit / delete karo.", "openRoomManager", "🛏️ Rooms"],
+  rooms: ["🛏️ Rooms", "Hotel chuno → rooms add / edit / delete, category wise rate (EP / CP / MAP / AP) aur GST billing set karo.", "openRoomManager", "🛏️ Rooms"],
   menu: ["🍽️ Menu Updater", "Hotel chuno → restaurant menu import / update karo.", "openMenuImport", "🍽️ Menu"],
   billset: ["🧾 Bill Settings", "Hotel chuno → bill design, stamp, GST options.", "openBillSettings", "🧾 Open"],
   data: ["🗂️ Data", "Hotel chuno → hotel ka data dekho / sudhaaro.", "openDataManager", "🗂️ Open"]
@@ -1780,6 +1782,65 @@ function openFeatureControlWithFeatures(i, features) {
 // Safety: a room with a guest in it, an active booking or an upcoming
 // reservation can NOT be deleted from here.
 const RM_TYPES = ["Standard", "AC Std", "Deluxe", "Suite"];
+// Category wise standard rates + GST type: hotels/{key}/data/profile value.roomRates / gstMode
+// (same fields as the hotel app's Settings → Room rates, so both always show the same)
+const RM_PLANS = [["EP", "Sirf room"], ["CP", "Room + breakfast"], ["MAP", "Breakfast + 1 meal"], ["AP", "Saare meals"]];
+const RM_GST = [["exclusive", "GST Extra (rate ke upar GST)"], ["inclusive", "GST Included (rate me GST shamil)"], ["none", "Without GST (bill me GST nahi)"]];
+const rmCatRates = (prof, type) => { const c = prof && prof.roomRates && prof.roomRates[type]; return c ? RM_PLANS.filter(p => Number(c[p[0]]) > 0).map(p => [p[0], Number(c[p[0]])]) : []; };
+const rmTid = t => t.replace(/\s/g, "");
+// { EP, CP, MAP, AP } typed for one category, or null if something is wrong
+function rmReadRates(pre, type) {
+  const o = {};
+  for (const [p] of RM_PLANS) { const n = Number(document.getElementById(pre + (type ? rmTid(type) + "_" : "") + p).value || 0); if (!(n >= 0 && n <= 1000000)) return null; o[p] = Math.round(n); }
+  return o;
+}
+async function rmSaveProf(mutate) {
+  let out = null;
+  await window._db.runTransaction(async tx => {
+    const ps = await tx.get(rmRef("profile")), has = ps.exists && ps.data().value && typeof ps.data().value === "object" && !Array.isArray(ps.data().value);
+    const cur = has ? ps.data().value : {};
+    out = Object.assign({}, cur, mutate(cur));
+    tx.set(rmRef("profile"), Object.assign({}, has ? ps.data() : {}, { value: out, ts: Date.now() }));
+  });
+  RM.prof = out;
+}
+function rmRenderRates() {
+  const box = document.getElementById("rmRateBox"); if (!box) return;
+  const g = RM.prof.gstMode || "exclusive";
+  box.innerHTML = `<div style="font-size:12px;font-weight:700;color:#fbbf24;margin-bottom:6px">💰 BILLING SETTING — CATEGORY WISE RATE</div>
+    <div style="font-size:11.5px;color:#94a3b8;margin-bottom:10px;line-height:1.5">Ek baar rate daalo (₹ per night). Hotel app me check-in, booking aur check-out par meal plan chunte hi yahi rate apne aap aayega. Jo plan nahi bechte use khaali chhodo. Poori category khaali = har room ka apna rate.</div>
+    ${RM_TYPES.map(t => { const c = (RM.prof.roomRates || {})[t] || {}, n = RM.rooms.filter(r => r.type === t).length; return `<div style="border:1px solid #334155;border-radius:8px;padding:9px 10px 0;margin-bottom:8px"><div style="font-size:12.5px;font-weight:700;margin-bottom:6px">${escHtml(t)} <span style="font-weight:400;color:#94a3b8">· ${n} room</span></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px">${RM_PLANS.map(([p, l]) => `<label style="font-size:11px;color:#94a3b8"><b style="color:#e2e8f0">${p}</b> · ${l}<input id="rmR_${rmTid(t)}_${p}" type="number" min="0" inputmode="numeric" placeholder="₹" value="${Number(c[p]) > 0 ? Number(c[p]) : ""}" style="margin-top:4px;padding:8px 10px"></label>`).join("")}</div></div>`; }).join("")}
+    <label style="font-size:11px;color:#94a3b8">Bill me GST<select id="rmGst" style="margin-top:4px">${RM_GST.map(([v, l]) => `<option value="${v}"${v === g ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+    <button class="btn btn-success" id="rmRateSave" data-t="rm-rate-save" onclick="rmSaveRates()" style="width:100%;padding:10px">💾 Billing setting save karo</button>`;
+  rmTypePick();
+}
+async function rmSaveRates() {
+  if (RM.busy) return;
+  const v = {}, g = document.getElementById("rmGst").value, was = RM.prof.gstMode || "exclusive";
+  for (const t of RM_TYPES) { v[t] = rmReadRates("rmR_", t); if (!v[t]) return rmMsg("❌ " + t + " ka rate ₹0 se ₹10,00,000 ke beech daalo.", "bad"); }
+  if (g !== was && !confirm("GST setting badal rahe ho: " + RM_GST.find(x => x[0] === g)[1] + "\n\nHotel ke naye aur abhi ruke hue guests ke bill isi hisaab se banenge. Purane bill nahi badlenge. Theek hai?")) return;
+  RM.busy = true; rmRender();
+  try {
+    await rmSaveProf(cur => ({ roomRates: Object.assign({}, cur.roomRates || {}, v), ...(g !== was ? { gstMode: g } : {}) }));
+    rmRenderRates(); rmMsg("✅ Billing setting save ho gayi. Hotel app me turant lag jayegi.", "ok");
+  } catch (e) { rmMsg("❌ Save nahi hua: " + (e && e.message || e), "bad"); }
+  finally { RM.busy = false; rmRender(); }
+}
+// Naya room: type chunte hi us category ke rate bhar jate hain
+function rmTypePick() {
+  const t = document.getElementById("rmNewType").value, c = (RM.prof.roomRates || {})[t] || {}, n = RM.rooms.filter(r => r.type === t).length;
+  RM_PLANS.forEach(([p]) => { document.getElementById("rmN_" + p).value = Number(c[p]) > 0 ? Number(c[p]) : ""; });
+  document.getElementById("rmNewCat").textContent = t + " category ke rate" + (n ? " (badla to is category ke pehle wale " + n + " room par bhi lagega)" : "");
+  rmRateSync();
+}
+function rmRateSync() {
+  const v = RM_PLANS.map(([p]) => Number(document.getElementById("rmN_" + p).value) || 0).find(x => x > 0), el = document.getElementById("rmNewRate");
+  if (v && !el.disabled) el.dataset.own = el.value;
+  if (!v && el.disabled) el.value = el.dataset.own || "1000";
+  el.disabled = !!v; if (v) el.value = v;
+  document.getElementById("rmRateHint").textContent = v ? "category se" : "";
+}
 const RM = { key: null, hotel: "", rooms: [], bookings: [], reservations: [], busy: false };
 function rmRef(id) { return window._db.collection("hotels").doc(RM.key).collection("data").doc(id); }
 function rmMsg(text, type) {
@@ -1801,15 +1862,18 @@ function rmEnsureModal() {
         <button class="btn" onclick="rmClose()" style="background:#1e293b;color:#e2e8f0">✕ Close</button>
       </div>
       <div id="rmMsg" style="display:none;padding:10px 12px;border-radius:8px;font-size:12.5px;margin:10px 0"></div>
+      <div id="rmRateBox" style="background:#1e293b;border-radius:10px;padding:12px;margin:12px 0"></div>
       <div style="background:#1e293b;border-radius:10px;padding:12px;margin:12px 0">
         <div style="font-size:12px;font-weight:700;color:#fbbf24;margin-bottom:10px">➕ NAYA ROOM JODO</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px">
           <label style="font-size:11px;color:#94a3b8">Room number *<input id="rmNewId" maxlength="10" placeholder="e.g. 106" style="margin-top:4px"></label>
           <label style="font-size:11px;color:#94a3b8">Floor<input id="rmNewFl" type="number" min="0" max="99" value="1" style="margin-top:4px"></label>
-          <label style="font-size:11px;color:#94a3b8">Type<select id="rmNewType" style="margin-top:4px">${RM_TYPES.map(t => `<option>${escHtml(t)}</option>`).join("")}</select></label>
-          <label style="font-size:11px;color:#94a3b8">Rate ₹/night *<input id="rmNewRate" type="number" min="1" value="1000" style="margin-top:4px"></label>
+          <label style="font-size:11px;color:#94a3b8">Type<select id="rmNewType" onchange="rmTypePick()" style="margin-top:4px">${RM_TYPES.map(t => `<option>${escHtml(t)}</option>`).join("")}</select></label>
+          <label style="font-size:11px;color:#94a3b8">Rate ₹/night * <span id="rmRateHint" style="color:#4ade80"></span><input id="rmNewRate" type="number" min="1" value="1000" style="margin-top:4px"></label>
           <label style="font-size:11px;color:#94a3b8">Naam (optional)<input id="rmNewName" maxlength="40" placeholder="e.g. Garden View" style="margin-top:4px"></label>
         </div>
+        <div id="rmNewCat" style="font-size:11.5px;font-weight:700;color:#cbd5e1;margin:2px 0 6px"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px">${RM_PLANS.map(([p, l]) => `<label style="font-size:11px;color:#94a3b8"><b style="color:#e2e8f0">${p}</b> · ${l}<input id="rmN_${p}" type="number" min="0" inputmode="numeric" placeholder="₹ (optional)" oninput="rmRateSync()" style="margin-top:4px;padding:8px 10px"></label>`).join("")}</div>
         <button id="rmAddBtn" class="btn btn-success" onclick="rmAdd()" style="margin-top:10px;width:100%;padding:10px">➕ Room Add karo</button>
       </div>
       <div id="rmQrBox" style="background:#1e293b;border-radius:10px;padding:12px;margin:12px 0"></div>
@@ -1852,7 +1916,7 @@ async function rmLoad() {
   } catch (e) {
     rmMsg("❌ Load nahi hua: " + (e && e.message || e), "bad");
   }
-  rmRender();
+  rmRender(); rmRenderRates();
 }
 // Why a room can't be deleted right now (null = safe to delete).
 function rmBlockReason(room, bookings, reservations) {
@@ -1866,13 +1930,14 @@ function rmRender() {
   const sorted = RM.rooms.slice().sort((a, b) => (Number(a.fl) || 0) - (Number(b.fl) || 0) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
   document.getElementById("rmCount").textContent = RM.rooms.length + " room(s)";
   document.getElementById("rmAddBtn").disabled = !RM.exists;
+  { const sb = document.getElementById("rmRateSave"); if (sb) sb.disabled = RM.busy; }
   list.innerHTML = sorted.map(r => {
     const block = rmBlockReason(r, RM.bookings, RM.reservations);
     const idx = RM.rooms.indexOf(r);
     if (RM_EDIT === r.id) return rmEditRow(r);
     return `<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:#1e293b;border-radius:10px;margin-bottom:6px">
       <div style="font-size:16px;font-weight:700;min-width:54px">${escHtml(r.id)}</div>
-      <div style="flex:1;min-width:0;font-size:12px;color:#94a3b8">Floor ${escHtml(r.fl)} · ${escHtml(r.type || "")} · ₹${escHtml(r.rate)}/night${r.name ? " · " + escHtml(r.name) : ""}
+      <div style="flex:1;min-width:0;font-size:12px;color:#94a3b8">Floor ${escHtml(r.fl)} · ${escHtml(r.type || "")} · ${(c => c.length ? c.map(x => x[0] + " ₹" + x[1]).join(", ") : "₹" + escHtml(r.rate) + "/night")(rmCatRates(RM.prof, r.type))}${r.name ? " · " + escHtml(r.name) : ""}
         <div style="color:${block ? "#fbbf24" : "#4ade80"};margin-top:2px">${block ? "🔒 " + escHtml(block) : (r.status === "occupied" ? "Occupied" : "Khali")}</div></div>
       ${RM.prof && RM.prof.roomOrderToken ? `<button class="btn" ${RM.busy ? "disabled" : ""} data-t="rm-qr-one" title="Is room ka QR print karo" onclick="rmPrintQrIdx(${idx})" style="background:${qrPrintedGet(RM.key).indexOf(String(r.id)) < 0 ? "#14532d;color:#bbf7d0" : "#1e293b;color:#94a3b8"}">🖨️ QR</button>` : ""}
       <button class="btn" ${RM.busy ? "disabled" : ""} onclick="rmStartEdit(${idx})" style="background:#1e3a5f;color:#bae6fd">✏️ Edit</button>
@@ -1906,7 +1971,7 @@ async function rmMakeQrLink() {
     const tok = qmToken();
     const b = window._db.batch();
     b.set(window._db.collection("room_order_owner").doc(tok), { hotelId: RM.key, createdAt: Date.now() });
-    b.set(window._db.collection("room_order").doc(tok), { hotelName: String(RM.prof.hotelName || RM.hotel || "").slice(0, 200), items: [], occupied: [], tables: RM.features.indexOf("table_qr") >= 0 ? (RM.prof.restaurantTables || []).map(t => "T:" + qmClean(t)).filter(t => t.length > 2).slice(0, 200) : [], open: true, updatedAt: Date.now() });
+    b.set(window._db.collection("room_order").doc(tok), { hotelName: String(RM.prof.hotelName || RM.hotel || "").slice(0, 200), items: [], occupied: [], tables: RM.features.indexOf("table_qr") >= 0 ? tbPub(RM.prof) : [], open: true, updatedAt: Date.now() });
     await b.commit();
     let out = null;
     await window._db.runTransaction(async tx => {
@@ -1969,6 +2034,8 @@ async function rmAdd() {
   if (!(fl >= 0 && fl <= 99)) return rmMsg("❌ Floor 0 se 99 ke beech daalo.", "bad");
   if (!RM_TYPES.includes(type)) return rmMsg("❌ Room type galat hai.", "bad");
   if (!(rate >= 1 && rate <= 1000000)) return rmMsg("❌ Rate ₹1 se ₹10,00,000 ke beech daalo.", "bad");
+  const cv = rmReadRates("rmN_", ""); if (!cv) return rmMsg("❌ Category rate ₹0 se ₹10,00,000 ke beech daalo.", "bad");
+  const co = (RM.prof.roomRates || {})[type] || {}, cch = RM_PLANS.some(([p]) => cv[p] !== (Number(co[p]) || 0));
   const res = await rmTx(rooms => {
     if (rooms.some(r => String(r.id).toLowerCase() === id.toLowerCase())) return { error: "Room '" + id + "' pehle se hai — doosra number chuno." };
     const room = { id, fl, type, rate, status: "empty", bookingId: null, photos: [] };
@@ -1976,9 +2043,12 @@ async function rmAdd() {
     return { rooms: rooms.concat([room]) };
   });
   if (res.error) return rmMsg("❌ " + res.error, "bad");
+  let cerr = "";
+  if (cch) { try { await rmSaveProf(cur => ({ roomRates: Object.assign({}, cur.roomRates || {}, { [type]: cv }) })); } catch (e) { cerr = " ⚠️ Par category rate save nahi hua: " + (e && e.message || e) + ". Upar Billing setting se dobara save karo."; } }
+  rmRender(); if (!cerr) rmRenderRates();
   document.getElementById("rmNewId").value = "";
   document.getElementById("rmNewName").value = "";
-  rmMsg("✅ Room " + id + " add ho gaya — hotel app me turant dikh jaayega." + (RM.prof && RM.prof.roomOrderToken ? " Iska QR: \"🆕 Sirf naye rooms ka QR\" ya room ke saamne 🖨️ QR." : ""), "ok");
+  rmMsg("✅ Room " + id + " add ho gaya — hotel app me turant dikh jaayega." + (cch && !cerr ? " " + type + " ke rate bhi save ho gaye." : "") + cerr + (RM.prof && RM.prof.roomOrderToken ? " Iska QR: \"🆕 Sirf naye rooms ka QR\" ya room ke saamne 🖨️ QR." : ""), cerr ? "bad" : "ok");
 }
 async function rmDelete(idx) {
   if (RM.busy) return;
@@ -2009,7 +2079,7 @@ async function rmSaveEdit() {
   const id = RM_EDIT;
   const fl = parseInt(document.getElementById("rmEdFl").value, 10);
   const type = document.getElementById("rmEdType").value;
-  const rate = Math.round(Number(document.getElementById("rmEdRate").value));
+  const edEl = document.getElementById("rmEdRate"), rate = Math.round(Number(edEl.disabled ? edEl.dataset.own : edEl.value));
   const name = document.getElementById("rmEdName").value.trim().slice(0, 40);
   if (!(fl >= 0 && fl <= 99)) return rmMsg("❌ Floor 0 se 99 ke beech daalo.", "bad");
   if (!RM_TYPES.includes(type)) return rmMsg("❌ Room type galat hai.", "bad");
@@ -2028,15 +2098,23 @@ async function rmSaveEdit() {
   RM_EDIT = null; rmRender();
   rmMsg("✅ Room " + id + " update ho gaya — hotel app me turant dikh jaayega.", "ok");
 }
+const RM_ED_NOTE = "Rate category se aa raha hai. Badalna ho to upar 💰 Billing setting me badlo.";
+function rmEdSync() {
+  const el = document.getElementById("rmEdRate"), c = rmCatRates(RM.prof, document.getElementById("rmEdType").value);
+  if (!el.disabled) el.dataset.own = el.value;
+  el.disabled = c.length > 0; el.value = c.length ? c[0][1] : el.dataset.own;
+  document.getElementById("rmEdNote").textContent = c.length ? RM_ED_NOTE : "";
+}
 function rmEditRow(r) {
   return `<div style="padding:10px 12px;background:#1e293b;border:1px solid #3b82f6;border-radius:10px;margin-bottom:6px">
     <div style="font-size:13px;font-weight:700;margin-bottom:8px">✏️ Room ${escHtml(r.id)} edit</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px">
       <label style="font-size:11px;color:#94a3b8">Floor<input id="rmEdFl" type="number" min="0" max="99" value="${escHtml(r.fl)}" style="margin-top:4px"></label>
-      <label style="font-size:11px;color:#94a3b8">Type<select id="rmEdType" style="margin-top:4px">${RM_TYPES.map(t => `<option${t === r.type ? " selected" : ""}>${escHtml(t)}</option>`).join("")}</select></label>
-      <label style="font-size:11px;color:#94a3b8">Rate ₹/night<input id="rmEdRate" type="number" min="1" value="${escHtml(r.rate)}" style="margin-top:4px"></label>
+      <label style="font-size:11px;color:#94a3b8">Type<select id="rmEdType" onchange="rmEdSync()" style="margin-top:4px">${RM_TYPES.map(t => `<option${t === r.type ? " selected" : ""}>${escHtml(t)}</option>`).join("")}</select></label>
+      <label style="font-size:11px;color:#94a3b8">Rate ₹/night<input id="rmEdRate" type="number" min="1" data-own="${escHtml(r.rate)}" ${rmCatRates(RM.prof, r.type).length ? "disabled" : ""} value="${escHtml((rmCatRates(RM.prof, r.type)[0] || [0, r.rate])[1])}" style="margin-top:4px"></label>
       <label style="font-size:11px;color:#94a3b8">Naam<input id="rmEdName" maxlength="40" value="${escHtml(r.name || "")}" placeholder="optional" style="margin-top:4px"></label>
     </div>
+    <div id="rmEdNote" style="font-size:11.5px;color:#4ade80">${rmCatRates(RM.prof, r.type).length ? RM_ED_NOTE : ""}</div>
     <div style="display:flex;gap:8px;margin-top:10px">
       <button class="btn btn-success" onclick="rmSaveEdit()" style="flex:1">💾 Save</button>
       <button class="btn" onclick="rmCancelEdit()" style="flex:1;background:#334155;color:#e2e8f0">Cancel</button>
@@ -2233,7 +2311,7 @@ function qrValidLogo(p) { const l = (p && p.qrLogo) || (p && p.hotelLogo); retur
 async function qrPrintIds(kind, ids, tok, hotelName, lg) {
   if (!tok) return "Pehle QR link banao.";
   if (!ids.length) return kind === "room" ? "Koi room nahi mila." : "Pehle tables add karo.";
-  return qrSheet(ids.map(id => ({ kind, id })), tok, hotelName, lg, "a4-9");
+  return qrSheet(ids.map(id => ({ kind, id, name: kind === "table" ? tbDisp(id, QM.profile.tableMeta) : "" })), tok, hotelName, lg, "a4-9");
 }
 // items: [{kind:"room"|"table", id, sub?}] · size: a4-9 (3×3) | a4-4 (2×2) | a5-1 (1 card per A5 page)
 const QR_SHEET_CSS = {
@@ -2248,7 +2326,7 @@ async function qrSheet(items, tok, hotelName, lg, size) {
   const qr = await qrLoadMaker();
   const name = escHtml(hotelName || "");
   const link = (kind, id, label) => qmBase() + "?order=" + tok + "&" + kind + "=" + encodeURIComponent(id) + (label ? "&t=" + encodeURIComponent(label) : "");
-  const cards = items.map(({ kind, id, sub, label }) => { const q = qr(0, lg ? "H" : "M"); q.addData(link(kind, id, label)); q.make(); const svg = q.createSvgTag(5, 2); return "<div class=c><div class=h>" + name + "</div>" + (lg ? "<div class=q>" + svg + "<i class=lg></i></div>" : svg) + "<div class=r>" + (kind === "room" ? "ROOM " : escHtml((label || "Table").toUpperCase()) + " ") + escHtml(id) + "</div>" + (sub ? "<div class=s>" + escHtml(sub) + "</div>" : "") + "<div class=t>" + (kind === "room" ? "Scan to order food to your room" : "Scan to see the menu and order") + "</div></div>"; }).join("");
+  const cards = items.map(({ kind, id, sub, label, name: tn }) => { const q = qr(0, lg ? "H" : "M"); q.addData(link(kind, id, label)); q.make(); const svg = q.createSvgTag(5, 2); return "<div class=c><div class=h>" + name + "</div>" + (lg ? "<div class=q>" + svg + "<i class=lg></i></div>" : svg) + "<div class=r>" + (kind === "room" ? "ROOM " + escHtml(id) : escHtml(tn || tbDisp(id))) + "</div>" + (sub ? "<div class=s>" + escHtml(sub) + "</div>" : "") + "<div class=t>" + (kind === "room" ? "Scan to order food to your room" : "Scan to see the menu and order") + "</div></div>"; }).join("");
   const kinds = items.map(i => i.kind).filter((k, i, a) => a.indexOf(k) === i);
   const title = kinds.length > 1 ? "Room + Table" : kinds[0] === "room" ? "Room" : "Table";
   const html = "<!DOCTYPE html><html><head><meta charset=utf-8><title>" + title + " QR codes</title><style>" + z.page + (lg ? ".q{position:relative;display:inline-block;width:" + z.q + ";height:" + z.q + "}.q svg{width:100%!important;height:100%!important;display:block}.lg{position:absolute;left:50%;top:50%;width:26%;height:26%;transform:translate(-50%,-50%);background:#fff url('" + lg + "') center/78% 78% no-repeat;border-radius:2mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}" : "") + "body{font-family:Arial,sans-serif;" + z.body + "}.g{display:grid;grid-template-columns:repeat(" + z.cols + ",1fr);gap:" + z.gap + "}.c{border:1.5px dashed #999;border-radius:6px;padding:" + z.pad + ";text-align:center;page-break-inside:avoid;break-inside:avoid}" + (z.one ? ".c{page-break-after:always;break-after:page;border:0}.c:last-child{page-break-after:auto;break-after:auto}" : "") + ".c svg{width:" + z.q + ";height:" + z.q + "}.h{font-weight:700;font-size:" + z.h + "px}.r{font-size:" + z.r + "px;font-weight:800;margin-top:2mm}.s{font-size:" + z.t + "px;color:#333;font-weight:600}.t{font-size:" + z.t + "px;color:#444}</style></head><body><div class=g>" + cards + "</div><script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>";
@@ -2357,11 +2435,27 @@ async function qtLoad() {
   } catch (e) { qtMsg("❌ Load nahi hua: " + (e && e.message || e), "bad"); }
   qtRender();
 }
+// v5.53.0: table = short id (QR link me, kabhi nahi badalta) + jo naam aap likho (profile.tableMeta[id].n).
+// Same rules as the hotel app (tableDisp / newTableId / pubTables).
+const tbLabel = t => Array.from(String(t || "").replace(/[\u0000-\u001f<>,]/g, " ").replace(/\s+/g, " ").trim()).slice(0, 24).join("").trim();
+function tbDisp(id, meta) { const m = (meta && meta[id]) || {}, n = tbLabel(m.n); if (n) return n; return /^\d+$/.test(id) ? (tbLabel(m.t).slice(0, 14) || "Table") + " " + id : String(id); }
+const tbRaw = (id, meta) => tbLabel(meta && meta[id] && meta[id].n) || String(id);
+function tbNewId(name, ids, meta) {
+  const low = ids.map(x => String(x).toLowerCase()), plain = qmClean(name);
+  if (plain === name && low.indexOf(name.toLowerCase()) < 0) return name;
+  const all = low.concat(Object.keys(meta || {}).map(x => x.toLowerCase())), base = plain.slice(0, 6) || "TB";
+  for (let k = 1; ; k++) if (all.indexOf((base + k).toLowerCase()) < 0) return base + k;
+}
+const tbTaken = (name, ids, meta) => ids.some(id => tbRaw(id, meta).toLowerCase() === name.toLowerCase() || tbDisp(id, meta).toLowerCase() === name.toLowerCase());
+function tbPub(prof) {
+  const meta = prof && prof.tableMeta, ids = ((prof && prof.restaurantTables) || []).map(qmClean).filter(Boolean).slice(0, 200);
+  return ids.map(t => "T:" + t).concat(ids.filter(t => tbDisp(t, meta) !== tbDisp(t)).map(t => "N:" + t + "=" + tbDisp(t, meta))).slice(0, 200);
+}
 function qtTables() { return Array.isArray(QT.profile.restaurantTables) ? QT.profile.restaurantTables.map(String) : []; }
 function qtMeta() { const m = QT.profile.tableMeta; return m && typeof m === "object" && !Array.isArray(m) ? m : {}; }
 function qtItems() {
   const meta = qtMeta();
-  const tables = qtTables().map(id => ({ k: "t:" + id, kind: "table", id, sec: (meta[id] && meta[id].s) || "", cap: (meta[id] && meta[id].c) || 0, lbl: (meta[id] && meta[id].t) || "" }));
+  const tables = qtTables().map(id => ({ k: "t:" + id, kind: "table", id, sec: (meta[id] && meta[id].s) || "", cap: (meta[id] && meta[id].c) || 0, lbl: (meta[id] && meta[id].t) || "", nm: tbRaw(id, meta), disp: tbDisp(id, meta) }));
   const rooms = QT.rooms.slice().sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true })).map(r => ({ k: "r:" + r.id, kind: "room", id: String(r.id), room: r }));
   return tables.concat(rooms);
 }
@@ -2383,9 +2477,9 @@ async function qtSaveProfile(mutate) {
   QT.profile = out;
   return out;
 }
-async function qtPushTables(list) {
+async function qtPushTables() {
   const tok = QT.profile.roomOrderToken; if (!tok) return;
-  try { await window._db.collection("room_order").doc(tok).update({ tables: qtHas("table_qr") ? list.map(t => "T:" + t) : [], updatedAt: Date.now() }); } catch (e) { console.warn("public tables:", e.message); }
+  try { await window._db.collection("room_order").doc(tok).update({ tables: qtHas("table_qr") ? tbPub(QT.profile) : [], updatedAt: Date.now() }); } catch (e) { console.warn("public tables:", e.message); }
 }
 async function qtRoomTx(mutate) {
   let out = null;
@@ -2406,7 +2500,7 @@ async function qtRoomTx(mutate) {
 function qtGenToken() {
   return qtRun(async () => {
     const tok = qmToken();
-    const tables = qtTables().map(t => "T:" + qmClean(t)).filter(t => t.length > 2).slice(0, 200);
+    const tables = tbPub(QT.profile);
     const b = window._db.batch();
     b.set(window._db.collection("room_order_owner").doc(tok), { hotelId: QT.key, createdAt: Date.now() });
     b.set(window._db.collection("room_order").doc(tok), { hotelName: String(QT.profile.hotelName || QT.hotel || "").slice(0, 200), items: [], occupied: [], tables: qtHas("table_qr") ? tables : [], open: true, updatedAt: Date.now() });
@@ -2481,13 +2575,22 @@ function qtRemoveLogo() {
 }
 // ── create form ──
 function qtNames() {
-  const pre = qmClean(document.getElementById("qtPrefix").value);
+  const isT = qtKindOf(document.getElementById("qtType").value) === "table", free = isT ? String((document.getElementById("qtFree") || {}).value || "") : "";
+  if (free.trim()) {
+    const parts = free.split(",").map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean), bad = parts.find(x => Array.from(x).length > 24), names = [];
+    if (bad) return { error: "\"" + bad + "\" 24 akshar se lamba hai, chhota karo." };
+    parts.map(tbLabel).forEach(n => { if (n && !names.some(y => y.toLowerCase() === n.toLowerCase())) names.push(n); });
+    if (!names.length) return { error: "Table ka naam likho." };
+    if (names.length > 100) return { error: "Ek baar me 100 tak hi ban sakte hain." };
+    return { names };
+  }
+  const rawPre = document.getElementById("qtPrefix").value, pre = isT ? rawPre.replace(/[<>,]/g, "") : qmClean(rawPre);
   const a = parseInt(document.getElementById("qtFrom").value, 10), b = parseInt(document.getElementById("qtTo").value, 10);
   if (!(a >= 0) || !(b >= 0) || a > 99999 || b > 99999) return { error: "\"Se\" aur \"Tak\" me number daalo (0 – 99999)." };
   if (b < a) return { error: "\"Tak\" ka number \"Se\" se chhota nahi ho sakta." };
   if (b - a + 1 > 100) return { error: "Ek baar me 100 tak hi ban sakte hain." };
-  const names = []; for (let n = a; n <= b; n++) names.push(pre + n);
-  if (names.some(x => x.length > 10)) return { error: "Naam 10 akshar se lamba ho raha hai — chhota shuru likho (jaise T ya A)." };
+  const names = []; for (let n = a; n <= b; n++) names.push(isT ? tbLabel(pre + n) : pre + n);
+  if (isT ? names.some(x => x.length > 24 || !/\d$/.test(x)) || new Set(names).size !== names.length : names.some(x => x.length > 10)) return { error: isT ? "Naam 24 akshar se lamba ho raha hai — chhota shuru likho." : "Naam 10 akshar se lamba ho raha hai — chhota shuru likho (jaise T ya A)." };
   return { names };
 }
 function qtPreview() {
@@ -2507,27 +2610,30 @@ function qtCreate() {
   const cap = Math.round(Number(document.getElementById("qtCap").value) || 0);
   if (cap && !(cap >= 1 && cap <= 50)) { qtMsg("❌ Capacity 1 se 50 ke beech daalo.", "bad"); return; }
   return qtRun(async () => {
-    let made = [], skipped = [];
+    let made = [], skipped = [], ids = [];
     const out = await qtSaveProfile(cur => {
       const list = Array.isArray(cur.restaurantTables) ? cur.restaurantTables.map(String) : [];
-      const low = list.map(x => x.toLowerCase());
-      made = []; skipped = [];
-      r.names.forEach(n => { if (low.indexOf(n.toLowerCase()) >= 0) skipped.push(n); else { made.push(n); low.push(n.toLowerCase()); } });
+      const meta = Object.assign({}, cur.tableMeta && typeof cur.tableMeta === "object" && !Array.isArray(cur.tableMeta) ? cur.tableMeta : {});
+      made = []; skipped = []; ids = [];
+      r.names.forEach(n => {
+        if (tbTaken(n, list.concat(ids), meta)) { skipped.push(n); return; }
+        const id = tbNewId(n, list.concat(ids), meta), m = { n: n === id ? "" : n };
+        if (sec) m.s = sec; if (cap) m.c = cap; if (lbl) m.t = lbl;
+        made.push(n); ids.push(id); if (m.n || sec || cap || lbl) meta[id] = m; else delete meta[id];
+      });
       if (!made.length) return { error: "Ye sab tables pehle se hain: " + skipped.join(", ") };
       if (list.length + made.length > 200) return { error: "Ek hotel me 200 tables tak hi ho sakti hain (abhi " + list.length + " hain)." };
-      const meta = Object.assign({}, cur.tableMeta && typeof cur.tableMeta === "object" && !Array.isArray(cur.tableMeta) ? cur.tableMeta : {});
-      made.forEach(n => { const m = {}; if (sec) m.s = sec; if (cap) m.c = cap; if (lbl) m.t = lbl; if (sec || cap || lbl) meta[n] = m; });
-      return { restaurantTables: list.concat(made), tableMeta: meta };
+      return { restaurantTables: list.concat(ids), tableMeta: meta };
     });
-    await qtPushTables(out.restaurantTables);
-    QT.sel = new Set(made.map(n => "t:" + n)); QT.filter = "all";
-    qtMsg("✅ " + made.length + " table ban gayi (" + made[0] + (made.length > 1 ? " – " + made[made.length - 1] : "") + ")" + (skipped.length ? " · pehle se thi: " + skipped.join(", ") : "") + ". Neeche select ho gayi hain — 🖨️ Print selected dabao." + (qtHas("table_qr") ? "" : " ⚠️ Is hotel me \"Restaurant Table QR\" add-on OFF hai — 🎛️ Features me ON karo, tabhi table QR se order hoga."), qtHas("table_qr") ? "ok" : "warn");
+    await qtPushTables();
+    QT.sel = new Set(ids.map(n => "t:" + n)); QT.filter = "all"; document.getElementById("qtFree").value = ""; qtPreview();
+    qtMsg("✅ " + made.length + " table ban gayi (" + (made.length > 4 ? made[0] + " … " + made[made.length - 1] : made.join(", ")) + ")" + (skipped.length ? " · pehle se thi: " + skipped.join(", ") : "") + ". Neeche select ho gayi hain — 🖨️ Print selected dabao." + (qtHas("table_qr") ? "" : " ⚠️ Is hotel me \"Restaurant Table QR\" add-on OFF hai — 🎛️ Features me ON karo, tabhi table QR se order hoga."), qtHas("table_qr") ? "ok" : "warn");
   });
 }
 function qtCreateRooms(names) {
   if (!QT.roomsExist) { qtMsg("❌ Hotel ke rooms cloud me nahi mile — hotel app ek baar kholo, phir 🔄 Refresh.", "bad"); return; }
   const type = document.getElementById("qtRType").value;
-  const rate = Math.round(Number(document.getElementById("qtRate").value));
+  const rate = (rmCatRates(QT.profile, type)[0] || [0, Math.round(Number(document.getElementById("qtRate").value))])[1];
   const flIn = String(document.getElementById("qtFloor").value || "").trim();
   if (!RM_TYPES.includes(type)) { qtMsg("❌ Room type galat hai.", "bad"); return; }
   if (!(rate >= 1 && rate <= 1000000)) { qtMsg("❌ Rate ₹1 se ₹10,00,000 ke beech daalo.", "bad"); return; }
@@ -2563,7 +2669,7 @@ async function qtPrint(keys) {
   if (items.some(x => x.kind === "room") && !qtHas("qr_ordering")) warn.push("Room QR Ordering");
   if (warn.length && !confirm("Is hotel me \"" + warn.join("\" aur \"") + "\" add-on OFF hai — QR scan to hoga par order nahi hoga.\n\nPhir bhi print karna hai?")) return;
   try {
-    const err = await qrSheet(items.map(x => ({ kind: x.kind, id: x.id, sub: x.kind === "table" ? x.sec : "", label: x.lbl || "" })), tok, QT.profile.hotelName || QT.hotel, qmLogoOn() ? qrValidLogo(QT.profile) : "", qtSize());
+    const err = await qrSheet(items.map(x => ({ kind: x.kind, id: x.id, sub: x.kind === "table" ? x.sec : "", label: x.lbl || "", name: x.disp || "" })), tok, QT.profile.hotelName || QT.hotel, qmLogoOn() ? qrValidLogo(QT.profile) : "", qtSize());
     if (err) { qtMsg(err, "bad"); return; }
     const rids = items.filter(x => x.kind === "room").map(x => x.id); if (rids.length) qrPrintedAdd(QT.key, rids);
     qtMsg("🖨️ " + items.length + " QR print ke liye khul gaye.", "ok");
@@ -2573,20 +2679,20 @@ function qtPrintSel() { return qtPrint(qtItems().map(x => x.k).filter(k => QT.se
 function qtDelete(keys) {
   const items = qtItems().filter(x => keys.indexOf(x.k) >= 0);
   if (!items.length) { qtMsg("Pehle list me tick karke chuno.", "bad"); return; }
-  const tbl = items.filter(x => x.kind === "table").map(x => x.id), rms = items.filter(x => x.kind === "room").map(x => x.id);
-  if (!confirm("Delete karna hai?\n\n" + (tbl.length ? "Tables: " + tbl.join(", ") + "\n" : "") + (rms.length ? "Rooms: " + rms.join(", ") + "\n" : "") + "\nInke QR kaam karna band kar denge. Purane bills / history par asar nahi padega.")) return;
+  const tbl = items.filter(x => x.kind === "table").map(x => x.id), rms = items.filter(x => x.kind === "room").map(x => x.id), tn = id => (items.find(x => x.kind === "table" && x.id === id) || {}).disp || id;
+  if (!confirm("Delete karna hai?\n\n" + (tbl.length ? "Tables: " + tbl.map(tn).join(", ") + "\n" : "") + (rms.length ? "Rooms: " + rms.join(", ") + "\n" : "") + "\nInke QR kaam karna band kar denge. Purane bills / history par asar nahi padega.")) return;
   return qtRun(async () => {
     const done = [], kept = [];
     if (tbl.length) {
       const out = await qtSaveProfile(cur => {
         const list = Array.isArray(cur.restaurantTables) ? cur.restaurantTables.map(String) : [];
         const meta = Object.assign({}, cur.tableMeta && typeof cur.tableMeta === "object" && !Array.isArray(cur.tableMeta) ? cur.tableMeta : {});
-        const rm = tbl.filter(t => { if (QT.tabs[t]) { kept.push("Table " + t + " (bill khula hai)"); return false; } return list.indexOf(t) >= 0; });
+        const rm = tbl.filter(t => { if (QT.tabs[t]) { kept.push(tn(t) + " (bill khula hai)"); return false; } return list.indexOf(t) >= 0; });
         if (!rm.length) return {};
-        rm.forEach(t => { delete meta[t]; done.push("Table " + t); });
+        rm.forEach(t => { delete meta[t]; done.push(tn(t)); });
         return { restaurantTables: list.filter(t => rm.indexOf(t) < 0), tableMeta: meta };
       });
-      await qtPushTables(qtTables());
+      await qtPushTables();
       void out;
     }
     if (rms.length) {
@@ -2607,27 +2713,26 @@ function qtCancelEdit() { QT.edit = null; qtRender(); }
 function qtSaveEdit() {
   const it = qtItems().find(x => x.k === QT.edit); if (!it) { QT.edit = null; qtRender(); return; }
   if (it.kind === "table") {
-    const nn = qmClean(document.getElementById("qtEdName").value);
+    const nn = tbLabel(document.getElementById("qtEdName").value);
     const sec = String(document.getElementById("qtEdSec").value || "").trim().replace(/[<>]/g, "").slice(0, 20);
     const cap = Math.round(Number(document.getElementById("qtEdCap").value) || 0);
     const lblE = qtTypes().indexOf((document.getElementById("qtEdLbl") || {}).value) >= 0 ? document.getElementById("qtEdLbl").value : "";
-    if (!nn) { qtMsg("❌ Table ka naam likho (letters, numbers, - · max 10).", "bad"); return; }
+    if (!nn) { qtMsg("❌ Table ka naam likho (24 akshar tak).", "bad"); return; }
     if (cap && !(cap >= 1 && cap <= 50)) { qtMsg("❌ Capacity 1 se 50 ke beech daalo.", "bad"); return; }
-    if (nn !== it.id && QT.tabs[it.id]) { qtMsg("❌ Table " + it.id + " ka bill abhi khula hai — pehle hotel app me bill banao, phir naam badlo.", "bad"); return; }
     return qtRun(async () => {
-      const out = await qtSaveProfile(cur => {
+      await qtSaveProfile(cur => {
         const list = Array.isArray(cur.restaurantTables) ? cur.restaurantTables.map(String) : [];
-        const idx = list.indexOf(it.id); if (idx < 0) return { error: "Table " + it.id + " ab list me nahi hai — 🔄 Refresh karo." };
-        if (nn !== it.id && list.some(t => t.toLowerCase() === nn.toLowerCase())) return { error: "Table " + nn + " pehle se hai." };
+        if (list.indexOf(it.id) < 0) return { error: it.disp + " ab list me nahi hai — 🔄 Refresh karo." };
         const meta = Object.assign({}, cur.tableMeta && typeof cur.tableMeta === "object" && !Array.isArray(cur.tableMeta) ? cur.tableMeta : {});
-        delete meta[it.id]; if (sec || cap || lblE) { const m = {}; if (sec) m.s = sec; if (cap) m.c = cap; if (lblE) m.t = lblE; meta[nn] = m; }
-        list[idx] = nn;
-        return { restaurantTables: list, tableMeta: meta };
+        if (nn.toLowerCase() !== it.nm.toLowerCase() && tbTaken(nn, list.filter(t => t !== it.id), meta)) return { error: "\"" + nn + "\" naam ki table pehle se hai." };
+        const m = { n: nn === it.id ? "" : nn }; if (sec) m.s = sec; if (cap) m.c = cap; if (lblE) m.t = lblE;
+        if (m.n || sec || cap || lblE) meta[it.id] = m; else delete meta[it.id];
+        return { tableMeta: meta };
       });
-      if (nn !== it.id) await qtPushTables(out.restaurantTables);
-      if (QT.sel.has(it.k)) { QT.sel.delete(it.k); QT.sel.add("t:" + nn); }
+      await qtPushTables();
       QT.edit = null;
-      qtMsg("✅ " + (lblE || "Table") + " " + (nn !== it.id || lblE !== it.lbl ? (nn !== it.id ? it.id + " → " : "") + nn + " (badla — iska naya QR print karna hoga)" : nn + " update hui"), "ok");
+      const nd = tbDisp(it.id, qtMeta());
+      qtMsg("✅ " + (nd !== it.disp ? it.disp + " → " + nd + ". Laga hua QR chalta rahega; card par naya naam chahiye to 🖨️ se dobara print kar lo." : nd + " update hui"), "ok");
     });
   }
   const fl = parseInt(document.getElementById("qtEdFl").value, 10);
@@ -2650,16 +2755,16 @@ function qtRowHtml(x) {
   const k = escHtml(x.k), on = QT.sel.has(x.k), dis = QT.busy ? " disabled" : "";
   if (QT.edit === x.k) {
     const f = x.kind === "table"
-      ? `<label>Naam<input id="qtEdName" maxlength="10" value="${escHtml(x.id)}"></label><label>Type<select id="qtEdLbl">${[["", "Table"]].concat(qtTypes().map(t => [t, t])).map(([v, l]) => `<option value="${escHtml(v)}"${v === x.lbl ? " selected" : ""}>${escHtml(l)}</option>`).join("")}</select></label><label>Section<input id="qtEdSec" maxlength="20" value="${escHtml(x.sec)}" placeholder="Indoor"></label><label>Capacity<input id="qtEdCap" type="number" min="1" max="50" value="${x.cap || ""}"></label>`
+      ? `<label>Naam<input id="qtEdName" maxlength="24" value="${escHtml(x.nm)}"></label><label>Type<select id="qtEdLbl">${[["", "Table"]].concat(qtTypes().map(t => [t, t])).map(([v, l]) => `<option value="${escHtml(v)}"${v === x.lbl ? " selected" : ""}>${escHtml(l)}</option>`).join("")}</select></label><label>Section<input id="qtEdSec" maxlength="20" value="${escHtml(x.sec)}" placeholder="Indoor"></label><label>Capacity<input id="qtEdCap" type="number" min="1" max="50" value="${x.cap || ""}"></label>`
       : `<label>Floor<input id="qtEdFl" type="number" min="0" max="99" value="${escHtml(x.room.fl)}"></label><label>Type<select id="qtEdType">${RM_TYPES.map(t => `<option${t === x.room.type ? " selected" : ""}>${escHtml(t)}</option>`).join("")}</select></label><label>Rate ₹<input id="qtEdRate" type="number" min="1" value="${escHtml(x.room.rate)}"></label>`;
-    return `<div class="qt-edit" data-t="qt-edit"><div style="font-weight:700;font-size:13px;margin-bottom:8px">✏️ ${x.kind === "table" ? escHtml(x.lbl || "Table") : "Room"} ${escHtml(x.id)}${x.kind === "room" ? ` <span style="font-weight:400;color:#94a3b8;font-size:11px">(room number hotel app se badlo — bookings usi se judi hain)</span>` : ""}</div><div class="qt-grid">${f}</div>
+    return `<div class="qt-edit" data-t="qt-edit"><div style="font-weight:700;font-size:13px;margin-bottom:8px">✏️ ${x.kind === "table" ? escHtml(x.disp) : "Room " + escHtml(x.id)}${x.kind === "room" ? ` <span style="font-weight:400;color:#94a3b8;font-size:11px">(room number hotel app se badlo — bookings usi se judi hain)</span>` : ""}</div><div class="qt-grid">${f}</div>
       <div style="display:flex;gap:8px"><button class="btn btn-success" data-t="qt-ed-save" onclick="qtSaveEdit()" style="flex:1"${dis}>💾 Save</button><button class="btn" onclick="qtCancelEdit()" style="flex:1;background:#334155;color:#e2e8f0">Cancel</button></div></div>`;
   }
   const sub = x.kind === "table"
     ? escHtml([x.sec, x.cap ? "👥" + x.cap : ""].filter(Boolean).join(" · ")) + (QT.tabs[x.id] ? `<span class="qt-open">bill khula</span>` : "")
     : "Floor " + escHtml(x.room.fl) + " · " + escHtml(x.room.type || "") + " · ₹" + escHtml(x.room.rate) + (x.room.status && x.room.status !== "empty" ? `<span class="qt-open">${escHtml(x.room.status)}</span>` : "");
   return `<div class="qt-row${on ? " on" : ""}" data-t="qt-row" data-k="${k}">
-    <label class="qt-ck"><input type="checkbox" data-t="qt-ck"${on ? " checked" : ""} onchange="qtToggle('${k}', this.checked)"><span class="qt-tag ${x.kind}${x.lbl ? " cus" : ""}">${x.kind === "table" ? escHtml(x.lbl || "Table") : "Room"}</span><b>${escHtml(x.id)}</b></label>
+    <label class="qt-ck"><input type="checkbox" data-t="qt-ck"${on ? " checked" : ""} onchange="qtToggle('${k}', this.checked)"><span class="qt-tag ${x.kind}${x.lbl ? " cus" : ""}">${x.kind === "table" ? escHtml(x.lbl || "Table") : "Room"}</span><b data-t="qt-name">${escHtml(x.kind === "table" ? x.nm : x.id)}</b></label>
     <span class="qt-sub">${sub}</span>
     <span class="qt-act"><button title="QR print" data-t="qt-one-print" onclick="qtPrint(['${k}'])"${dis}>🖨️</button><button title="Edit" data-t="qt-one-edit" onclick="qtStartEdit('${k}')"${dis}>✏️</button><button title="Delete" data-t="qt-one-del" onclick="qtDelete(['${k}'])"${dis}>🗑️</button></span></div>`;
 }

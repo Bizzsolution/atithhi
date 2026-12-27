@@ -571,7 +571,22 @@ function resolveGSTRule(category, ctx, supplyDate, overrides) {
   return rule;
 }
 
-const isSpecifiedPremises = allRooms => (allRooms || []).some(r => (r.rate || 0) > 7500);
+const isSpecifiedPremises = allRooms => (allRooms || []).some(r => stdRate(r, "") > 7500);
+// ── STANDARD ROOM RATES, CATEGORY WISE (v5.51.0) ─────────────────────
+// profile.roomRates = { "Deluxe": { EP: 2000, CP: 2300, MAP: 0, AP: 0 }, … }
+// 0 = plan not sold. A category without any rate keeps each room's own rate,
+// so a hotel that never opens this setting works exactly as before.
+// Rooms are never rewritten; a booking stores the plan and standard rate it
+// was made at (plan, rack), so changing rates never changes an old bill.
+let ROOM_RATES = null;
+const RATE_PLANS = [["EP", "Room only"], ["CP", "Room + breakfast"], ["MAP", "Breakfast + 1 meal"], ["AP", "All meals"]];
+const planText = id => { const p = RATE_PLANS.find(x => x[0] === id); return p ? p[0] + " (" + p[1] + ")" : ""; };
+const catPlans = type => { const c = ROOM_RATES && ROOM_RATES[type]; return c ? RATE_PLANS.filter(p => Number(c[p[0]]) > 0).map(p => ({ id: p[0], label: p[1], rate: Number(c[p[0]]) })) : []; };
+// the plan this room is sold at: the asked one, else the category's first
+const planFor = (r, plan) => { const l = r ? catPlans(r.type) : []; return l.find(x => x.id === plan) || l[0] || null; };
+const stdRate = (r, plan) => { const p = planFor(r, plan); return p ? p.rate : (r && Number(r.rate)) || 0; };
+const planStamp = (r, plan) => { const p = planFor(r, plan); return p ? { plan: p.id, rack: p.rate } : {}; };
+const rackRate = (b, roomObj) => b && !b._groupView && Number(b.rack) > 0 ? Number(b.rack) : (roomObj && roomObj.rate || 0);
 // Backward-compatible thin wrappers — several places outside calcBillGST
 // display an isolated rate (e.g. the check-in rate preview) without needing
 // the full rule object.
@@ -1366,12 +1381,12 @@ function gstRateRows(G) {
 // (and per rate segment), every room's food/services, summed GST/totals,
 // and all advances. Falls back to the single room's bill if the other
 // rooms' records aren't on this device.
-function rackOf(b, roomObj) { return b && b._groupView ? (b._rackTotal || 0) : b && b.nc && b.nc.room ? 0 : (roomObj && roomObj.rate || 0); }
+function rackOf(b, roomObj) { return b && b._groupView ? (b._rackTotal || 0) : b && b.nc && b.nc.room ? 0 : rackRate(b, roomObj); }
 // v5.48.7: rooms of one group can leave on different dates, so nights differ per
 // room. These keep rate, nights and discount right on the combined bill.
 const chargeOf = (b, n) => b && b._mixed ? b._mixed.charge : (n > 0 ? Math.round((b.roomTotal || 0) / n) : 0);
 const nightsOf = (b, n) => b && b._mixed ? b._mixed.nights : n;
-const rackSumOf = (b, roomObj, n) => b && b._mixed ? b._mixed.rack : b && b.nc && b.nc.room && !b._groupView ? 0 : (roomObj && roomObj.rate || 0) * n;
+const rackSumOf = (b, roomObj, n) => b && b._mixed ? b._mixed.rack : b && b.nc && b.nc.room && !b._groupView ? 0 : rackRate(b, roomObj) * n;
 function groupBillView(b) {
   if (!b || b._groupView || !b.groupBill || !b.groupId || !b.invoiceNo) return b;
   const mem = [];
@@ -1398,7 +1413,7 @@ function groupBillView(b) {
   const grand = sum("grandTotal");
   const advances = [].concat(...mem.map(m => Array.isArray(m.advances) && m.advances.length ? m.advances : (Number(m.advance) > 0 ? [{ amount: Number(m.advance), mode: m.advanceMode || "", date: m.checkIn }] : [])));
   const adv = advances.reduce((t, a) => t + (Number(a.amount) || 0), 0);
-  const nn = mem.map(m => nts(m.checkIn, m.checkOut)), rk = m => { if (m.nc && m.nc.room) return 0; const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return Number(r && r.rate) || 0; };
+  const nn = mem.map(m => nts(m.checkIn, m.checkOut)), rk = m => { if (m.nc && m.nc.room) return 0; const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return Number(rackRate(m, r)) || 0; };
   const mixed = nn.some(x => x !== nn[0]) ? {
     charge: Math.round(mem.reduce((t, m, i) => t + (Number(m.roomTotal) || 0) / nn[i], 0)),
     rack: mem.reduce((t, m, i) => t + rk(m) * nn[i], 0),
@@ -2670,13 +2685,13 @@ function makeChargeItems(items, opts) {
     date: localDateStr(now),
     time: localTimeStr(now),
     by,
-    table,
+    table, ...(table && tableBillName(table) ? { tname: tableBillName(table) } : {}),
     kot: o.kot || ""
   }));
 }
 function chargeLabel(c) {
   const parts = [];
-  if (c.src && CHARGE_SRC_LABEL[c.src]) parts.push(CHARGE_SRC_LABEL[c.src] + (c.table ? " T-" + c.table : ""));
+  if (c.src && CHARGE_SRC_LABEL[c.src]) parts.push(CHARGE_SRC_LABEL[c.src] + (c.tname ? " " + c.tname : c.table ? " T-" + c.table : ""));
   if (c.time) parts.push(fmtTime(c.time));
   return parts.join(", ");
 }
@@ -2962,7 +2977,7 @@ function restBillModel(bill) {
   const meta = [];
   if (!bill.preview) meta.push({ t: "Bill No: " + (bill.id || "") });
   meta.push({ t: [fmtDate(bill.date), fmtTime(bill.time)].filter(Boolean).join(" ") });
-  if (bill.table) meta.push({ t: "Table " + bill.table, b: 1 });
+  if (bill.table) meta.push({ t: bill.tableName || "Table " + bill.table, b: 1 });
   if (bill.cust || bill.phone) meta.push({ t: [bill.cust, bill.phone].filter(Boolean).join(" ") });
   if (bill.co) { meta.push({ t: "Bill To: " + bill.co.name, b: 1 }); meta.push({ t: bill.co.addr }); meta.push({ t: "GSTIN: " + bill.co.gstin, b: 1 }); }
   if (bill.nc) { if (!bill.preview) meta[0] = { t: "NC No: " + (bill.id || "") };
@@ -4168,7 +4183,7 @@ function buildInvoicePDFBlob(b, roomObj) {
   L.push({ text: "Pay Mode: " + payMode, size: 9, align: "right", lh: 12 });
   L.push({ text: "Arrival: " + (b.checkIn || "") + " " + (b.checkInTime || ""), size: 9, lh: 0 });
   L.push({ text: "Departure: " + (b.checkOutActual || b.checkOut || "") + " " + (b.checkOutActualTime || b.checkOutTime || ""), size: 9, align: "right", lh: 12 });
-  L.push({ text: "Rack Rate: Rs." + (b.nc && b.nc.room ? 0 : roomObj?.rate || 0) + "/night", size: 9, lh: 0 });
+  L.push({ text: "Rack Rate: Rs." + (b.nc && b.nc.room ? 0 : rackRate(b, roomObj)) + "/night", size: 9, lh: 0 });
   L.push({ text: "Charge Rate: Rs." + chargeOf(b, n) + "/night", size: 9, align: "right", lh: 12 });
   const rackTotal = rackSumOf(b, roomObj, n);
   const discAmt = rackTotal - (b.roomTotal || 0);
@@ -5931,7 +5946,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.50.4";
+const APP_VERSION = "5.53.0";
 function LoginScreen({
   onLogin
 }) {
@@ -6678,9 +6693,55 @@ function roomStateOnDate(room, date, reservations, bookings) {
   if (oooOn(room, date)) return { s: "ooo" };
   return res ? { s: "reserved", r: res } : { s: "free" };
 }
+// Meal plan buttons with the category's own rates (nothing if the category has none)
+// rooms: group booking, any mix of categories; a plan then shows its lowest to highest rate
+function RatePlanPicker({ room, rooms, plan, onPick, note, strict }) {
+  const _h = React.createElement, types = (rooms || [room]).filter(Boolean).map(r => r.type).filter((t, i, a) => a.indexOf(t) === i && catPlans(t).length);
+  const l = RATE_PLANS.map(([id, label]) => { const x = types.map(t => catPlans(t).find(p => p.id === id)).filter(Boolean).map(p => p.rate); return x.length ? { id, label, lo: Math.min(...x), hi: Math.max(...x) } : null; }).filter(Boolean);
+  if (!l.length) return null;
+  const cur = l.find(p => p.id === plan) || (strict ? {} : l[0]);
+  return _h("div", { "data-t": "plan-box" },
+    _h("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 5 } }, "MEAL PLAN" + (types.length === 1 ? " · " + types[0] + " rates" : "")),
+    _h("div", { role: "radiogroup", "aria-label": "Meal plan", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(125px,1fr))", gap: 6 } }, l.map(p => { const on = cur.id === p.id; return _h("button", {
+      key: p.id, type: "button", role: "radio", "aria-checked": on, "data-t": "plan-" + p.id, onClick: () => onPick(p),
+      style: { padding: "8px 10px", minHeight: 44, borderRadius: 10, cursor: "pointer", textAlign: "left", border: "1.5px solid " + (on ? "var(--navy)" : "var(--border)"), background: on ? "#dbeafe" : "#fff" } },
+      _h("div", { style: { fontSize: 13, fontWeight: 700, color: "var(--navy)" } }, p.id + " · " + fmtMoney(p.lo) + (p.hi > p.lo ? " to " + fmtMoney(p.hi) : "")), _h("div", { style: { fontSize: 11, color: "var(--muted)" } }, p.label)); })),
+    note ? _h("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 5 } }, note) : null);
+}
+// Settings: one rate per category and meal plan
+function RoomRatesCard({ profile, rooms, onSave }) {
+  const _h = React.createElement;
+  const cats = Object.keys(TYPE_META).concat((rooms || []).map(r => r.type)).filter((t, i, a) => t && a.indexOf(t) === i).filter(t => rooms.some(r => r.type === t) || catPlans(t).length);
+  const saved = profile.roomRates || {}, key = JSON.stringify(saved);
+  const start = () => { const o = {}; cats.forEach(t => { o[t] = {}; RATE_PLANS.forEach(([p]) => { const v = Number((saved[t] || {})[p]) || 0; o[t][p] = v ? String(v) : ""; }); }); return o; };
+  const [v, setV] = useState(start), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);
+  useEffect(() => { setV(start()); }, [key]);
+  const save = async () => {
+    const out = {};
+    // every plan is written (0 when blank): cloud saves merge, a missing one would keep its old rate
+    Object.keys(saved).concat(cats).forEach(t => { out[t] = {}; RATE_PLANS.forEach(([p]) => { out[t][p] = v[t] ? Number(v[t][p]) || 0 : Number((saved[t] || {})[p]) || 0; }); });
+    if (Object.values(out).some(c => Object.values(c).some(x => !(x >= 0) || x > 1000000))) return setMsg("❌ Please check the rates");
+    setBusy(true); setMsg("");
+    try {
+      const ok = await onSave(out);
+      AuditLog.add("ROOM_RATES", Object.keys(out).map(t => t + " " + RATE_PLANS.filter(([p]) => out[t][p] > 0).map(([p]) => p + " " + out[t][p]).join("/")).join("; ").slice(0, 300));
+      setMsg(ok ? "✅ Saved. New bookings and check-ins will use these rates." : "⚠️ Saved on this device only");
+    } finally { setBusy(false); }
+  };
+  return _h("div", { "data-t": "rates-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
+    _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "💰 Room rates (category wise)"),
+    _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 12, lineHeight: 1.5 } }, "Enter the rate per night once" + gstWord(profile.gstMode === "inclusive" ? " (GST included)" : " (GST extra)") + ". It fills in by itself at check-in and booking. Leave a plan blank if you don't sell it. If a whole category is blank, each room keeps its own rate."),
+    cats.map(t => { const rs = rooms.filter(r => r.type === t); return _h("div", { key: t, "data-t": "rates-" + t.replace(/\s/g, ""), style: { border: "1px solid var(--border)", borderRadius: 12, padding: 12, marginBottom: 10 } },
+      _h("div", { style: { fontSize: 14, fontWeight: 700, color: "var(--navy)" } }, ((TYPE_META[t] || {}).emoji || "🛏️") + " " + t),
+      _h("div", { style: { fontSize: 11.5, color: "var(--muted)", margin: "2px 0 8px", overflowWrap: "anywhere" } }, rs.length ? rs.length + (rs.length > 1 ? " rooms: " : " room: ") + rs.slice(0, 12).map(r => r.id).join(", ") + (rs.length > 12 ? "…" : "") : "No room in this category now"),
+      _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } }, RATE_PLANS.map(([p, l]) => _h("label", { key: p, style: { fontSize: 11.5, color: "var(--muted)", minWidth: 0 } }, _h("b", { style: { color: "var(--navy)" } }, p), " · " + l,
+        _h("input", { "data-t": "rate-" + t.replace(/\s/g, "") + "-" + p, "aria-label": t + " " + p + " rate", type: "number", min: 0, inputMode: "numeric", placeholder: "₹", value: (v[t] || {})[p] || "", onChange: e => { const x = e.target.value; setMsg(""); setV(o => ({ ...o, [t]: { ...o[t], [p]: x } })); }, style: { marginTop: 4 } }))))); }),
+    _h("button", { className: "btn-p", "data-t": "rates-save", disabled: busy, onClick: save, style: { width: "100%" } }, busy ? "⏳ Saving..." : "💾 Save rates"),
+    msg && _h("div", { role: "status", "data-t": "rates-msg", style: { fontSize: 12.5, marginTop: 8, color: msg[0] === "✅" ? "#166534" : "#b91c1c" } }, msg));
+}
 function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdvance, onCancel, onCheckInNow, start }) {
   const _h = React.createElement;
-  const blank = () => ({ roomId: rooms[0]?.id || "", checkIn: tomorrowStr(), checkOut: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10), name: "", mobile: "", adults: "1", children: "0", rate: "", advance: "", mode: "UPI", note: "" });
+  const blank = () => ({ roomId: rooms[0]?.id || "", checkIn: tomorrowStr(), checkOut: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10), name: "", mobile: "", adults: "1", children: "0", rate: "", plan: "", advance: "", mode: "UPI", note: "" });
   // start: opened from the Dashboard's "New Booking" / a free room on a future date
   const [f, setF] = useState(() => {
     const d = blank();
@@ -6697,7 +6758,7 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
   const [showOld, setShowOld] = useState(false);
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const room = rooms.find(r => r.id === f.roomId);
-  const rate = f.rate !== "" ? Number(f.rate) : (room?.rate || 0);
+  const rate = f.rate !== "" ? Number(f.rate) : stdRate(room, f.plan);
   const nights = f.checkOut > f.checkIn ? nts(f.checkIn, f.checkOut) : 0;
   const total = rate * nights;
   const adv = Number(f.advance) || 0;
@@ -6716,7 +6777,7 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
         ? "Room " + f.roomId + " is already booked for these dates: " + c.r.name + " (" + fmtDate(c.r.checkIn) + " → " + fmtDate(c.r.checkOut) + "). Please choose another room or different dates."
         : "Room " + f.roomId + " is occupied by " + c.b.name + " from " + fmtDate(c.b.checkIn) + " to " + fmtDate(c.b.checkOut) + ". Please choose a later date or another room.");
     }
-    await onAdd({ roomId: f.roomId, checkIn: f.checkIn, checkOut: f.checkOut, name: f.name.trim(), mobile: f.mobile.trim(), adults: f.adults, children: f.children, rate, roomTotal: total, note: f.note.trim(), advance: adv, mode: f.mode });
+    await onAdd({ roomId: f.roomId, checkIn: f.checkIn, checkOut: f.checkOut, name: f.name.trim(), mobile: f.mobile.trim(), adults: f.adults, children: f.children, rate, ...planStamp(room, f.plan), roomTotal: total, note: f.note.trim(), advance: adv, mode: f.mode });
     setMsg("✅ Booking saved: " + f.name.trim() + " · Room " + f.roomId + " · " + fmtDate(f.checkIn));
     setF(blank());
     setOpen(false);
@@ -6735,7 +6796,7 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
       _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" } },
         _h("div", null, _h("div", { style: { fontWeight: 700, color: "var(--navy)", fontSize: 15 } }, r.name), _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 2 } }, "📱 " + r.mobile + " · 👥 " + r.adults + "A" + (Number(r.children) > 0 ? " + " + r.children + "C" : ""))),
         _h("div", { style: { textAlign: "right" } }, _h("div", { style: { fontWeight: 700, color: "var(--navy)" } }, "Room " + r.roomId), isToday ? chip(r.checkIn === today ? "Arriving today" : "Late / Due", "#fef3c7", "#92400e") : chip("Upcoming", "#e0e7ff", "#3730a3"))),
-      _h("div", { style: { fontSize: 12.5, marginTop: 8, color: "#334155" } }, "📅 " + fmtDate(r.checkIn) + " → " + fmtDate(r.checkOut) + " (" + nts(r.checkIn, r.checkOut) + " night" + (nts(r.checkIn, r.checkOut) > 1 ? "s" : "") + ") · ₹" + (r.rate || 0) + "/night"),
+      _h("div", { style: { fontSize: 12.5, marginTop: 8, color: "#334155" } }, "📅 " + fmtDate(r.checkIn) + " → " + fmtDate(r.checkOut) + " (" + nts(r.checkIn, r.checkOut) + " night" + (nts(r.checkIn, r.checkOut) > 1 ? "s" : "") + ") · ₹" + (r.rate || 0) + "/night" + (r.plan ? " · " + r.plan : "")),
       r.note ? _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 4 } }, "📝 " + r.note) : null,
       _h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8, alignItems: "center" } },
         chip("Room ₹" + (r.roomTotal || 0).toLocaleString("en-IN") + gstWord(" + GST"), "#f1f5f9", "#334155"),
@@ -6769,7 +6830,8 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
     open ? _h("div", { className: "card", style: { margin: "0 14px 12px", padding: "14px 16px" } },
       _h("div", { className: "st" }, "NEW FUTURE BOOKING"),
       _h("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
-        _h("div", null, _h("label", { style: lbl }, "ROOM *"), _h("select", { "data-t": "f-room", value: f.roomId, onChange: e => { set("roomId", e.target.value); set("rate", ""); } }, rooms.map(r => _h("option", { key: r.id, value: r.id, disabled: oooOn(r, f.checkIn) }, "Room " + r.id + (oooOn(r, f.checkIn) ? " 🚧 Out of order" : "") + " — " + r.type + " · ₹" + r.rate + "/night")))),
+        _h("div", null, _h("label", { style: lbl }, "ROOM *"), _h("select", { "data-t": "f-room", value: f.roomId, onChange: e => { set("roomId", e.target.value); set("rate", ""); } }, rooms.map(r => _h("option", { key: r.id, value: r.id, disabled: oooOn(r, f.checkIn) }, "Room " + r.id + (oooOn(r, f.checkIn) ? " 🚧 Out of order" : "") + " — " + r.type + " · ₹" + stdRate(r, f.plan) + "/night")))),
+        _h(RatePlanPicker, { room, plan: f.plan, onPick: p => setF(x => ({ ...x, plan: p.id, rate: "" })) }),
         _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } },
           _h("div", null, _h("label", { style: lbl }, "CHECK-IN *"), _h("input", { type: "date", "data-t": "f-in", min: todayStr(), value: f.checkIn, onChange: e => { set("checkIn", e.target.value); if (f.checkOut <= e.target.value) set("checkOut", new Date(new Date(e.target.value + "T12:00:00").getTime() + 86400000).toISOString().slice(0, 10)); } })),
           _h("div", null, _h("label", { style: lbl }, "CHECK-OUT *"), _h("input", { type: "date", "data-t": "f-out", min: f.checkIn, value: f.checkOut, onChange: e => set("checkOut", e.target.value) }))),
@@ -6778,7 +6840,7 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
         _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 } },
           _h("div", null, _h("label", { style: lbl }, "ADULTS"), _h("input", { type: "number", min: "1", value: f.adults, onChange: e => set("adults", e.target.value) })),
           _h("div", null, _h("label", { style: lbl }, "CHILDREN"), _h("input", { type: "number", min: "0", value: f.children, onChange: e => set("children", e.target.value) })),
-          _h("div", null, _h("label", { style: lbl }, "RATE/NIGHT ₹"), _h("input", { type: "number", "data-t": "f-rate", value: f.rate, onChange: e => set("rate", e.target.value), placeholder: String(room?.rate || "") }))),
+          _h("div", null, _h("label", { style: lbl }, "RATE/NIGHT ₹"), _h("input", { type: "number", "data-t": "f-rate", value: f.rate, onChange: e => set("rate", e.target.value), placeholder: String(stdRate(room, f.plan) || "") }))),
         _h("div", { style: { background: "#fef3c7", borderRadius: 10, padding: "9px 12px", display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, color: "#92400e" } }, _h("span", null, "🌙 " + nights + " night" + (nights !== 1 ? "s" : "")), _h("span", null, "Room: ₹" + total.toLocaleString("en-IN") + gstWord(" + GST"))),
         _h("div", { style: { background: "#f0fdf4", borderRadius: 10, padding: "10px 12px" } },
           _h("div", { style: { fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 6 } }, "💵 ADVANCE (optional)"),
@@ -7984,7 +8046,7 @@ function CheckInView({
   const askedRooms = kReq && kReq.mode === "group" ? Math.max(2, Number(kReq.rooms) || 2) : 0;
   const [outMode, setOutMode] = useState("same"); // group: "same" = one check-out date, "diff" = own date per room
   const pickMode = m => {
-    setCiMode(m); setExtraRooms([]); setRateMode("same"); setOutMode("same");
+    setCiMode(m); setExtraRooms([]); setRateMode(m === "group" && empty.some(r => planFor(r)) ? "diff" : "same"); setOutMode("same");
     // group: only rooms the staff ticks (a room tapped on the Dashboard is already ticked)
     if (!kiosk) { const own = checkInRoom?.id && empty.some(r => r.id === checkInRoom.id) ? checkInRoom.id : ""; setForm(p => ({ ...p, roomId: m === "group" ? own : p.roomId || own || empty[0]?.id || "" })); }
   };
@@ -8023,6 +8085,7 @@ function CheckInView({
   // the room's default rate. null = use room's default rate as-is.
   const [useCustomRate, setUseCustomRate] = useState(false);
   const [customRate, setCustomRate] = useState("");
+  const [mealPlan, setMealPlan] = useState(prefill?.plan || ""); // "" = the category's first plan
   const [done, setDone] = useState(false);
   const [signature, setSignature] = useState(null);
   // v5.42: kiosk — once the guest confirms the signature, scroll the
@@ -8946,14 +9009,15 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
   };
   const sel = rooms.find(r => r.id === form.roomId);
   const n = nts(form.checkIn, form.checkOut);
-  const effectiveRate = useCustomRate && customRate ? Number(customRate) : (sel?.rate || 0);
+  const effectiveRate = useCustomRate && customRate ? Number(customRate) : stdRate(sel, mealPlan);
   const rt = sel ? effectiveRate * n : 0;
   const extras_ = extraRooms.filter(x => x.roomId && x.roomId !== form.roomId);
   const rateOfExtra = x => rateMode === "same" ? effectiveRate : x.rate;
   // group: check-out date and nights of an extra room
   const outOf = x => outMode === "same" ? form.checkOut : x.checkOut || form.checkOut;
   const nOf = x => nts(form.checkIn, outOf(x));
-  const newExtra = r => ({ roomId: r.id, rate: String(r.rate || ""), adults: "1", checkOut: form.checkOut });
+  const newExtra = r => ({ roomId: r.id, rate: String(stdRate(r, mealPlan) || ""), adults: "1", checkOut: form.checkOut });
+  const pickPlan = p => { setMealPlan(p.id); setUseCustomRate(false); setCustomRate(""); setExtraRooms(extras_.map(x => ({ ...x, rate: String(stdRate(rooms.find(r => r.id === x.roomId), p.id) || "") }))); };
   const toggleRoom = r => {
     if (r.id === form.roomId) { // unticked the first room → the next ticked one takes its place
       const [nx, ...rest] = extras_;
@@ -8974,7 +9038,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
   // Reservation → check-in: carry the agreed per-night rate over (runs
   // AFTER the reset effect above on mount, so it wins).
   useEffect(() => {
-    if (prefill && Number(prefill.rate) > 0) { setUseCustomRate(true); setCustomRate(String(prefill.rate)); }
+    if (prefill && Number(prefill.rate) > 0 && !(prefill.plan && Number(prefill.rate) === stdRate(sel, prefill.plan))) { setUseCustomRate(true); setCustomRate(String(prefill.rate)); }
   }, []);
   // Tablet request → fill everything the guest entered (masked photos, family, signature)
   useEffect(() => {
@@ -9076,6 +9140,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       ...form,
       checkInTime,
       roomTotal: rt,
+      ...planStamp(sel, mealPlan),
       _tempId: tempId,
       _signature: signature,
       _photoF: photoF,
@@ -9093,7 +9158,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       _resId: prefill?.id || null,
       _kioskId: kReq ? kReq.id : null,
       _kenc: kReq && Array.isArray(kReq.enc) && kReq.enc.length ? { ns: kReq.id, slots: kReq.enc } : null,
-      _extraRooms: extras.map(x => ({ roomId: x.roomId, checkOut: outOf(x), roomTotal: Math.round(Number(x.rate) * nOf(x)), adults: String(Math.max(1, parseInt(x.adults, 10) || 1)) }))
+      _extraRooms: extras.map(x => ({ roomId: x.roomId, checkOut: outOf(x), roomTotal: Math.round(Number(x.rate) * nOf(x)), ...planStamp(rooms.find(r => r.id === x.roomId), mealPlan), adults: String(Math.max(1, parseInt(x.adults, 10) || 1)) }))
     });
     setDone(true);
     setTimeout(() => {
@@ -9197,7 +9262,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       empty.map(r => { const on = r.id === form.roomId || extras_.some(x => x.roomId === r.id);
         return _h("label", { key: r.id, "data-t": "bulk-pick-" + r.id, style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 8px", borderRadius: 10, cursor: "pointer", border: "1.5px solid " + (on ? "var(--navy)" : "var(--border)"), background: on ? "#dbeafe" : "#fff" } },
           _h("input", { type: "checkbox", checked: on, onChange: () => toggleRoom(r), style: { width: 18, height: 18, flex: "0 0 auto" } }),
-          _h("span", { style: { lineHeight: 1.15 } }, _h("b", { style: { fontSize: 13, color: "var(--navy)" } }, r.id), _h("br"), _h("span", { style: { fontSize: 10.5, color: "var(--muted)" } }, r.type + " · ₹" + r.rate))); })),
+          _h("span", { style: { lineHeight: 1.15 } }, _h("b", { style: { fontSize: 13, color: "var(--navy)" } }, r.id), _h("br"), _h("span", { style: { fontSize: 10.5, color: "var(--muted)" } }, r.type + " · ₹" + stdRate(r, mealPlan)))); })),
     _h("div", { style: { display: "flex", gap: 8, alignItems: "center", marginTop: 8 } },
       _h("button", { type: "button", className: "btn-s", "data-t": "bulk-all", onClick: allRooms, style: { minHeight: 34, fontSize: 12 } }, "Select all"),
       form.roomId && _h("button", { type: "button", className: "btn-s", "data-t": "bulk-none", onClick: () => { setExtraRooms([]); fld("roomId", ""); }, style: { minHeight: 34, fontSize: 12 } }, "Clear"),
@@ -9217,7 +9282,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
   }, "-- Choose Available Room --"), empty.map(r => /*#__PURE__*/React.createElement("option", {
     key: r.id,
     value: r.id
-  }, "Room ", r.id, " – ", r.type, " · ₹", r.rate, "/night")))), !isGroup && sel && /*#__PURE__*/React.createElement("div", {
+  }, "Room ", r.id, " – ", r.type, " · ₹", stdRate(r, mealPlan), "/night")))), !isGroup && sel && /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       justifyContent: "space-between",
@@ -9231,7 +9296,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
       fontWeight: 700,
       color: "var(--gold2)"
     }
-  }, "₹", sel.rate, "/night")), sel && !(isGroup && rateMode === "diff") && /*#__PURE__*/React.createElement("div", {
+  }, "₹", stdRate(sel, mealPlan), "/night")), sel && React.createElement(RatePlanPicker, { room: sel, rooms: isGroup ? [sel, ...extras_.map(x => rooms.find(r => r.id === x.roomId))] : null, plan: mealPlan, onPick: pickPlan, note: isGroup ? "For all selected rooms. Each room takes its own category's rate; a category that doesn't sell this plan takes its first one." : "" }), sel && !(isGroup && rateMode === "diff") && /*#__PURE__*/React.createElement("div", {
     style: {
       background: "#fffbeb",
       border: "1px solid #fde68a",
@@ -9245,7 +9310,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     checked: useCustomRate,
     onChange: e => { setUseCustomRate(e.target.checked); if (!e.target.checked) setCustomRate(""); },
     style: { width: 16, height: 16 }
-  }), isGroup ? "💰 Use a different rate for all rooms (now " + fmtMoney(sel.rate) + ", Room " + sel.id + "'s rate)" : "💰 Use a different rate for this booking (season/negotiated)"), useCustomRate && /*#__PURE__*/React.createElement("div", {
+  }), isGroup ? "💰 Use a different rate for all rooms (now " + fmtMoney(stdRate(sel, mealPlan)) + ", Room " + sel.id + "'s rate)" : "💰 Use a different rate for this booking (season/negotiated)"), useCustomRate && /*#__PURE__*/React.createElement("div", {
     style: { marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }
   }, /*#__PURE__*/React.createElement("input", {
     type: "number",
@@ -9255,7 +9320,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     onChange: e => setCustomRate(e.target.value)
   }), customRate && /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 11, color: "#78350f" }
-  }, n, " night", n > 1 ? "s" : "", " × ₹", customRate, " = ₹", (Number(customRate) * n).toLocaleString("en-IN"), " (room default ₹", sel.rate, "/night)"))), /*#__PURE__*/React.createElement("div", {
+  }, n, " night", n > 1 ? "s" : "", " × ₹", customRate, " = ₹", (Number(customRate) * n).toLocaleString("en-IN"), " (room default ₹", stdRate(sel, mealPlan), "/night)"))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "grid",
       gridTemplateColumns: "1fr 1fr",
@@ -9325,7 +9390,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
               _h("span", { style: { color: "var(--muted)", fontSize: 12, whiteSpace: "nowrap" } }, nn + "N × " + fmtMoney(rate) + " = ", _h("b", { style: { color: "var(--gold2)" } }, fmtMoney(Math.round(rate * nn))))),
             _h("div", { style: { display: "flex", gap: 8 } },
               outMode === "diff" && cap("CHECK-OUT", _h("input", { "aria-label": "Check-out date for room " + x.roomId, "data-t": "bulk-out", type: "date", style: { padding: "11px 8px" }, min: form.checkIn, value: x.main ? form.checkOut : outOf(x), onChange: e => x.main ? fld("checkOut", e.target.value) : setX(x.roomId, { checkOut: e.target.value }) }), "2.1 1 0"),
-              rateMode === "diff" && cap("RATE (₹)", _h("input", { "aria-label": "Rate per night for room " + x.roomId, "data-t": "bulk-rate", style: { padding: "11px 6px", MozAppearance: "textfield" }, type: "number", min: 0, inputMode: "numeric", placeholder: "₹/night", value: x.main ? (useCustomRate ? customRate : String(r.rate || "")) : x.rate, onChange: e => { if (x.main) { setUseCustomRate(true); setCustomRate(e.target.value); } else setX(x.roomId, { rate: e.target.value }); } }), "1.2 1 0"),
+              rateMode === "diff" && cap("RATE (₹)", _h("input", { "aria-label": "Rate per night for room " + x.roomId, "data-t": "bulk-rate", style: { padding: "11px 6px", MozAppearance: "textfield" }, type: "number", min: 0, inputMode: "numeric", placeholder: "₹/night", value: x.main ? (useCustomRate ? customRate : String(stdRate(r, mealPlan) || "")) : x.rate, onChange: e => { if (x.main) { setUseCustomRate(true); setCustomRate(e.target.value); } else setX(x.roomId, { rate: e.target.value }); } }), "1.2 1 0"),
               cap("ADULTS", x.main ? _h("select", { "aria-label": "Adults in room " + x.roomId, style: { padding: "11px 4px" }, value: form.adults, onChange: e => fld("adults", e.target.value) }, [1, 2, 3, 4].map(k => _h("option", { key: k }, k))) : _h("input", { "aria-label": "Adults in room " + x.roomId, "data-t": "bulk-adults", style: { padding: "11px 8px" }, type: "number", min: 1, value: x.adults, onChange: e => setX(x.roomId, { adults: e.target.value }) }), ".85 1 0")));
         }),
         _h("div", { "data-t": "bulk-total", style: { display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, marginTop: 8, color: "var(--navy)" } },
@@ -10717,7 +10782,7 @@ function RoomEditModal({
   const [type, setType] = useState(room.type || "Standard");
   const [rate, setRate] = useState(room.rate || 500);
   const [photos, setPhotos] = useState(room.photos || []);
-  const types = Object.keys(TYPE_META);
+  const types = Object.keys(TYPE_META), catRate = planFor({ type });
   const isOccupied = room.status === "occupied";
   const addPhoto = e => {
     const file = e.target.files && e.target.files[0];
@@ -10744,7 +10809,7 @@ function RoomEditModal({
     const newId = roomId.trim();
     if (!newId) return alert("Room number/ID is required");
     if (!type) return alert("Select room category");
-    const r = parseInt(rate) || 0;
+    const r = catRate && isNew ? catRate.rate : parseInt(rate) || 0;
     if (r <= 0) return alert("Enter valid rate");
     const flNum = parseInt(fl) || 1;
     // Uniqueness check — skip comparing against this room's OWN original id
@@ -10898,9 +10963,10 @@ function RoomEditModal({
   }, "RATE PER NIGHT (₹)"), /*#__PURE__*/React.createElement("input", {
     type: "number",
     min: "1",
-    value: rate,
+    "data-t": "room-rate",
+    value: catRate ? catRate.rate : rate, disabled: !!catRate,
     onChange: e => setRate(e.target.value)
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  }), catRate && React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 4 } }, "Rate of the " + type + " category. Change it in Settings → Room rates.")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -11225,7 +11291,7 @@ function RestaurantView({ canNc, rooms, bookings, user, onAddCharge, openHtmlBil
   useEffect(() => { if (mode !== "room") return; loadTabs(); const iv = setInterval(() => { if (!document.hidden) loadTabs(); }, 10000); return () => clearInterval(iv); }, [mode]);
   const prof = profile || CURRENT_PROFILE;
   const tables = Array.isArray(prof && prof.restaurantTables) ? prof.restaurantTables : [];
-  const tLabel = t => (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t);
+  const tLabel = tableName;
   const tSum = t => TableTabs.lines(tabsD.tabs[t]).reduce((s, l) => s + l.price * l.qty, 0);
   const tBusy = t => TableTabs.lines(tabsD.tabs[t]).length > 0;
   const pickRoom = id => { setBookingId(id); setTable(tables.find(t => tBusy(t) && TableTabs.roomOf(tabsD.tabs[t]) === id) || ""); };
@@ -11301,7 +11367,7 @@ function RestaurantView({ canNc, rooms, bookings, user, onAddCharge, openHtmlBil
             const busyT = !!t && tBusy(t), mine = busyT && TableTabs.roomOf(tabsD.tabs[t]) === sel.id, off = busyT && !mine, on = table === t;
             return _h("button", { key: t || "-", "data-t": "rv-table", "data-state": !t ? "none" : off ? "occupied" : mine ? "mine" : "free", disabled: off, "aria-pressed": on, onClick: () => setTable(t),
               style: { textAlign: "left", padding: "7px 9px", borderRadius: 10, cursor: off ? "not-allowed" : "pointer", border: (on ? "2px solid var(--navy)" : "1.5px solid " + (!t ? "var(--border)" : busyT ? "#f59e0b" : "#bbf7d0")), background: !t ? "#fff" : off ? "#f3f4f6" : mine ? "#fffbeb" : "#f0fdf4", opacity: off ? .7 : 1 } },
-              _h("div", { style: { fontWeight: 800, fontSize: 13, color: "var(--navy)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, t ? tLabel(t) : "No table"),
+              _h("div", { style: { fontWeight: 800, fontSize: 13, color: "var(--navy)", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.2, overflowWrap: "anywhere" } }, t ? tLabel(t) : "No table"),
               _h("div", { style: { fontSize: 11, color: !t ? "var(--muted)" : busyT ? "#b45309" : "#15803d" } }, !t ? "Straight to bill" : mine ? "This room · " + fmtMoney(tSum(t)) : off ? "Occupied" : "Free"));
           })))
       : _h("div", { style: { padding: "8px 14px 0" } }, _h("input", { value: table, onChange: e => setTable(e.target.value), placeholder: "Table no. (optional)", "aria-label": "Table number", style: field }))),
@@ -11314,7 +11380,7 @@ function RestaurantView({ canNc, rooms, bookings, user, onAddCharge, openHtmlBil
     mode === "tables" && bills.length > 0 && _h("div", { "data-t": "rv-bills", style: { padding: "18px 14px 14px" } },
       _h("div", { className: "st", style: { marginBottom: 6 } }, "TODAY'S RESTAURANT BILLS"),
       bills.slice().reverse().map(b => _h("button", { key: b.id, onClick: () => openHtmlBill(b), style: { width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", marginBottom: 6, borderRadius: 10, border: "1px solid var(--border)", background: "#fff", cursor: "pointer", fontSize: 13 } },
-        _h("span", { style: { textAlign: "left" } }, _h("b", null, b.id), _h("br"), _h("span", { style: { color: "var(--muted)", fontSize: 11.5 } }, fmtTime(b.time), b.table ? " · " + tLabel(b.table) : "", b.cust ? " · " + b.cust : "", " · ", b.payMode)),
+        _h("span", { style: { textAlign: "left" } }, _h("b", null, b.id), _h("br"), _h("span", { style: { color: "var(--muted)", fontSize: 11.5 } }, fmtTime(b.time), b.table ? " · " + (b.tableName || tLabel(b.table)) : "", b.cust ? " · " + b.cust : "", " · ", b.payMode)),
         _h("b", null, fmtMoney(b.total))))));
 }
 
@@ -11335,6 +11401,8 @@ function BookingModal({
   onOwnerEdit,
   onOwnerDelete,
   onSetCompany,
+  onSetPlan,
+  onSetRate,
   canNc,
   onClose
 }) {
@@ -11372,6 +11440,31 @@ function BookingModal({
   let grpGrand = 0, grpAdv = 0;
   if (canCombine) grpActive.forEach(m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); grpGrand += calcBillGST(m, r, CURRENT_ROOMS).grandTotal; grpAdv += bkAdvance(m); });
   const payFor = canCombine && billScope === "all" ? grpActive : [b];
+  // meal plan at check-out: picks the category's standard rate for the whole stay
+  const roomOf = m => (CURRENT_ROOMS || []).find(z => z.id === m.roomId);
+  const planFrom = payFor.filter(m => !(m.nc && m.nc.room) && catPlans((roomOf(m) || {}).type).length);
+  const planNow = planFrom.length && planFrom.every(m => (m.plan || "") === (planFrom[0].plan || "")) ? planFrom[0].plan || "" : "";
+  const [planBusy, setPlanBusy] = useState(false);
+  // special rate typed by hand at check-out (kept until "Set rate"); the plan stays as picked
+  const [rateDraft, setRateDraft] = useState({});
+  const rateRows = payFor.filter(m => !(m.nc && m.nc.room)).map(m => { const nn = nts(m.checkIn, m.checkOut), cur = Math.round((m.roomTotal || 0) / nn), d = rateDraft[m.id]; return { id: m.id, roomId: m.roomId, nn, cur, val: d === undefined ? String(cur) : d, dirty: d !== undefined && d !== String(cur) }; });
+  const rateDirty = !!onSetRate && planFrom.length > 0 && rateRows.some(x => x.dirty);
+  const applyRates = async () => {
+    if (planBusy) return;
+    const ch = rateRows.filter(x => x.dirty);
+    if (ch.some(x => !(Number(x.val) > 0) || Number(x.val) > 1000000)) { alert("Please enter a valid rate per night"); return; }
+    setPlanBusy(true);
+    try { await onSetRate(ch.map(x => ({ id: x.id, rate: Number(x.val) }))); setRateDraft({}); } finally { setPlanBusy(false); }
+  };
+  const pickPayPlan = async p => {
+    if (planBusy) return;
+    // a room whose category doesn't sell this plan keeps its rent
+    const ch = planFrom.map(m => { const x = catPlans(roomOf(m).type).find(z => z.id === p.id), nn = nts(m.checkIn, m.checkOut); return x ? { id: m.id, roomId: m.roomId, was: m.roomTotal || 0, rate: x.rate, nn, now: x.rate * nn, same: m.plan === p.id } : null; }).filter(x => x && !(x.same && x.was === x.now));
+    if (!ch.length) return;
+    if (ch.some(x => x.was !== x.now) && !window.confirm(planText(p.id) + "\n" + ch.map(x => "Room " + x.roomId + ": " + fmtMoney(x.rate) + " × " + x.nn + " night" + (x.nn > 1 ? "s" : "") + " = " + fmtMoney(x.now) + " (now " + fmtMoney(x.was) + ")").join("\n") + "\n\nChange the room rent?")) return;
+    setPlanBusy(true);
+    try { await onSetPlan(ch.map(x => x.id), p.id); setRateDraft({}); } finally { setPlanBusy(false); }
+  };
   // complimentary: what the bill becomes once the ticked lines are free
   const ncList = canNc && ncOn ? [].concat(...payFor.map(ncKeys)) : [];
   const ncRes = canNc && ncOn ? payFor.map(m => ncApply(m, { off: ncOff })) : null;
@@ -11478,7 +11571,7 @@ function BookingModal({
     }
   }, /*#__PURE__*/React.createElement("div", {
     className: "st"
-  }, "GUEST INFO"), [["👤 Name", b.name], ["📱 Mobile", b.mobile], ["🪪 Aadhaar", b.aadhaar || "--"], ["📅 Check-In", fmtDate(b.checkIn)], ["📅 Check-Out", fmtDate(b.checkOut)], ["👥 Guests", `${b.adults}A${b.children > 0 ? ` + ${b.children}C` : ""}`], ["📍 Address", b.address || "--"]].map(([l, v]) => v && v !== "--" ? /*#__PURE__*/React.createElement("div", {
+  }, "GUEST INFO"), [["👤 Name", b.name], ["📱 Mobile", b.mobile], ["🪪 Aadhaar", b.aadhaar || "--"], ["📅 Check-In", fmtDate(b.checkIn)], ["📅 Check-Out", fmtDate(b.checkOut)], ["👥 Guests", `${b.adults}A${b.children > 0 ? ` + ${b.children}C` : ""}`], ["🍽️ Meal plan", planText(b.plan)], ["📍 Address", b.address || "--"]].map(([l, v]) => v && v !== "--" ? /*#__PURE__*/React.createElement("div", {
     key: l,
     style: {
       display: "flex",
@@ -11653,7 +11746,15 @@ function BookingModal({
     [["one", "Only Room " + b.roomId, "Separate bill · " + fmtMoney(grand)], ["all", "All " + grpActive.length + " rooms", "One combined bill · " + fmtMoney(grpGrand)]].map(([v, l, d]) => /*#__PURE__*/React.createElement("button", {
       key: v, type: "button", "data-t": "bill-scope-" + v, "aria-pressed": billScope === v, onClick: () => setBillScope(v),
       style: { padding: "8px 6px", borderRadius: 10, cursor: "pointer", textAlign: "left", border: "1.5px solid " + (billScope === v ? "#dc2626" : "var(--border)"), background: billScope === v ? "#fef2f2" : "#fff" }
-    }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700, color: billScope === v ? "#dc2626" : "#333" } }, (billScope === v ? "● " : "○ ") + l), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: "var(--muted)" } }, d)))), canNc && React.createElement("div", { "data-t": "nc-box", style: { background: "#fff", border: "1.5px solid " + (ncOn ? "#7c3aed" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10, display: "grid", gap: 8 } },
+    }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700, color: billScope === v ? "#dc2626" : "#333" } }, (billScope === v ? "● " : "○ ") + l), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: "var(--muted)" } }, d)))), onSetPlan && planFrom.length > 0 && React.createElement("div", { "data-t": "co-plan", style: { background: "#fff", border: "1px solid var(--border)", borderRadius: 10, padding: 10, marginBottom: 10, opacity: planBusy ? .6 : 1 } },
+      React.createElement(RatePlanPicker, { rooms: planFrom.map(roomOf), plan: planNow, strict: true, onPick: pickPayPlan, note: "Tap a plan to fill its standard rate for the whole stay." + (planFrom.length < payFor.length ? " Rooms without category rates stay as they are." : "") }),
+      onSetRate && React.createElement("div", { "data-t": "co-rate", style: { marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)" } },
+        React.createElement("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 5 } }, "SPECIAL RATE ₹ / NIGHT (change by hand)"),
+        rateRows.map(x => React.createElement("label", { key: x.id, style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 6, fontSize: 12.5 } },
+          React.createElement("b", { style: { color: "var(--navy)", minWidth: 72 } }, "Room " + x.roomId),
+          React.createElement("input", { type: "number", inputMode: "numeric", min: 1, "data-t": "co-rate-" + x.roomId, "aria-label": "Rate per night for room " + x.roomId, value: x.val, onChange: e => { const v = e.target.value; setRateDraft(o => ({ ...o, [x.id]: v })); }, style: { flex: 1, minWidth: 0, padding: "9px 10px" } }),
+          React.createElement("span", { style: { color: "var(--muted)", whiteSpace: "nowrap" } }, "× " + x.nn + "N = ", React.createElement("b", null, fmtMoney(Math.round((x.dirty ? Number(x.val) || 0 : (payFor.find(m => m.id === x.id).roomTotal || 0) / x.nn) * x.nn)))))),
+        rateDirty && React.createElement("button", { type: "button", className: "btn-p", "data-t": "co-rate-set", disabled: planBusy, onClick: applyRates, style: { width: "100%", marginTop: 2 } }, "✅ Set rate"))), canNc && React.createElement("div", { "data-t": "nc-box", style: { background: "#fff", border: "1.5px solid " + (ncOn ? "#7c3aed" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10, display: "grid", gap: 8 } },
     React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", "data-t": "nc-on", checked: ncOn, onChange: e => { setNcOn(e.target.checked); setNcOff({}); }, style: { width: 18, height: 18, margin: 0 } }), "🎁 Complimentary (NC)"),
     ncOn && React.createElement("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Ticked = free. Untick what the guest will pay for."),
     ncOn && ncList.map(x => React.createElement("label", { key: x.k, "data-t": "nc-line", style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13 } }, React.createElement("input", { type: "checkbox", checked: !ncOff[x.k], onChange: e => { const on = e.target.checked; setNcOff(o => ({ ...o, [x.k]: !on })); }, style: { width: 17, height: 17, margin: 0 } }), React.createElement("span", { style: { flex: 1, minWidth: 0 } }, x.label), React.createElement("span", { style: { textDecoration: ncOff[x.k] ? "none" : "line-through", color: "var(--muted)" } }, fmtMoney(x.v)))),
@@ -11681,6 +11782,7 @@ function BookingModal({
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     onClick: () => {
       const all = canCombine && billScope === "all";
+      if (rateDirty) { alert("You typed a special rate. Press “Set rate” first so the bill uses it."); return; }
       let nc = null, pm = payMode;
       if (ncRes) {
         const e = ncError(ncV, user) || (!ncRes.some(x => x.nc) ? "Nothing is ticked as free" : ""); if (e) { alert(e); return; }
@@ -11780,8 +11882,9 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
   const [f, setF] = useState({
     name: b.name || "", mobile: b.mobile || "", address: b.address || "", docType: b.docType || "Aadhaar Card", aadhaar: b.aadhaar || "",
     adults: String(b.adults || 1), children: String(b.children || 0), roomId: b.roomId, checkIn: b.checkIn, checkOut: b.checkOut,
-    rate: String(Math.round((b.roomTotal || 0) / n0)), paymentMode: b.paymentMode || "Cash"
+    rate: String(Math.round((b.roomTotal || 0) / n0)), paymentMode: b.paymentMode || "Cash", plan: b.plan || ""
   });
+  const fRoom = (rooms || []).find(r => r.id === f.roomId), planOn = !(b.nc && b.nc.room) && catPlans(fRoom && fRoom.type).length > 0;
   const [co, setCo] = useState(b.co || null), coOK = hasFeature("corporate_gst") && !isNcBill(b) && !noGstBill(b);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -11808,6 +11911,7 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
         docType: f.docType, aadhaar: f.aadhaar.trim().slice(0, 30),
         adults: String(Math.max(1, parseInt(f.adults, 10) || 1)), children: String(Math.max(0, parseInt(f.children, 10) || 0)),
         roomId: f.roomId, checkIn: f.checkIn, checkOut: f.checkOut, roomTotal,
+        ...((f.roomId !== b.roomId && (b.rack || planOn)) || f.plan !== (b.plan || "") ? { plan: "", rack: 0, ...(f.plan || planOn ? planStamp(fRoom, f.plan) : {}) } : {}),
         ...(Array.isArray(b.rateSegments) ? { rateSegments: keepSegs ? b.rateSegments : null } : {}),
         ...(coOK && (co || b.co) ? { co: co ? cleanCo(co) : null } : {}),
         ...(isActive ? {} : { paymentMode: f.paymentMode })
@@ -11827,6 +11931,7 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
       field("children", "CHILDREN", { type: "number", min: 0 }),
       _h("div", null, _h("label", { htmlFor: "be-roomId", style: lab }, "ROOM"), _h("select", { id: "be-roomId", value: f.roomId, onChange: e => set("roomId", e.target.value) }, roomChoices.map(r => _h("option", { key: r.id, value: r.id }, r.id + " · " + r.type + (r.id === b.roomId ? " (current)" : ""))))),
       field("rate", b.nc && b.nc.room ? "RATE (COMPLIMENTARY)" : "RATE ₹ / NIGHT", { type: "number", min: 0, disabled: !!(b.nc && b.nc.room) }),
+      planOn && _h("div", { style: { gridColumn: "1 / -1" } }, _h("label", { htmlFor: "be-plan", style: lab }, "MEAL PLAN (fills the standard rate)"), _h("select", { id: "be-plan", value: f.plan, onChange: e => { const p = e.target.value; setF(x => ({ ...x, plan: p, ...(p ? { rate: String(stdRate(fRoom, p)) } : {}) })); } }, !f.plan && _h("option", { value: "" }, "— not set —"), f.plan && !catPlans(fRoom.type).some(p => p.id === f.plan) && _h("option", { value: f.plan }, planText(f.plan)), catPlans(fRoom.type).map(p => _h("option", { key: p.id, value: p.id }, p.id + " (" + p.label + ") · " + fmtMoney(p.rate))))),
       field("checkIn", "CHECK-IN", { type: "date" }),
       field("checkOut", "CHECK-OUT", { type: "date" }),
       !isActive && _h("div", { style: { gridColumn: "1 / -1" } }, _h("label", { htmlFor: "be-pay", style: lab }, "PAYMENT MODE"), _h("select", { id: "be-pay", value: f.paymentMode, onChange: e => set("paymentMode", e.target.value) }, ["Cash", "Card", "UPI", "Bank Transfer", "Online (OTA)", "Other"].concat(f.paymentMode === "Complimentary" ? ["Complimentary"] : []).map(m => _h("option", { key: m }, m))))),
@@ -12767,8 +12872,9 @@ async function publishPublicBookingSnapshot(token, profile, rooms, opts) {
   const byType = {};
   (Array.isArray(rooms) ? rooms : []).forEach(r => {
     if (!r || !r.type) return;
-    if (!byType[r.type]) byType[r.type] = { type: r.type, rate: r.rate || 0 };
-    else if ((r.rate || 0) < byType[r.type].rate) byType[r.type].rate = r.rate;
+    const rt = stdRate(r, "");
+    if (!byType[r.type]) byType[r.type] = { type: r.type, rate: rt };
+    else if (rt < byType[r.type].rate) byType[r.type].rate = rt;
   });
   // Lengths mirror the caps in firestore.rules (validSnapshotFields), so
   // an unusually long address can never make every publish fail.
@@ -14938,7 +15044,7 @@ function roSnapshot(profile, menu, rooms) {
     items: (menu || []).filter(m => m.active !== false && RO_CATS.indexOf(m.cat) >= 0).slice(0, 400)
       .map(m => { const o = { id: m.id, name: String(m.name).slice(0, 60), price: Number(m.price) || 0, cat: m.cat, veg: m.veg !== false, sub: String(m.sub || "").slice(0, 40) }; if (Number(m.half) > 0) o.half = Number(m.half); if (m.grp) o.grp = String(m.grp).slice(0, 30); if (m.where) o.where = m.where; return o; }),
     occupied: hasFeature("qr_ordering") ? (rooms || []).filter(r => r && r.status === "occupied").map(r => String(r.id)).slice(0, 500) : [],
-    tables: hasFeature("table_qr") ? (Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : []).map(t => "T:" + cleanTableName(t)).filter(t => t.length > 2).slice(0, 200) : [],
+    tables: hasFeature("table_qr") ? pubTables(Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : [], profile && profile.tableMeta) : [],
     open: true
   };
 }
@@ -15153,10 +15259,16 @@ function RoomOrderPage({ token, room, table, lbl }) {
   // a restaurant table orders as room "T:<name>" (see TableTabs)
   const where = table ? "T:" + table : String(room);
   const tl = lbl || "Table"; // v5.42: custom QR type label (Cabin, Lawn…)
-  const place_ = table ? tl + " " + table : "Room " + room;
+  const [snap, setSnap] = useState(null);
+  // the hotel's own name for this table comes live with the menu ("N:<id>=<name>")
+  const nmLine = table && snap && Array.isArray(snap.tables) ? snap.tables.find(x => String(x).indexOf("N:" + table + "=") === 0) : "";
+  const numT = /^\d+$/.test(table || ""), tName = nmLine ? cleanTableLabel(String(nmLine).slice(table.length + 3)) : numT ? tl + " " + table : table;
+  const tKnown = !table || !!snap || numT; // an id is not shown as a name before the menu loads
+  const place_ = table ? (tKnown ? tName : "Your table") : "Room " + room;
+  const tSplit = numT && tName === tl + " " + table; // "Table" small, "5" big
+  const tBig = tSplit ? table : tName || "", tWord = Math.max(1, ...String(tBig).split(" ").map(w => Array.from(w).length));
   const helpDesk = table ? "ask the staff" : "call reception";
   const [state, setState] = useState("loading"); // loading | ready | closed | error
-  const [snap, setSnap] = useState(null);
   const [cart, setCart] = useState({});
   const [note, setNote] = useState("");
   const [cat, setCat] = useState("");
@@ -15177,7 +15289,6 @@ function RoomOrderPage({ token, room, table, lbl }) {
   const [ids, setIds] = useState(myIds);
   const [dbReady, setDbReady] = useState(false);
   useEffect(() => {
-    document.title = place_ + " · Order food";
     if (window.__hideLoader) window.__hideLoader(); // the guest page draws its own loading state
     let un = () => {}, alive = true, waited = 0;
     // Firebase loads from the network after the page — on a slow phone
@@ -15199,6 +15310,7 @@ function RoomOrderPage({ token, room, table, lbl }) {
     start();
     return () => { alive = false; try { un(); } catch (e) {} };
   }, [token, where]);
+  useEffect(() => { document.title = place_ + " · Order food"; }, [place_]);
   // live status of this room's own orders (kept on this phone)
   useEffect(() => {
     if (!dbReady || !window._db) return;
@@ -15298,8 +15410,8 @@ function RoomOrderPage({ token, room, table, lbl }) {
   const hero = _h("header", { className: "rop-hero" }, _h("div", { className: "rop-wrap rop-hero-in" },
     _h("div", { style: { minWidth: 0 } },
       _h("h1", { className: "rop-hotel" }, hotel),
-      _h("div", { className: "rop-lead" }, table ? "Order from " + tl + " " + table + ". We bring it to you here." : "In-room dining for Room " + room + ". Order here and we bring it to your door.")),
-    _h("div", { className: "rop-tag", "aria-label": place_ }, _h("small", null, table ? tl : "Room"), _h("b", null, table || room))));
+      _h("div", { className: "rop-lead" }, table ? "Order from " + (tKnown ? tName : "your table") + ". We bring it to you here." : "In-room dining for Room " + room + ". Order here and we bring it to your door.")),
+    tKnown && _h("div", { className: "rop-tag", "data-t": "rop-tag", "aria-label": place_, style: table && tWord > 5 ? { width: 104 } : null }, (!table || tSplit) && _h("small", null, table ? tl : "Room"), _h("b", { style: table && !tSplit ? { fontSize: Math.max(12, Math.min(26, Math.floor((tWord > 5 ? 96 : 68) / (tWord * .58)))) } : null }, table ? tBig : room))));
   const toastEl = toast && _h("div", { className: "rop-toast", role: "status", "data-t": "ro-toast" }, toast);
   if (state === "loading") return _h("div", { className: "rop" }, css, hero, _h("div", { className: "rop-wrap", style: { paddingTop: 14 }, "aria-label": "Loading menu" }, _h("div", { className: "rop-skel" }), _h("div", { className: "rop-skel" }), _h("div", { className: "rop-skel" })));
   if (state === "error") return _h("div", { className: "rop" }, css, hero, _h("div", { className: "rop-wrap" }, _h("div", { className: "rop-note-card", "data-t": "ro-error" }, _h("b", null, "This menu link is not active"), "Please " + helpDesk + " to place your order.")));
@@ -15361,7 +15473,7 @@ function RoomOrderPage({ token, room, table, lbl }) {
     _h("div", { className: "rop-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Your order", "data-t": "ro-sheet" },
       _h("div", { className: "rop-grip", "aria-hidden": "true" }),
       _h("div", { className: "rop-sh-head" }, _h("h2", null, editing ? "Edit your order" : "Your order"), _h("button", { className: "rop-x", "aria-label": "Close", onClick: () => setSheet(false) }, "×")),
-      _h("div", { style: { color: "var(--mute)", fontSize: 14 } }, table ? "Served at " + tl + " " + table : "Delivered to Room " + room),
+      _h("div", { style: { color: "var(--mute)", fontSize: 14 } }, table ? "Served at " + place_ : "Delivered to Room " + room),
       lines.map(l => { const m = items.find(x => x.id === l.id); return _h("div", { key: l.id, className: "rop-line" },
         _h("div", { className: "rop-body" }, _h("div", { className: "rop-name" }, _h("span", { className: "rop-mark" + (m.veg ? "" : " nv"), role: "img", "aria-label": m.veg ? "Veg" : "Non-veg" }), _h("span", null, l.name)), _h("small", null, fmtMoney(l.price) + " each")),
         stepper(m, true),
@@ -16665,8 +16777,48 @@ function QrLogoToggle({ profile }) {
 // from the tab when the guests leave, which empties the tab.
 function roIsTable(w) { return String(w || "").indexOf("T:") === 0; }
 // v5.42: custom QR type labels (profile.tableMeta[name].t), kept fresh by App
-let TABLE_LABELS = {};
-function roWhere(w) { if (!roIsTable(w)) return "Room " + w; const n = String(w).slice(2); return (TABLE_LABELS[n] || "Table") + " " + n; }
+// v5.53.0: a table has a short id (in its QR link, orders and running bill;
+// never changes) and the name the hotel typed: profile.tableMeta[id].n.
+// Without a name the id itself is shown; a bare number shows as "Table 5".
+let TABLE_META = {};
+const cleanTableLabel = t => Array.from(String(t || "").replace(/[\u0000-\u001f<>,]/g, " ").replace(/\s+/g, " ").trim()).slice(0, 24).join("").trim();
+function tableDisp(id, meta) {
+  const m = (meta && meta[id]) || {}, n = cleanTableLabel(m.n); if (n) return n;
+  return /^\d+$/.test(id) ? (cleanTableLabel(m.t).slice(0, 14) || "Table") + " " + id : String(id);
+}
+const tableName = id => tableDisp(String(id), TABLE_META);
+const tableRaw = (id, meta) => cleanTableLabel(meta && meta[id] && meta[id].n) || String(id);
+// on bills: only a name or type the hotel gave (plain tables print as before)
+const tableBillName = id => { const m = TABLE_META[id]; return m && (m.n || (m.t && /^\d+$/.test(id))) ? tableName(id) : ""; };
+function newTableId(name, ids, meta) {
+  const low = ids.map(x => String(x).toLowerCase()), plain = cleanTableName(name);
+  if (plain === name && low.indexOf(name.toLowerCase()) < 0) return name;
+  const all = low.concat(Object.keys(meta || {}).map(x => x.toLowerCase())), base = plain.slice(0, 6) || "TB";
+  for (let k = 1; ; k++) if (all.indexOf((base + k).toLowerCase()) < 0) return base + k;
+}
+// typed list "Garden, Family 1, 5" → table ids + names; a table whose name was
+// only changed keeps its id, so its printed QR keeps working
+function tablesFromText(text, ids, meta) {
+  ids = (ids || []).map(String); const out = { ...(meta && typeof meta === "object" ? meta : {}) }, lo = x => x.toLowerCase();
+  const names = []; String(text || "").split(/[,\n]+/).map(cleanTableLabel).forEach(n => { if (n && !names.some(x => lo(x) === lo(n))) names.push(n); });
+  const list = names.slice(0, 200), pick = list.map(n => ids.find(id => lo(tableRaw(id, meta)) === lo(n)) || ids.find(id => lo(tableDisp(id, meta)) === lo(n)) || "");
+  pick.forEach((p, i) => { if (p && pick.indexOf(p) !== i) pick[i] = ""; });
+  if (list.length === ids.length) list.forEach((n, i) => { if (!pick[i] && pick.indexOf(ids[i]) < 0) pick[i] = ids[i]; });
+  const res = [];
+  list.forEach((n, i) => {
+    const old = !!pick[i], id = pick[i] || newTableId(n, ids.concat(res, pick.filter(Boolean)), out);
+    res.push(id);
+    const m = old ? out[id] || {} : { t: "", s: "", c: 0 }, nn = n === id ? "" : n;
+    if (nn !== cleanTableLabel(m.n) || (!old && out[id])) out[id] = { ...m, n: nn };
+  });
+  return { list: res, meta: out };
+}
+// what guests' phones read: the ids, then "N:<id>=<name>" for named tables
+function pubTables(ids, meta) {
+  ids = (ids || []).map(cleanTableName).filter(Boolean).slice(0, 200);
+  return ids.map(t => "T:" + t).concat(ids.filter(t => tableDisp(t, meta) !== tableDisp(t)).map(t => "N:" + t + "=" + tableDisp(t, meta))).slice(0, 200);
+}
+function roWhere(w) { return roIsTable(w) ? tableName(String(w).slice(2)) : "Room " + w; }
 function cleanTableName(t) { return String(t || "").trim().replace(/[^A-Za-z0-9-]/g, "").slice(0, 10); }
 const TableTabs = {
   KEY: "table_tabs",
@@ -16768,14 +16920,14 @@ function TableQrCard({ profile, rooms, onSaveTables, onSaveToken }) {
   const _h = React.createElement;
   const token = (profile && profile.roomOrderToken) || "";
   const saved = Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : [];
-  const [text, setText] = useState(saved.join(", "));
+  const meta = (profile && profile.tableMeta) || {}, savedText = saved.map(t => tableRaw(t, meta)).join(", ");
+  const [text, setText] = useState(savedText);
   const [count, setCount] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
-  useEffect(() => { setText(saved.join(", ")); }, [saved.join(",")]);
-  const parse = s => { const out = []; String(s || "").split(/[,\n]+/).map(cleanTableName).forEach(t => { if (t && out.indexOf(t) < 0) out.push(t); }); return out.slice(0, 200); };
-  const list = parse(text);
-  const changed = list.join(",") !== saved.join(",");
+  useEffect(() => { setText(savedText); }, [savedText]);
+  const next = tablesFromText(text, saved, meta), list = next.list;
+  const changed = list.map(t => tableRaw(t, next.meta)).join(", ") !== savedText;
   const link = t => window.location.origin + "/?order=" + token + "&table=" + encodeURIComponent(t);
   const save = async () => {
     if (!hasFeature("table_setup")) return;
@@ -16784,11 +16936,11 @@ function TableQrCard({ profile, rooms, onSaveTables, onSaveToken }) {
       let newToken = "";
       if (!token) {
         newToken = generateRoomOrderToken();
-        const res = await publishRoomOrderSnapshot(newToken, roSnapshot({ ...profile, restaurantTables: list }, MenuStore.get(), rooms), { claim: true });
+        const res = await publishRoomOrderSnapshot(newToken, roSnapshot({ ...profile, restaurantTables: list, tableMeta: next.meta }, MenuStore.get(), rooms), { claim: true });
         if (!res.ok) { setMsg(res); return; }
       }
       // one profile save for both (two saves in a row would race)
-      await onSaveTables(list, newToken);
+      await onSaveTables(list, newToken, next.meta);
       AuditLog.add("TABLE_QR_TABLES", list.length + " tables");
       setMsg({ ok: true });
     } catch (e) { setMsg({ ok: false, detail: e.message }); } finally { setBusy(false); }
@@ -16803,7 +16955,7 @@ function TableQrCard({ profile, rooms, onSaveTables, onSaveToken }) {
       });
       const lg = qrLogoWanted() ? qrLogoUrl(profile) : "";
       const cards = saved.map(t => {
-        return "<div class=c><div class=h>" + escHtml((profile && profile.hotelName) || "") + "</div>" + qrCardSvg(qr, link(t), lg) + "<div class=r>TABLE " + escHtml(t) + "</div><div class=t>Scan to see the menu and order</div></div>";
+        return "<div class=c><div class=h>" + escHtml((profile && profile.hotelName) || "") + "</div>" + qrCardSvg(qr, link(t), lg) + "<div class=r>" + escHtml(tableDisp(t, meta)) + "</div><div class=t>Scan to see the menu and order</div></div>";
       }).join("");
       const html = "<!DOCTYPE html><html><head><meta charset=utf-8><title>Table QR codes</title><style>" + qrLogoCss(lg) + "body{font-family:Arial,sans-serif;margin:10mm}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:8mm}.c{border:1.5px dashed #999;border-radius:6px;padding:6mm;text-align:center;page-break-inside:avoid}.c svg{width:42mm;height:42mm}.h{font-weight:700;font-size:13px}.r{font-size:20px;font-weight:800;margin-top:2mm}.t{font-size:11px;color:#444}</style></head><body><div class=g>" + cards + "</div><script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>";
       const w = window.open("", "_blank");
@@ -16814,12 +16966,12 @@ function TableQrCard({ profile, rooms, onSaveTables, onSaveToken }) {
     _h("div", { style: { fontWeight: 700, color: "var(--navy)", fontSize: 14 } }, "🍽️ Restaurant table QR codes"),
     _h("div", { style: { fontSize: 12, color: "var(--muted)", margin: "4px 0 8px" } }, "Guests scan the QR on their table and order. Every order needs a Manager's approval, then goes to the table's running bill. Make one bill from Restaurant → Tables when they leave."),
     !hasFeature("restaurant") && _h("div", { role: "alert", style: { fontSize: 12, color: "#b45309", marginBottom: 8 } }, "Table bills are made from the Restaurant screen — ask your provider to turn on the Restaurant add-on too."),
-    !hasFeature("table_setup") && saved.length > 0 && _h("div", { style: { fontSize: 12.5, marginBottom: 8 } }, "Tables: ", _h("b", null, saved.join(", "))),
+    !hasFeature("table_setup") && saved.length > 0 && _h("div", { style: { fontSize: 12.5, marginBottom: 8 } }, "Tables: ", _h("b", null, savedText)),
     hasFeature("table_setup") && _h("div", { style: { display: "flex", gap: 6, marginBottom: 6 } },
       _h("input", { type: "number", min: 1, max: 200, "data-t": "tq-count", value: count, onChange: e => setCount(e.target.value), placeholder: "No. of tables", style: { flex: 1, minWidth: 0 } }),
       _h("button", { className: "btn-s", "data-t": "tq-fill", onClick: fill, style: { width: "auto" } }, "Number them 1, 2, 3…")),
-    hasFeature("table_setup") && _h("textarea", { "data-t": "tq-list", value: text, rows: 2, onChange: e => setText(e.target.value), placeholder: "Table names, separated by commas (e.g. 1, 2, 3, G1, Roof-1)", style: { width: "100%", boxSizing: "border-box", fontSize: 13 } }),
-    hasFeature("table_setup") && _h("div", { style: { fontSize: 11.5, color: "var(--muted)", margin: "2px 0 8px" } }, list.length + " tables · letters, numbers and - only, up to 10 characters each"),
+    hasFeature("table_setup") && _h("textarea", { "data-t": "tq-list", value: text, rows: 2, onChange: e => setText(e.target.value), placeholder: "Table names, separated by commas (e.g. 1, 2, Garden Table, Family Cabin 1)", style: { width: "100%", boxSizing: "border-box", fontSize: 13 } }),
+    hasFeature("table_setup") && _h("div", { style: { fontSize: 11.5, color: "var(--muted)", margin: "2px 0 8px" } }, list.length + " tables · any name, up to 24 letters each"),
     saved.length > 0 && token && hasFeature("room_qr_print") && _h(QrLogoToggle, { profile }),
     _h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
       hasFeature("table_setup") && _h("button", { className: "btn-p", "data-t": "tq-save", disabled: busy || (!changed && !!token) || !list.length, onClick: save, style: { flex: "1 1 140px" } }, busy ? "Saving…" : "Save tables"),
@@ -16851,14 +17003,14 @@ function TableTabsPanel({ user, openHtmlBill, onBilled }) {
       const now = new Date();
       const id = await generateDocumentNumber("RB");
       const b = {
-        id, date: localDateStr(now), time: localTimeStr(now), cust: cust.trim().slice(0, 60), phone: ph.slice(0, 20), table: t,
+        id, date: localDateStr(now), time: localTimeStr(now), cust: cust.trim().slice(0, 60), phone: ph.slice(0, 20), table: t, ...(tableBillName(t) ? { tableName: tableBillName(t) } : {}),
         items: lines.map(i => ({ name: i.name, price: i.price, qty: i.qty, cat: i.cat })), payMode, source: "table_qr",
         rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, ...(g.noGst ? { noGst: true } : {}), taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
         by: String(user && (user.name || user.u) || "").slice(0, 40), kot: "", createdAt: now.toISOString()
       };
       const all = await RestaurantBills.append(b);
       await TableTabs.closeOrders(t, tab.orders.map(o => o.qr));
-      AuditLog.add("TABLE_BILL", "Table " + t + " · " + id + " · " + fmtMoney(g.total) + " · " + payMode);
+      AuditLog.add("TABLE_BILL", tableName(t) + " · " + id + " · " + fmtMoney(g.total) + " · " + payMode);
       if (onBilled) onBilled(all);
       setOpen(""); setCust(""); setPhone(""); load();
       openHtmlBill(b);
@@ -16874,10 +17026,10 @@ function TableTabsPanel({ user, openHtmlBill, onBilled }) {
       const tab = data.tabs[t], lines = TableTabs.lines(tab), amt = lines.reduce((s, l) => s + l.price * l.qty, 0);
       return _h("div", { key: t, className: "card", "data-t": "tt-tab", style: { padding: "12px 14px", marginBottom: 8 } },
         _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } },
-          _h("div", null, _h("b", { style: { fontSize: 16, color: "var(--navy)" } }, "Table " + t), _h("span", { style: { fontSize: 12, color: "var(--muted)" } }, " · " + tab.orders.length + (tab.orders.length === 1 ? " order" : " orders") + " · open " + roTimeAgo(tab.openedAt))),
+          _h("div", null, _h("b", { style: { fontSize: 16, color: "var(--navy)" } }, tableName(t)), _h("span", { style: { fontSize: 12, color: "var(--muted)" } }, " · " + tab.orders.length + (tab.orders.length === 1 ? " order" : " orders") + " · open " + roTimeAgo(tab.openedAt))),
           _h("b", { style: { fontSize: 15 } }, fmtMoney(amt))),
         _h("div", { style: { fontSize: 13, marginTop: 4, color: "#374151" } }, lines.map(l => l.qty + " × " + l.name).join(", ")),
-        open !== t ? _h("button", { className: "btn-p", "data-t": "tt-bill", onClick: () => setOpen(t), style: { marginTop: 8, width: "100%" } }, "🧾 Make bill for Table " + t)
+        open !== t ? _h("button", { className: "btn-p", "data-t": "tt-bill", onClick: () => setOpen(t), style: { marginTop: 8, width: "100%" } }, "🧾 Make bill for " + tableName(t))
           : _h("div", { style: { marginTop: 8, display: "grid", gap: 6 } },
             _h("div", { style: { display: "flex", gap: 6 } },
               _h("input", { "aria-label": "Customer name", value: cust, maxLength: 60, onChange: e => setCust(e.target.value), placeholder: "Customer name (optional)", style: field }),
@@ -16923,8 +17075,8 @@ function TableFloor({ canNc, user, profile, rooms, bookings, menu, openHtmlBill,
   useEffect(() => { load(); const iv = setInterval(() => { if (!document.hidden) { load(); setNow(Date.now()); } }, 10000); return () => clearInterval(iv); }, []);
   const saved = Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : [];
   const tabs = data.tabs || {};
-  const names = saved.concat(Object.keys(tabs).filter(t => saved.indexOf(t) < 0)).sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
-  const label = t => (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t);
+  const names = saved.concat(Object.keys(tabs).filter(t => saved.indexOf(t) < 0)).sort((a, b) => tableRaw(a, TABLE_META).localeCompare(tableRaw(b, TABLE_META), undefined, { numeric: true }));
+  const label = tableName;
   const tabOf = t => tabs[t] || null;
   const linesOf = t => TableTabs.lines(tabOf(t));
   const sum = ls => ls.reduce((s, l) => s + l.price * l.qty, 0);
@@ -16977,7 +17129,7 @@ function TableFloor({ canNc, user, profile, rooms, bookings, menu, openHtmlBill,
   const draft = (lines, extra) => {
     const g = calc(lines);
     const n = new Date();
-    return { date: localDateStr(n), time: localTimeStr(n), cust: cust.trim().slice(0, 60), phone: phone.trim().slice(0, 20), table: sel,
+    return { date: localDateStr(n), time: localTimeStr(n), cust: cust.trim().slice(0, 60), phone: phone.trim().slice(0, 20), table: sel, ...(tableBillName(sel) ? { tableName: tableBillName(sel) } : {}),
       items: lines.map(i => ({ name: i.name, price: i.price, qty: i.qty, cat: i.cat })), payMode,
       rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, ...(g.noGst ? { noGst: true } : {}), taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
       ...(g.discount ? { gross: g.gross, discount: g.discount, discLabel: g.discLabel } : {}),
@@ -17031,9 +17183,9 @@ function TableFloor({ canNc, user, profile, rooms, bookings, menu, openHtmlBill,
   });
   const saveTables = () => run(async () => {
     if (!hasFeature("table_setup")) return;
-    const list = []; String(editT || "").split(/[,\n]+/).map(cleanTableName).forEach(t => { if (t && list.indexOf(t) < 0) list.push(t); });
-    if (!list.length) { alert("Enter at least one table, e.g. 1, 2, 3"); return; }
-    await onSaveTables(list.slice(0, 200)); setEditT(null);
+    const r = tablesFromText(editT, saved, profile && profile.tableMeta);
+    if (!r.list.length) { alert("Enter at least one table, e.g. 1, 2, Garden Table"); return; }
+    await onSaveTables(r.list, r.meta); setEditT(null);
   });
 
   // ── floor ──
@@ -17041,12 +17193,12 @@ function TableFloor({ canNc, user, profile, rooms, bookings, menu, openHtmlBill,
     _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, margin: "2px 0 10px" } },
       _h("div", { style: { fontSize: 12.5, color: "var(--muted)" } }, _h("b", { style: { color: "#b45309" } }, running.length + " running"), " · ", fmtMoney(runningAmt), " · ", (names.length - running.length) + " free"),
       _h("div", { style: { display: "flex", gap: 6 } },
-        boss && hasFeature("table_setup") && _h("button", { className: "btn-s", "data-t": "tf-edit-tables", onClick: () => setEditT(saved.join(", ")), style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⚙️ Tables"),
+        boss && hasFeature("table_setup") && _h("button", { className: "btn-s", "data-t": "tf-edit-tables", onClick: () => setEditT(saved.map(t => tableRaw(t, TABLE_META)).join(", ")), style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "⚙️ Tables"),
         _h("button", { className: "btn-s", onClick: load, "aria-label": "Refresh", style: { width: "auto", padding: "6px 10px", fontSize: 12 } }, "↻"))),
     editT !== null && hasFeature("table_setup") && _h("div", { className: "card", style: { padding: 12, marginBottom: 10 } },
       _h("div", { style: { fontSize: 12.5, fontWeight: 700, color: "var(--navy)", marginBottom: 6 } }, "Restaurant tables"),
-      _h("textarea", { "data-t": "tf-tables-input", value: editT, rows: 2, onChange: e => setEditT(e.target.value), placeholder: "e.g. 1, 2, 3, 4, G1, Roof-1", style: { ...field, fontFamily: "inherit" } }),
-      _h("div", { style: { fontSize: 11, color: "var(--muted)", margin: "4px 0 8px" } }, "Separate with commas. Letters, numbers and - only. The same list is used for table QR codes."),
+      _h("textarea", { "data-t": "tf-tables-input", value: editT, rows: 2, onChange: e => setEditT(e.target.value), placeholder: "e.g. 1, 2, Garden Table, Family Cabin 1", style: { ...field, fontFamily: "inherit" } }),
+      _h("div", { style: { fontSize: 11, color: "var(--muted)", margin: "4px 0 8px" } }, "Separate with commas. Any name, up to 24 letters. The same name shows here, on the QR code and on the guest's phone."),
       _h("div", { style: { display: "flex", gap: 6 } }, _h("button", { className: "btn-p", "data-t": "tf-tables-save", disabled: busy, onClick: saveTables, style: { flex: 1 } }, "Save tables"), _h("button", { className: "btn-s", onClick: () => setEditT(null), style: { width: "auto" } }, "Cancel"))),
     names.length === 0 && editT === null && _h("div", { className: "card", "data-t": "tf-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, boss ? (hasFeature("table_setup") ? "No tables yet. Tap ⚙️ Tables and enter your table numbers (e.g. 1, 2, 3)." : "No tables yet.") : "No tables yet. Ask the Owner or Manager to add the restaurant tables."),
     _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(112px, 1fr))", gap: 8 } },
@@ -17054,7 +17206,7 @@ function TableFloor({ canNc, user, profile, rooms, bookings, menu, openHtmlBill,
         const ls = linesOf(t), on = ls.length > 0, qrN = (tabOf(t) && tabOf(t).orders || []).filter(o => !o.staff && !o.void && !o.paid).length;
         return _h("button", { key: t, "data-t": "tf-table", "data-state": on ? "running" : "free", onClick: () => openT(t),
           style: { textAlign: "left", padding: "10px 10px 9px", borderRadius: 14, cursor: "pointer", minHeight: 86, border: "1.5px solid " + (on ? "#f59e0b" : "#bbf7d0"), background: on ? "#fffbeb" : "#f0fdf4", display: "flex", flexDirection: "column", gap: 2 } },
-          _h("div", { style: { fontWeight: 800, fontSize: 15, color: "var(--navy)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, label(t)),
+          _h("div", { style: { fontWeight: 800, fontSize: 15, color: "var(--navy)", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.2, overflowWrap: "anywhere" } }, label(t)),
           on ? _h(React.Fragment, null,
             _h("div", { style: { fontWeight: 800, fontSize: 16, color: "#b45309" } }, fmtMoney(sum(ls))),
             _h("div", { style: { fontSize: 11, color: "#92400e" } }, ls.reduce((s, l) => s + l.qty, 0) + " items · " + ago(mins(t))),
@@ -18436,7 +18588,7 @@ function RepNc({ r, ym, money, card }) {
     const row = { d: x.d, no: x.b.invoiceNo || x.b.id, who: x.b.name || "", where: "Room " + x.b.roomId, what: /^NC\//.test(x.b.invoiceNo || "") ? "Full bill" : "Part of the bill", nc: x.b.nc };
     if (k) grp[k] = row; L.push(row);
   });
-  (r.rbNc || []).forEach(b => L.push({ d: b.date, no: b.id, who: b.cust || "", where: b.table ? "Table " + b.table : "Restaurant", what: (b.items || []).map(i => i.qty + " × " + i.name).join(", "), nc: b.nc }));
+  (r.rbNc || []).forEach(b => L.push({ d: b.date, no: b.id, who: b.cust || "", where: b.table ? b.tableName || "Table " + b.table : "Restaurant", what: (b.items || []).map(i => i.qty + " × " + i.name).join(", "), nc: b.nc }));
   L.sort((a, b) => String(a.d).localeCompare(b.d) || String(a.no).localeCompare(b.no));
   const by = {}; L.forEach(x => { by[x.nc.reason] = by[x.nc.reason] || { v: 0, n: 0 }; by[x.nc.reason].v += BO.num(x.nc.value); by[x.nc.reason].n++; });
   const csv = () => { const O = [["Date", "Bill", "Guest", "Where", "What", "Reason", "Note", "Approved by", "Made by", "Room value", "Food value", "Other value", "Total value"].join(",")]; L.forEach(x => O.push([fmtDate(x.d), x.no, x.who, x.where, x.what, x.nc.reason, x.nc.note, x.nc.appr, x.nc.by, x.nc.roomValue || 0, x.nc.foodValue || 0, x.nc.otherValue || 0, x.nc.value].map(BO.csvCell).join(","))); downloadCSV(O.join("\n"), "AtithiBook_Complimentary_" + ym + ".csv"); };
@@ -18552,7 +18704,7 @@ function KitchenView({ user, orders, token }) {
     const st = o.kst || "kot"; if (st === "served") return;
     const items = (o.items || []).filter(i => Number(i.qty) > 0 && i.cat !== "🛎️ Services");
     if (!items.length) return;
-    staff.push({ id: "tab:" + o.qr, qr: o.qr, staffOrder: true, status: st, kot: o.kot, kotAt: o.at, where: (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t), items, note: o.note || "", by: o.by || "" });
+    staff.push({ id: "tab:" + o.qr, qr: o.qr, staffOrder: true, status: st, kot: o.kot, kotAt: o.at, where: tableName(t), items, note: o.note || "", by: o.by || "" });
   }));
   const list = (orders || []).filter(o => ["kot", "preparing", "ready"].indexOf(o.status) >= 0).concat(staff).sort((a, b) => (a.kotAt || a.createdAt || 0) - (b.kotAt || b.createdAt || 0));
   const go = async (o, from, to) => {
@@ -19193,6 +19345,8 @@ function App() {
     persistProfileLocal(data);
   };
   applyCloudProfileRef.current = applyCloudProfile;
+  TABLE_META = profile && profile.tableMeta && typeof profile.tableMeta === "object" ? profile.tableMeta : {};
+  ROOM_RATES = profile && profile.roomRates && typeof profile.roomRates === "object" ? profile.roomRates : null;
   const saveProfile = async p => {
     setProfile(p);
     try {
@@ -20050,7 +20204,7 @@ function App() {
       extras.forEach(x => {
         members.push({
           ...clean, id: id + "-" + String(x.roomId).replace(/[^A-Za-z0-9]/g, ""), status: "active", charges: [], createdAt: nb.createdAt,
-          roomId: x.roomId, checkOut: x.checkOut || clean.checkOut, roomTotal: Number(x.roomTotal) || 0, adults: x.adults || "1", children: "0",
+          roomId: x.roomId, checkOut: x.checkOut || clean.checkOut, roomTotal: Number(x.roomTotal) || 0, adults: x.adults || "1", children: "0", ...(clean.rack || x.rack ? { plan: x.plan || "", rack: x.rack || 0 } : {}),
           family: [], advances: [], advance: 0, groupId: id, groupRooms
         });
       });
@@ -20140,7 +20294,7 @@ function App() {
       id: "RS" + Date.now().toString(36).toUpperCase().slice(-6) + Math.random().toString(36).slice(2, 4).toUpperCase(),
       roomId: d.roomId, checkIn: d.checkIn, checkOut: d.checkOut,
       name: d.name, mobile: d.mobile, adults: d.adults, children: d.children,
-      rate: d.rate, roomTotal: d.roomTotal, note: d.note || "",
+      rate: d.rate, ...(d.plan ? { plan: d.plan } : {}), roomTotal: d.roomTotal, note: d.note || "",
       advances: d.advance > 0 ? [{ amount: d.advance, mode: d.mode, date: todayStr(), at: Date.now(), by: user?.name || user?.u || "" }] : [],
       status: "reserved", createdAt: now, updatedAt: now, createdBy: user?.name || user?.u || ""
     };
@@ -20297,7 +20451,7 @@ function App() {
       if (r.ok) roLastPub.current = key;
     }, 1200);
     return () => clearTimeout(t);
-  }, [roToken, profile.hotelName, JSON.stringify(profile.restaurantTables || []), rooms, menuTick, user && user.u, enabledFeatures]);
+  }, [roToken, profile.hotelName, JSON.stringify([profile.restaurantTables || [], profile.tableMeta || {}]), rooms, menuTick, user && user.u, enabledFeatures]);
   // Approve = re-price from the hotel's own menu (never the guest's copy),
   // mark the order approved, then add it to the room bill.
   useEffect(() => { CURRENT_USER = user || null; }, [user]);
@@ -20315,11 +20469,6 @@ function App() {
     const t = setTimeout(() => { CURRENT_USER = user; KycKey.publish().catch(e => console.warn("KYC key:", e.message)); }, 2500);
     return () => clearTimeout(t);
   }, [user && user.u, user && user.role, profile && profile.aadhaarPhotoPolicy]);
-  useEffect(() => {
-    const m = profile && profile.tableMeta, out = {};
-    if (m && typeof m === "object") Object.keys(m).forEach(k => { if (m[k] && m[k].t) out[k] = String(m[k].t).replace(/[<>]/g, "").slice(0, 14); });
-    TABLE_LABELS = out;
-  }, [profile && profile.tableMeta]);
   const handleRoomOrderApprove = async o => {
     if (roIsTable(o.room)) {
       const table = String(o.room).slice(2);
@@ -20333,7 +20482,7 @@ function App() {
       });
       if (!ok) return { error: "The guest changed or cancelled this order just now — please check it again." };
       await TableTabs.addOrder(table, { qr: o.id, at: Date.now(), items: lines, total });
-      AuditLog.add("TABLE_QR_APPROVE", "Table " + table + " · " + fmtMoney(total));
+      AuditLog.add("TABLE_QR_APPROVE", tableName(table) + " · " + fmtMoney(total));
       return { ok: true };
     }
     const bk = bookings.find(b => b.status === "active" && String(b.roomId) === String(o.room));
@@ -20540,7 +20689,7 @@ function App() {
     const d = await TableTabs.get();
     const open = Object.keys(d.tabs || {}).filter(t => (d.tabs[t].orders || []).some(o => bids.indexOf(o.bid) >= 0) && TableTabs.lines(d.tabs[t]).length);
     if (!open.length) return true;
-    const nm = t => (TABLE_LABELS && TABLE_LABELS[t]) || ("Table " + t);
+    const nm = tableName;
     const amt = t => TableTabs.lines(d.tabs[t]).reduce((s, l) => s + l.price * l.qty, 0);
     const txt = open.map(t => nm(t) + " — " + fmtMoney(amt(t))).join("\n");
     if (open.length > 1 || !TableTabs.roomOf(d.tabs[open[0]])) { alert("This guest has restaurant orders that are not on the bill yet:\n\n" + txt + "\n\nPlease close these tables first (Restaurant → Tables), then check out."); return false; }
@@ -20557,6 +20706,37 @@ function App() {
     await saveBk(bookings.map(x => ids.includes(x.id) ? { ...x, co: co || null } : x));
     if (co) CompanyStore.remember(co).catch(e => console.warn("company:", e.message));
     AuditLog.add("COMPANY_BILL", "Room " + b.roomId + " · " + (co ? co.name + " · " + co.gstin : "removed"));
+  };
+  // Check-out screen: meal plan chosen → the category's standard rate for every night
+  const handleSetPlan = async (ids, plan) => {
+    const changed = [], log = [];
+    const nb = bookings.map(b => {
+      if (ids.indexOf(b.id) < 0 || b.status !== "active") return b;
+      const room = rooms.find(r => r.id === b.roomId), p = catPlans(room && room.type).find(x => x.id === plan);
+      if (!p) return b;
+      const u = { ...b, plan: p.id, rack: p.rate, roomTotal: p.rate * nts(b.checkIn, b.checkOut), ...(b.rateSegments ? { rateSegments: null } : {}) };
+      changed.push(u); log.push("Room " + b.roomId + " " + (b.plan || "-") + " " + (b.roomTotal || 0) + " -> " + p.id + " " + u.roomTotal);
+      return u;
+    });
+    if (!changed.length) return;
+    await saveBk(nb);
+    for (const u of changed) await syncDriverDue(u);
+    AuditLog.add("MEAL_PLAN_SET", log.join("; ").slice(0, 300));
+  };
+  // Check-out screen: special rate typed by hand, for every night of the stay
+  const handleSetRate = async list => {
+    const changed = [], log = [];
+    const nb = bookings.map(b => {
+      const x = list.find(z => z.id === b.id);
+      if (!x || b.status !== "active" || !(x.rate > 0)) return b;
+      const u = { ...b, roomTotal: Math.round(x.rate * nts(b.checkIn, b.checkOut)), ...(b.rateSegments ? { rateSegments: null } : {}) };
+      changed.push(u); log.push("Room " + b.roomId + " " + (b.roomTotal || 0) + " -> " + u.roomTotal + " @ " + x.rate);
+      return u;
+    });
+    if (!changed.length) return;
+    await saveBk(nb);
+    for (const u of changed) await syncDriverDue(u);
+    AuditLog.add("CHECKOUT_RATE_SET", log.join("; ").slice(0, 300));
   };
   const handleCheckOut = async (bid, paymentMode, coSig, nc) => {
     if (nc && !canMakeNc(user, permissions)) { alert("Complimentary bills are not enabled for your login. Please ask the Owner."); return; }
@@ -20793,6 +20973,7 @@ function App() {
     user.role === "Owner" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(StaffLoginCard, { username: "chef", role: "Chef", title: "👨‍🍳 Chef login", desc: "sees only the Kitchen screen and updates the order status." })), (user.role === "Owner" || user.role === "Manager") && React.createElement("div", {
     "data-t": "kiosk-settings", style: { padding: "0 16px 32px", maxWidth: 400, margin: "0 auto" }
   },
+    React.createElement(RoomRatesCard, { profile, rooms, onSave: r => saveProfile({ ...profile, roomRates: r }) }),
     user.role === "Owner" && React.createElement("div", { "data-t": "auto-logout-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
       React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "🔐 Auto logout"),
       React.createElement("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 10 } }, "When should staff be logged out on their own? Any tap or scroll counts as use. Applies to every device of this hotel."),
@@ -21026,7 +21207,7 @@ function App() {
     user: user,
     onAddCharge: handleAddCharge,
     profile: profile,
-    onSaveTables: list => saveProfile({ ...profile, restaurantTables: list }),
+    onSaveTables: (list, meta) => saveProfile({ ...profile, restaurantTables: list, tableMeta: meta }),
     openHtmlBill: async bill => {
       if (billUpi(bill)) await loadQrLib().catch(() => {}); // the Scan & Pay QR
       setInvoiceView({ kind: "rbill", bill, label: bill.preview ? "Bill preview" : bill.id, html: buildRestaurantBillHTML(bill) });
@@ -21042,7 +21223,7 @@ function App() {
     user: user, orders: roomOrders, token: profile.roomOrderToken || "", profile: profile, rooms: rooms, bookings: viewBookings,
     onApprove: handleRoomOrderApprove,
     onSaveToken: t => saveProfile({ ...profile, roomOrderToken: t }),
-    onSaveTables: (list, tok) => saveProfile({ ...profile, restaurantTables: list, ...(tok ? { roomOrderToken: tok } : {}) })
+    onSaveTables: (list, tok, meta) => saveProfile({ ...profile, restaurantTables: list, tableMeta: meta, ...(tok ? { roomOrderToken: tok } : {}) })
   }), view === "staff" && hasFeature("staff_attendance") && React.createElement(StaffView, { user }),
   view === "stock" && hasFeature("stock") && React.createElement(StockView, { user }),
   view === "expenses" && hasFeature("expenses") && React.createElement(ExpensesView, { user }),
@@ -21125,7 +21306,7 @@ function App() {
     groupMembers: liveB.groupId ? bookings.filter(x => x.groupId === liveB.groupId && x.status !== "deleted") : [],
     onExtendStay: handleExtendStay,
     onAddAdvance: handleBookingAdvance,
-    onSetCompany: handleSetCompany, canNc: canMakeNc(user, permissions),
+    onSetCompany: handleSetCompany, onSetPlan: handleSetPlan, onSetRate: handleSetRate, canNc: canMakeNc(user, permissions),
     onOwnerEdit: canEditEntries(user, permissions) ? handleOwnerEdit : null,
     onOwnerDelete: user && user.role === "Owner" ? handleOwnerDelete : null,
     onClose: () => setModal(null)
