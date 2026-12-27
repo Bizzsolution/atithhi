@@ -147,6 +147,8 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
 .qt-logo img{border-radius:4px;background:#fff;object-fit:contain}
 .qt-up{border-style:dashed;color:#93c5fd}
 .qt-chip.on{background:#052e16;color:#4ade80;border-color:#166534}.qt-chip.off{background:#2a1215;color:#fca5a5;border-color:#7f1d1d}
+.qd-box{position:absolute;border:1.5px dashed #0ea5e9;box-shadow:0 0 0 1px rgba(255,255,255,.7);cursor:move;touch-action:none;box-sizing:border-box}.qd-box i{position:absolute;right:-12px;bottom:-12px;width:24px;height:24px;border-radius:50%;background:#0ea5e9;border:3px solid #fff;box-sizing:border-box;cursor:nwse-resize;touch-action:none}
+.qd-ck{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#cbd5e1;margin:2px 0 12px;cursor:pointer}.qd-ck input{width:18px;height:18px;margin:0;flex:none}
 .qt-linkbtn{background:none;border:0;color:#fca5a5;font-size:11px;cursor:pointer;padding:2px 0;margin-top:-8px;display:block}
 .qt-hint{font-size:11.5px;color:#fcd34d;margin-top:8px}
 .qt-empty{color:#64748b;text-align:center;padding:16px;font-size:13px}
@@ -374,6 +376,38 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
         <div id="qtPreview" style="font-size:12px;color:#94a3b8;margin:-4px 0 10px"></div>
         <button class="btn btn-success" id="qtCreateBtn" data-t="qt-create" onclick="qtCreate()" disabled>✨ Banao</button>
         <div style="font-size:11px;color:#64748b;margin-top:8px">Bante hi neeche list me select ho jaate hain — seedha 🖨️ Print selected dabao. Pehle se bane naam chhod diye jaate hain.</div>
+      </div>
+      <div class="section" id="qtDesign" data-t="qt-design" style="display:none">
+        <div class="section-title">🎨 Apni design par QR card (printing wale ke liye)</div>
+        <div style="font-size:12px;color:#94a3b8;line-height:1.55;margin-bottom:10px">Design upload karo aur size daalo. QR ki jagah apne aap dhundh li jaati hai: sample QR ho to uski jagah, warna khaali jagah me. Neeche list me jo tick hain unke card banenge, kuch tick na ho to saari tables ke.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label class="btn btn-success" data-t="qd-up" style="width:auto;padding:10px 14px;cursor:pointer;margin:0"><span id="qdUpTxt">🎨 Design upload karo (JPG / PNG)</span><input type="file" id="qdFile" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="qdUpload(this)"></label>
+          <button class="btn" id="qdDel" onclick="qdRemove()" style="display:none;width:auto;padding:10px 14px;background:#1e293b;color:#fca5a5">✕ Design hatao</button></div>
+        <div id="qdMsg" role="status" data-t="qd-msg" style="display:none;font-size:12.5px;line-height:1.5;margin-top:10px"></div>
+        <div id="qdEdit" style="display:none;margin-top:14px"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+          <div style="flex:1 1 280px;min-width:0">
+            <div id="qdWrap" data-t="qd-wrap" style="position:relative;width:100%;margin:0 auto;box-shadow:0 0 0 1px #334155"><canvas id="qdCv" style="width:100%;height:100%;display:block"></canvas>
+              <div class="qd-box" id="qdBoxQ" onpointerdown="qdDrag(event,'q')" title="QR: kheench kar jagah badlo"><i data-h="1"></i></div>
+              <div class="qd-box" id="qdBoxN" onpointerdown="qdDrag(event,'n')" title="Naam: kheench kar jagah badlo"><i data-h="1"></i></div></div>
+            <div style="font-size:11px;color:#64748b;text-align:center;margin-top:6px">QR ya naam ko kheench kar jagah badlo, kone se chhota-bada karo</div>
+            <div id="qdWarn" data-t="qd-warn" style="font-size:12px;line-height:1.55;margin-top:8px"></div>
+          </div>
+          <div style="flex:1 1 280px;min-width:0"><div class="qt-grid">
+            <label>Card size<select id="qdSize" onchange="qdPreset(this.value)"><option value="">Apna size / design ke hisaab se</option><option value="101.6x152.4">4 × 6 inch</option><option value="101.6x101.6">4 × 4 inch</option><option value="88.9x50.8">3.5 × 2 inch (visiting card)</option><option value="105x148">A6</option><option value="148x210">A5</option><option value="210x297">A4</option><option value="297x420">A3</option></select></label>
+            <label>Naap<select id="qdUnit" onchange="qdSet('unit',this.value)"><option value="mm">mm</option><option value="cm">cm</option><option value="inch">inch</option></select></label>
+            <label>Chaudai<input id="qdW" type="number" step="any" min="0" oninput="qdSizeIn('w')" onchange="qdFitIn();qdPaint();qdSave()"></label>
+            <label>Unchai<input id="qdH" type="number" step="any" min="0" oninput="qdSizeIn('h')" onchange="qdFitIn();qdPaint();qdSave()"></label></div>
+            <label class="qd-ck"><input type="checkbox" id="qdLock" onchange="qdSet('lock',this.checked)">Design ka shape same rakho (na kate, na khinche)</label>
+            <div id="qdFitBox" style="display:none"><label style="font-size:11px;color:#94a3b8;font-weight:600">Size design ke shape se alag hai<select id="qdFit" onchange="qdSet('fit',this.value)" style="margin-top:4px"><option value="contain">Poori design dikhe, side me rang bhar do</option><option value="cover">Poora card bharo, side thodi kategi</option></select></label></div>
+            <div class="qt-grid"><label>QR ka size<input id="qdQs" type="number" step="any" min="0" oninput="qdQrSize(this.value)"></label>
+            <label>Preview me kaunsa<select id="qdItem" onchange="QD.item=this.value;qdPaint()"></select></label></div>
+            <label class="qd-ck"><input type="checkbox" id="qdNameOn" onchange="qdSet('showName',this.checked)">Table / room ka naam bhi likho</label>
+            <div class="qt-grid"><label>Naam ka rang<select id="qdInk" onchange="qdInk(this.value)"><option value="auto">Auto</option><option value="#111111">Kaala</option><option value="#ffffff">Safed</option><option value="pick">Apna rang…</option></select><input id="qdInkC" type="color" value="#0f766e" oninput="qdInk('pick')" style="display:none;height:38px;padding:3px"></label>
+            <label>Naam ke peeche<select id="qdBack" onchange="qdSet('back',this.value)"><option value="none">Kuch nahi</option><option value="white">Safed patti</option><option value="match">Design ke rang ki patti</option></select></label></div>
+            <label class="qd-ck"><input type="checkbox" id="qdBleed" onchange="qdSet('bleed',this.checked)">3 mm bleed jodo (printing wala maange to)</label>
+            <div style="display:flex;gap:8px;margin:4px 0 10px"><button class="btn" data-t="qd-auto" onclick="qdAuto()" style="flex:1;background:#1e3a5f;color:#bae6fd;padding:10px">🪄 Dobara auto lagao</button><button class="btn" onclick="qdCenter()" style="flex:1;background:#1e293b;color:#cbd5e1;padding:10px">↔ Beech me karo</button></div>
+            <button class="btn btn-success" id="qdMake" data-t="qd-make" onclick="qdMake()" style="width:100%;padding:12px">📄 Print file (PDF) banao</button>
+          </div></div></div>
       </div>
       <div class="section" id="qtList" style="display:none">
         <div class="qt-bar"><div class="qt-count" id="qtCount" data-t="qt-count"></div>
@@ -2773,6 +2807,7 @@ function qtRender() {
   const formBtn = document.getElementById("qtCreateBtn"); if (formBtn) formBtn.disabled = QT.busy || !QT.loaded;
   if (QT.loaded) { const tsel = document.getElementById("qtType"); if (tsel && tsel.value !== "__new") qtTypeOpts(tsel.value); }
   box.style.display = QT.loaded ? "" : "none";
+  if (!QT.key || !QT.loaded) qdSync();
   if (!QT.key) { top.innerHTML = `<div class="qt-empty">👆 Upar se customer (hotel) chuno — phir uske tables / rooms ke QR yahin banao aur print karo.</div>`; return; }
   if (!QT.loaded) { top.innerHTML = `<div class="qt-empty">⏳ ${escHtml(QT.hotel)} load ho raha hai...</div>`; return; }
   const tok = QT.profile.roomOrderToken;
@@ -2781,11 +2816,12 @@ function qtRender() {
   top.innerHTML = `<div class="qt-status">
       ${tok ? `<span class="qt-chip on" data-t="qt-link-ok">🔗 QR link ready</span>` : `<button class="btn btn-success" data-t="qt-gen" onclick="qtGenToken()" style="width:auto;padding:8px 14px"${QT.busy ? " disabled" : ""}>🔗 QR link banao</button>`}
       ${chip(qtHas("table_qr"), "Table QR add-on")} ${chip(qtHas("qr_ordering"), "Room QR add-on")}
-      ${lg ? `<span class="qt-chip qt-logo"><img src="${lg}" alt="" width="22" height="22"><label style="cursor:pointer;display:inline-flex;align-items:center"><input type="checkbox" data-t="qt-logo" style="width:auto;margin:0 6px 0 6px" ${qmLogoOn() ? "checked" : ""} onchange="qmSetLogo(this.checked)">QR ke beech logo</label></span>` : ``}
+      ${lg ? `<span class="qt-chip qt-logo"><img src="${lg}" alt="" width="22" height="22"><label style="cursor:pointer;display:inline-flex;align-items:center"><input type="checkbox" data-t="qt-logo" style="width:auto;margin:0 6px 0 6px" ${qmLogoOn() ? "checked" : ""} onchange="qmSetLogo(this.checked);qdPaint()">QR ke beech logo</label></span>` : ``}
       <label class="qt-chip qt-up" data-t="qt-logo-up" style="cursor:pointer">🖼️ ${QT.profile.qrLogo ? "Logo badlo" : "QR logo upload karo"}<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="qtUploadLogo(this)"${QT.busy ? " disabled" : ""}></label>
       ${QT.profile.qrLogo ? `<button class="qt-chip" data-t="qt-logo-del" style="cursor:pointer;color:#fca5a5" onclick="qtRemoveLogo()"${QT.busy ? " disabled" : ""}>✕ Logo hatao</button>` : ""}
       <button class="btn" onclick="qtLoad()" style="width:auto;padding:7px 12px;background:#1e293b;color:#cbd5e1;margin-left:auto"${QT.busy ? " disabled" : ""}>🔄 Refresh</button>
     </div>${(!qtHas("table_qr") || !qtHas("qr_ordering")) ? `<div class="qt-hint">Jo add-on ⛔ OFF hai, uske QR scan to honge par order nahi hoga — 🎛️ Features me ON karo.</div>` : ""}`;
+  qdSync();
   const all = qtItems(), vis = qtVisible();
   const nT = all.filter(x => x.kind === "table").length, nR = all.length - nT;
   const selN = all.filter(x => QT.sel.has(x.k)).length;
@@ -2795,6 +2831,269 @@ function qtRender() {
   ds.disabled = ps.disabled = QT.busy || !selN;
   ps.textContent = "🖨️ Print selected" + (selN ? " (" + selN + ")" : "");
   document.getElementById("qtRows").innerHTML = vis.length ? vis.map(qtRowHtml).join("") : `<div class="qt-empty">${all.length ? "Is filter me kuch nahi." : "Abhi koi table / room nahi — upar form se banao."}</div>`;
+}
+// ── v5.54.0: APNA DESIGN WALA QR CARD (print-ready PDF) ───────────────
+// Upload ki hui design kabhi khinchti (stretch) nahi. QR aur naam ki jagah
+// design ke pixels me rakhi hai (QD.qr / QD.nm), page size mm me. Sab kuch
+// isi browser me hota hai — design kahin upload nahi hoti; is device par
+// (IndexedDB) yaad rehti hai taaki nayi table ke liye dobara na lagana pade.
+const QD = { key: null, img: null, blob: null, iw: 0, ih: 0, w: 100, h: 150, unit: "mm", lock: true, fit: "contain", bleed: false, qr: null, nm: null, showName: true, ink: "auto", back: "none", busy: false, how: "", item: "", edge: "#ffffff", seq: 0 };
+const QD_UNIT = { mm: 1, cm: 10, inch: 25.4 };
+const QD_SIZES = [["101.6x152.4", "4 × 6 inch"], ["101.6x101.6", "4 × 4 inch"], ["88.9x50.8", "Visiting card 3.5 × 2 inch"], ["105x148", "A6"], ["148x210", "A5"], ["210x297", "A4"], ["297x420", "A3"]];
+const qdEl = id => document.getElementById(id);
+const qdNote = (t, ok) => { const e = qdEl("qdMsg"); if (!e) return; e.style.display = t ? "" : "none"; e.style.color = ok === false ? "#fca5a5" : ok ? "#4ade80" : "#cbd5e1"; e.textContent = t; };
+const qdCanvas = (w, h, opaque) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return [c, c.getContext("2d", { alpha: !opaque, willReadFrequently: true })]; };
+const qdPause = () => new Promise(r => setTimeout(r, 0));
+function qdDb(mode, fn) {
+  return new Promise(res => {
+    try {
+      const o = indexedDB.open("ab_admin_qr", 1);
+      o.onupgradeneeded = () => o.result.createObjectStore("d");
+      o.onerror = () => res(null);
+      o.onsuccess = () => { try { const t = o.result.transaction("d", mode), q = fn(t.objectStore("d")); t.oncomplete = () => { o.result.close(); res(q && q.result); }; t.onerror = t.onabort = () => { o.result.close(); res(null); }; } catch (e) { res(null); } };
+    } catch (e) { res(null); }
+  });
+}
+let qdSaveT = 0;
+function qdSave() {
+  clearTimeout(qdSaveT); const key = QD.key; if (!key || !QD.blob) return;
+  const { blob, w, h, unit, lock, fit, bleed, qr, nm, showName, ink, back, how } = QD, v = { blob, w, h, unit, lock, fit, bleed, qr: { ...qr }, nm: { ...nm }, showName, ink, back, how };
+  qdSaveT = setTimeout(() => qdDb("readwrite", s => s.put(v, key)), 400);
+}
+// cards to make: ticked ones, else every table
+function qdItems() { const all = qtItems(), s = all.filter(x => QT.sel.has(x.k)); return s.length ? s : all.filter(x => x.kind === "table"); }
+const qdName = x => x.kind === "room" ? "Room " + x.id : x.disp;
+const qdLink = x => qmBase() + "?order=" + QT.profile.roomOrderToken + "&" + x.kind + "=" + encodeURIComponent(x.id) + (x.lbl ? "&t=" + encodeURIComponent(x.lbl) : "");
+// called by every qtRender()
+function qdSync() {
+  const box = qdEl("qtDesign"); if (!box) return;
+  box.style.display = QT.loaded ? "" : "none";
+  if (QD.key !== QT.key) {
+    Object.assign(QD, { key: QT.key, img: null, blob: null, qr: null, nm: null, item: "", how: "", seq: QD.seq + 1 }); qdNote("");
+    const seq = QD.seq;
+    if (QT.key) qdDb("readonly", s => s.get(QT.key)).then(async v => {
+      if (!v || !v.blob || !v.qr || seq !== QD.seq) return;
+      try { const img = await qdLoadImg(v.blob); if (seq !== QD.seq) return; Object.assign(QD, v, { img, iw: img.naturalWidth, ih: img.naturalHeight }); QD.edge = qdEdge(); qdShow(); } catch (e) {}
+    });
+    qdShow(); return;
+  }
+  if (!QT.loaded || !QD.img) return;
+  const it = qdItems(), sel = qdEl("qdItem");
+  sel.innerHTML = it.map(x => `<option value="${escHtml(x.k)}">${escHtml(qdName(x))}</option>`).join("");
+  if (!it.some(x => x.k === QD.item)) QD.item = it.length ? it[0].k : ""; sel.value = QD.item;
+  const b = qdEl("qdMake"); b.disabled = QD.busy || QT.busy || !it.length;
+  b.textContent = QD.busy ? "⏳ Ban raha hai..." : "📄 Print file (PDF) banao · " + it.length + " card";
+  qdPaint();
+}
+function qdLoadImg(blob) { return new Promise((res, rej) => { const u = URL.createObjectURL(blob), i = new Image(); i.onload = () => { res(i); }; i.onerror = () => { URL.revokeObjectURL(u); rej(new Error("Ye image khul nahi rahi. JPG ya PNG me dobara save karke upload karo.")); }; i.src = u; }); }
+async function qdUpload(input) {
+  const f = input.files && input.files[0]; input.value = "";
+  if (!f || !QT.loaded || QD.busy) return;
+  if (!/^image\/(png|jpe?g|webp)$/.test(f.type)) return qdNote("❌ Sirf JPG / PNG / WEBP chalegi. Design PDF ya CorelDRAW me hai to designer se 300 DPI JPG ya PNG le lo.", false);
+  if (f.size > 40 * 1024 * 1024) return qdNote("❌ Design 40 MB se chhoti honi chahiye.", false);
+  QD.busy = true; qdNote("🪄 Design dekh kar QR ki sahi jagah dhundh raha hoon...");
+  try {
+    const img = await qdLoadImg(f); if (Math.min(img.naturalWidth, img.naturalHeight) < 200) throw new Error("Design bahut chhoti hai (" + img.naturalWidth + " × " + img.naturalHeight + " px).");
+    const first = !QD.img; Object.assign(QD, { img, blob: f, iw: img.naturalWidth, ih: img.naturalHeight, lock: true, fit: "contain", ink: "auto" });
+    if (first) QD.w = img.naturalWidth >= img.naturalHeight ? 150 : 100;
+    QD.h = Math.round(QD.w * QD.ih / QD.iw * 10) / 10; QD.edge = qdEdge();
+    await qdDetect(); qdSave();
+  } catch (e) { qdNote("❌ " + (e && e.message || e), false); }
+  finally { QD.busy = false; qdShow(); }
+}
+async function qdAuto() { if (QD.busy || !QD.img) return; QD.busy = true; try { await qdDetect(); qdSave(); } catch (e) { qdNote("❌ " + (e && e.message || e), false); } finally { QD.busy = false; qdShow(); } }
+async function qdRemove() { if (!confirm("Ye design hatani hai?")) return; clearTimeout(qdSaveT); const k = QD.key; Object.assign(QD, { img: null, blob: null, qr: null, nm: null }); await qdDb("readwrite", s => s.delete(k)); qdNote(""); qdShow(); }
+function qdEdge() {
+  const [c, x] = qdCanvas(40, 40, true); x.drawImage(QD.img, 0, 0, 40, 40); const d = x.getImageData(0, 0, 40, 40).data, s = [0, 0, 0]; let n = 0;
+  for (let i = 0; i < 1600; i++) { const a = i % 40, b = i / 40 | 0; if (a && b && a < 39 && b < 39) continue; for (let k = 0; k < 3; k++) s[k] += d[i * 4 + k]; n++; }
+  void c; return "rgb(" + s.map(v => Math.round(v / n)).join(",") + ")";
+}
+// ── auto placement ──
+// 1) a sample QR already in the design → ours goes exactly over it
+// 2) else the biggest empty, calm area (white box preferred)
+async function qdFindSample() {
+  try { await blLoadScript("/jsQR.js"); } catch (e) {}
+  if (!window.jsQR) return null;
+  const big = Math.max(QD.iw, QD.ih), done = {};
+  for (const m of [1200, 800, 2000, 500]) {
+    const k = Math.min(1, m / big), key = Math.round(k * big); if (done[key]) continue; done[key] = 1;
+    const [c, x] = qdCanvas(QD.iw * k, QD.ih * k, true); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(QD.img, 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height), q = window.jsQR(d.data, c.width, c.height, { inversionAttempts: "attemptBoth" }); await qdPause();
+    if (!q) continue;
+    const L = q.location, P = [L.topLeftCorner, L.topRightCorner, L.bottomLeftCorner, L.bottomRightCorner], xs = P.map(p => p.x), ys = P.map(p => p.y);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys), s0 = Math.max(Math.max(...xs) - x0, Math.max(...ys) - y0), cx = (x0 + Math.max(...xs)) / 2, cy = (y0 + Math.max(...ys)) / 2, mod = s0 / (17 + 4 * (q.version || 3));
+    const light = e => { const r = s0 / 2 + e * mod; let ok = 0, n = 0; for (let t = -1; t <= 1; t += .05) for (const [a, b] of [[t * r, -r], [t * r, r], [-r, t * r], [r, t * r]]) { const px = Math.round(cx + a), py = Math.round(cy + b); if (px < 0 || py < 0 || px >= c.width || py >= c.height) return false; const i = (py * c.width + px) * 4; n++; if (d.data[i] * .3 + d.data[i + 1] * .59 + d.data[i + 2] * .11 > 205) ok++; } return ok / n > .93; };
+    let e = 1; while (e < 4 && light(e + .5)) e += .5;
+    const s = (s0 + 2 * e * mod) / k; return { x: cx / k - s / 2, y: cy / k - s / 2, s, tilt: Math.abs(L.topRightCorner.y - L.topLeftCorner.y) > s0 * .05 };
+  }
+  return null;
+}
+async function qdDetect() {
+  const M = 240, k = M / Math.max(QD.iw, QD.ih), W = Math.max(8, Math.round(QD.iw * k)), H = Math.max(8, Math.round(QD.ih * k));
+  const [, x] = qdCanvas(W, H, true); x.fillStyle = "#fff"; x.fillRect(0, 0, W, H); x.imageSmoothingQuality = "high"; x.drawImage(QD.img, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, busy = new Uint8Array(W * H), lum = i => d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11, df = (a, b) => Math.abs(d[a * 4] - d[b * 4]) + Math.abs(d[a * 4 + 1] - d[b * 4 + 1]) + Math.abs(d[a * 4 + 2] - d[b * 4 + 2]);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const p = j * W + i; if ((i + 1 < W && df(p, p + 1) > 26) || (j + 1 < H && df(p, p + W) > 26)) busy[p] = 1; }
+  const smp = await qdFindSample(); let q, how;
+  if (smp) { q = { x: smp.x, y: smp.y, s: smp.s }; how = "🪄 Design me sample QR mila, uski jagah asli QR laga diya." + (smp.tilt ? " Sample QR thoda tedha tha, jagah ek baar dekh lo." : ""); }
+  else {
+    const S = new Uint16Array(W * H); let best = null;
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const p = j * W + i; if (busy[p]) continue; const s = S[p] = i && j ? Math.min(S[p - 1], S[p - W], S[p - W - 1]) + 1 : 1; const cx = i - s / 2, cy = j - s / 2, l = lum(Math.round(cy) * W + Math.round(cx)); const v = s * (l > 235 ? 1.2 : 1) * (1 - .3 * Math.abs(cx / W - .5) - .1 * Math.abs(cy / H - .5)); if (!best || v > best.v) best = { v, s, x: i - s + 1, y: j - s + 1, l }; }
+    const mn = Math.min(W, H);
+    if (best && best.s >= mn * .16) {
+      const frame = best.s < mn * .62, s = frame ? best.s * .9 : Math.min(best.s * .74, mn * .55);
+      q = { x: (best.x + (best.s - s) / 2) / k, y: (best.y + (best.s - s) * (frame ? .5 : .32)) / k, s: s / k }; how = "🪄 Design ki khaali jagah me QR laga diya.";
+    } else { const s = mn * .42; q = { x: (W - s) / 2 / k, y: (H - s) / 2 / k, s: s / k }; how = "⚠️ Design me khaali jagah nahi mili, QR beech me rakha hai. Kheench kar sahi jagah le jao."; }
+  }
+  QD.qr = q; QD.how = how;
+  // name: nearest calm strip under the QR, else above it
+  for (let j = Math.max(0, Math.floor(q.y * k)); j < Math.min(H, Math.ceil((q.y + q.s) * k)); j++) for (let i = Math.max(0, Math.floor(q.x * k)); i < Math.min(W, Math.ceil((q.x + q.s) * k)); i++) busy[j * W + i] = 1;
+  const I = new Uint32Array((W + 1) * (H + 1)); for (let j = 0; j < H; j++) for (let i = 0, r = 0; i < W; i++) { r += busy[j * W + i]; I[(j + 1) * (W + 1) + i + 1] = I[j * (W + 1) + i + 1] + r; }
+  const calm = (a, b, w, h) => { a = Math.round(a); b = Math.round(b); const c = Math.round(a + w), e = Math.round(b + h); if (a < 1 || b < 1 || c > W - 1 || e > H - 1) return false; return I[e * (W + 1) + c] - I[b * (W + 1) + c] - I[e * (W + 1) + a] + I[b * (W + 1) + a] <= w * h * .004; };
+  const qs = q.s * k, qx = q.x * k + qs / 2, qy = q.y * k, nh0 = Math.max(6, Math.min(qs * .2, H * .12)); let nm = null;
+  for (const [fh, fw] of [[1, 1.5], [1, 1.2], [1, 1], [.75, 1.2], [.75, .9]]) { const nh = nh0 * fh, nw = Math.min(qs * fw, W * .92, 2 * (Math.min(qx, W - qx) - W * .035)), nx = qx - nw / 2; if (nw < qs * .7) continue; for (let g = 1; g < qs * .8 && !nm; g++) { if (calm(nx, qy + qs + g, nw, nh)) nm = { x: nx, y: qy + qs + g + (calm(nx, qy + qs + g + 2, nw, nh) ? 1.5 : 0), w: nw, h: nh }; } for (let g = 1; g < qs * .6 && !nm; g++) if (calm(nx, qy - nh - g, nw, nh)) nm = { x: nx, y: qy - nh - g, w: nw, h: nh }; if (nm) break; }
+  QD.back = nm ? "none" : "white";
+  if (!nm) { const nw = Math.min(qs, W * .92), y = qy + qs + 2 + nh0 < H ? qy + qs + 2 : Math.max(0, qy - nh0 - 2); nm = { x: Math.max(0, Math.min(W - nw, qx - nw / 2)), y, w: nw, h: nh0 }; }
+  QD.nm = { x: nm.x / k, y: nm.y / k, w: nm.w / k, h: nm.h / k };
+}
+// ── geometry: design pixels → page mm ──
+function qdGeo() { const a = QD.w / QD.iw, b = QD.h / QD.ih, near = Math.abs(a / b - 1) < .012, k = near || QD.fit === "cover" ? Math.max(a, b) : Math.min(a, b); return { k, ox: (QD.w - QD.iw * k) / 2, oy: (QD.h - QD.ih * k) / 2, near }; }
+const qdMm = (g, r) => ({ x: g.ox + r.x * g.k, y: g.oy + r.y * g.k, w: (r.s || r.w) * g.k, h: (r.s || r.h) * g.k });
+// page background at p pixels per mm, b mm bleed on every side (edges mirrored, so cutting never leaves a white line)
+function qdBg(p, b) {
+  const g = qdGeo(), [c, x] = qdCanvas((QD.w + 2 * b) * p, (QD.h + 2 * b) * p, true); x.fillStyle = QD.edge; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = "high";
+  const iw = QD.iw * g.k * p, ih = QD.ih * g.k * p, X = (g.ox + b) * p, Y = (g.oy + b) * p, mx = b && X > 0 && g.ox < .05 ? [-1, 1, 0] : [0], my = b && Y > 0 && g.oy < .05 ? [-1, 1, 0] : [0];
+  for (const j of my) for (const i of mx) { x.save(); x.translate(X + (i === 0 ? 0 : i < 0 ? 0 : 2 * iw), Y + (j === 0 ? 0 : j < 0 ? 0 : 2 * ih)); x.scale(i ? -1 : 1, j ? -1 : 1); x.drawImage(QD.img, 0, 0, iw, ih); x.restore(); }
+  return c;
+}
+let qdLogoC = { u: "", i: null };
+async function qdLogo() { const u = qmLogoOn() ? qrValidLogo(QT.profile) : ""; if (!u) return null; if (qdLogoC.u !== u) { const i = new Image(); i.src = u; try { await i.decode(); qdLogoC = { u, i }; } catch (e) { return null; } } return qdLogoC.i; }
+// QR with its own white border (4 modules); every module is a whole number of pixels
+function qdQr(maker, text, logo) {
+  const q = maker(0, logo ? "H" : "M"); q.addData(text); q.make(); const n = q.getModuleCount(), z = n + 8, u = Math.max(8, Math.ceil(900 / z)), [c, x] = qdCanvas(z * u, z * u, true);
+  x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "#000"; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + 4) * u, (r + 4) * u, u, u);
+  if (logo) { const s = Math.round(n * .22) * u, o = (c.width - s) / 2, t = s * .84, f = Math.min(t / logo.width, t / logo.height); x.fillStyle = "#fff"; x.fillRect(o, o, s, s); x.imageSmoothingQuality = "high"; x.drawImage(logo, (c.width - logo.width * f) / 2, (c.height - logo.height * f) / 2, logo.width * f, logo.height * f); }
+  return { c, z };
+}
+// colour of the design under the name box
+function qdUnder() { const r = QD.nm, [, x] = qdCanvas(12, 6, true); x.fillStyle = QD.edge; x.fillRect(0, 0, 12, 6); x.drawImage(QD.img, r.x, r.y, r.w, r.h, 0, 0, 12, 6); const d = x.getImageData(0, 0, 12, 6).data, m = k => { const a = []; for (let i = k; i < d.length; i += 4) a.push(d[i]); return a.sort((p, q) => p - q)[a.length >> 1]; }; return [m(0), m(1), m(2)]; }
+function qdText(x, X, Y, w, h, text) {
+  const u = qdUnder(), bg = QD.back === "white" ? [255, 255, 255] : u, dark = bg[0] * .3 + bg[1] * .59 + bg[2] * .11 < 140;
+  if (QD.back !== "none") { x.fillStyle = "rgb(" + bg.join(",") + ")"; x.fillRect(X, Y, w, h); }
+  const F = s => "700 " + s + "px Arial, 'Noto Sans Devanagari', 'Nirmala UI', 'Kohinoor Devanagari', sans-serif", wd = text.split(" "), opts = [[text]]; for (let i = 1; i < wd.length; i++) opts.push([wd.slice(0, i).join(" "), wd.slice(i).join(" ")]);
+  x.font = F(100); let best = null; opts.forEach(l => { const s = Math.min(w * .96 / Math.max(...l.map(t => x.measureText(t).width)) * 100, h * .8 / (l.length * 1.12 - .12)); if (!best || s > best.s * 1.05) best = { s, l }; });
+  x.font = F(best.s); x.fillStyle = QD.ink === "auto" ? dark ? "#ffffff" : "#111111" : QD.ink; x.textAlign = "center"; x.textBaseline = "middle"; best.l.forEach((t, i) => x.fillText(t, X + w / 2, Y + h / 2 + (i - (best.l.length - 1) / 2) * best.s * 1.12 + best.s * .04));
+}
+const qdHit = (a, b) => a.x < b.x + b.w - .3 && b.x < a.x + a.w - .3 && a.y < b.y + b.h - .3 && b.y < a.y + a.h - .3;
+// ── screen ──
+function qdShow() {
+  const on = !!(QD.img && QD.qr); qdEl("qdEdit").style.display = on ? "" : "none"; qdEl("qdUpTxt").textContent = on ? "🎨 Dusri design upload karo" : "🎨 Design upload karo (JPG / PNG)"; qdEl("qdDel").style.display = on ? "" : "none";
+  if (on) { qdFields(); if (QD.how) qdNote(QD.how + " Badalna ho to preview me QR ya naam ko kheench lo.", QD.how[0] === "⚠" ? undefined : true); }
+  qdSync();
+}
+function qdFields() {
+  const u = QD_UNIT[QD.unit] || 1, f = v => String(Math.round(v / u * 100) / 100);
+  qdEl("qdW").value = f(QD.w); qdEl("qdH").value = f(QD.h); qdEl("qdUnit").value = QD.unit; qdEl("qdLock").checked = QD.lock; qdEl("qdFit").value = QD.fit; qdEl("qdBleed").checked = QD.bleed; qdEl("qdNameOn").checked = QD.showName; qdEl("qdBack").value = QD.back; qdEl("qdInk").value = QD.ink === "auto" ? "auto" : ["#111111", "#ffffff"].indexOf(QD.ink) >= 0 ? QD.ink : "pick"; qdEl("qdInkC").style.display = qdEl("qdInk").value === "pick" ? "" : "none"; if (QD.ink[0] === "#") qdEl("qdInkC").value = QD.ink;
+  const m = QD_SIZES.find(s => { const [a, b] = s[0].split("x").map(Number); return a && [[a, b], [b, a]].some(z => Math.abs(z[0] - QD.w) < .06 && Math.abs(z[1] - QD.h) < .06); }); qdEl("qdSize").value = m ? m[0] : "";
+  qdEl("qdFitBox").style.display = qdGeo().near ? "none" : "";
+  qdEl("qdQs").value = f(QD.qr.s * qdGeo().k);
+}
+// a new size / crop can push a box over the edge → bring it back, 2 mm inside
+function qdFitIn() {
+  const g = qdGeo(), m = Math.min(2, QD.w * .03), q = qdMm(g, QD.qr), s = Math.min(q.w, QD.w - 2 * m, QD.h - 2 * m), at = (v, z, L) => Math.max(m, Math.min(L - m - z, v));
+  const qx = at(q.x, s, QD.w), qy = at(q.y, s, QD.h); QD.qr = { x: (qx - g.ox) / g.k, y: (qy - g.oy) / g.k, s: s / g.k };
+  const n = qdMm(g, QD.nm), over = Math.max(0, m - n.x, n.x + n.w - (QD.w - m)); let nx = n.x, nw = n.w; if (over > 0 && n.w - 2 * over > s * .5) { nx += over; nw -= 2 * over; } nw = Math.min(nw, QD.w - 2 * m); const nh = Math.min(n.h, QD.h * .3);
+  QD.nm = { x: (at(nx, nw, QD.w) - g.ox) / g.k, y: (at(n.y, nh, QD.h) - g.oy) / g.k, w: nw / g.k, h: nh / g.k };
+}
+function qdPreset(v) {
+  if (!v) { QD.lock = true; QD.h = Math.round(QD.w * QD.ih / QD.iw * 10) / 10; }
+  else { let [a, b] = v.split("x").map(Number); if ((QD.iw > QD.ih) !== (a > b) && a !== b) [a, b] = [b, a]; QD.w = a; QD.h = b; QD.lock = Math.abs(a / b / (QD.iw / QD.ih) - 1) < .012; }
+  qdFitIn(); qdFields(); qdPaint(); qdSave();
+}
+function qdSizeIn(which) {
+  const u = QD_UNIT[QD.unit] || 1, v = Number(qdEl(which === "w" ? "qdW" : "qdH").value) * u; if (!(v >= 20 && v <= 1200)) { qdNote("❌ Size 2 cm se 120 cm ke beech daalo.", false); return; }
+  QD[which] = v; if (QD.lock) { if (which === "w") QD.h = v * QD.ih / QD.iw; else QD.w = v * QD.iw / QD.ih; const o = which === "w" ? "h" : "w"; qdEl(which === "w" ? "qdH" : "qdW").value = Math.round(QD[o] / u * 100) / 100; }
+  qdNote(""); qdEl("qdFitBox").style.display = qdGeo().near ? "none" : ""; qdEl("qdQs").value = Math.round(QD.qr.s * qdGeo().k / u * 100) / 100; qdPaint(); qdSave();
+}
+function qdSet(k, v) { QD[k] = v; if (k === "lock" && v) QD.h = QD.w * QD.ih / QD.iw; if (k === "lock" || k === "fit") qdFitIn(); qdFields(); qdPaint(); qdSave(); }
+function qdInk(v) { QD.ink = v === "pick" ? qdEl("qdInkC").value : v; qdEl("qdInkC").style.display = v === "pick" ? "" : "none"; qdPaint(); qdSave(); }
+function qdQrSize(v) { const s = Number(v) * (QD_UNIT[QD.unit] || 1) / qdGeo().k; if (!(s > 0)) return; const q = QD.qr, d = (q.s - s) / 2; q.x += d; q.y += d; q.s = s; qdPaint(); qdSave(); }
+function qdCenter() { QD.qr.x = (QD.iw - QD.qr.s) / 2; QD.nm.x = (QD.iw - QD.nm.w) / 2; qdPaint(); qdSave(); }
+// problems that would spoil the print; bad = do not make the file
+function qdCheck(z) {
+  const g = qdGeo(), q = qdMm(g, QD.qr), n = qdMm(g, QD.nm), dpi = Math.round(25.4 / g.k), out = [], mod = q.w / z;
+  const off = r => r.x < -.05 || r.y < -.05 || r.x + r.w > QD.w + .05 || r.y + r.h > QD.h + .05;
+  if (off(q)) out.push({ bad: 1, t: "QR card ke bahar ja raha hai. Andar kheench lo." });
+  if (QD.showName && off(n)) out.push({ bad: 1, t: "Naam card ke bahar ja raha hai. Andar kheench lo." });
+  if (QD.showName && qdHit(q, n)) out.push({ bad: 1, t: "Naam QR ke upar aa raha hai. Thoda door karo." });
+  if (mod < .33) out.push({ bad: 1, t: "QR bahut chhota hai (" + (q.w / 10).toFixed(1) + " cm). Scan ke liye kam se kam " + (Math.ceil(z * .33) / 10).toFixed(1) + " cm rakho." });
+  else if (q.w < 25 || mod < .45) out.push({ t: "QR " + (q.w / 10).toFixed(1) + " cm ka hai. Aaram se scan ke liye 3 cm ya bada behtar hai." });
+  if (dpi < 200) out.push({ t: "Design is size ke liye chhoti hai (" + dpi + " DPI), background thoda dhundhla chhapega. Achhe print ke liye " + Math.round(QD.w / 25.4 * 300) + " × " + Math.round(QD.h / 25.4 * 300) + " px ki design lo. QR aur naam saaf hi rahenge." });
+  return out;
+}
+let qdPaintSeq = 0;
+async function qdPaint() {
+  const seq = ++qdPaintSeq, wrap = qdEl("qdWrap"); if (!wrap || !QD.img || !QD.qr) return;
+  const maker = await qrLoadMaker().catch(() => null), logo = await qdLogo(); if (seq !== qdPaintSeq || !QD.img || !maker) return;
+  wrap.style.aspectRatio = QD.w + " / " + QD.h; wrap.style.maxWidth = Math.min(420, Math.round(560 * QD.w / QD.h)) + "px";
+  const x = qdItems().find(i => i.k === QD.item), p = 840 / Math.max(QD.w, QD.h), bg = qdBg(p, 0), cv = qdEl("qdCv"), g = qdGeo(), q = qdMm(g, QD.qr), n = qdMm(g, QD.nm);
+  cv.width = bg.width; cv.height = bg.height; const c = cv.getContext("2d"); c.imageSmoothingQuality = "high"; c.drawImage(bg, 0, 0);
+  if (QD.showName) qdText(c, n.x * p, n.y * p, n.w * p, n.h * p, x ? qdName(x) : "Table 1");
+  const r = qdQr(maker, x && QT.profile.roomOrderToken ? qdLink(x) : qmBase() + "?order=ROXXXXXXXXXXXXXXXX&table=TABLE1", logo); c.drawImage(r.c, q.x * p, q.y * p, q.w * p, q.h * p);
+  [["qdBoxQ", q], ["qdBoxN", n]].forEach(([id, b]) => { const s = qdEl(id).style; s.left = b.x / QD.w * 100 + "%"; s.top = b.y / QD.h * 100 + "%"; s.width = b.w / QD.w * 100 + "%"; s.height = b.h / QD.h * 100 + "%"; }); qdEl("qdBoxN").style.display = QD.showName ? "" : "none";
+  const ck = qdCheck(r.z), w = qdEl("qdWarn"); w.innerHTML = ck.map(o => `<div style="color:${o.bad ? "#fca5a5" : "#fbbf24"}">${o.bad ? "❌" : "⚠️"} ${escHtml(o.t)}</div>`).join("") || `<div style="color:#4ade80">✅ ${escHtml((QD.w / 10).toFixed(1) + " × " + (QD.h / 10).toFixed(1) + " cm card, QR " + (q.w / 10).toFixed(1) + " cm")}</div>`;
+}
+// drag to move, corner to resize (mouse and touch)
+function qdDrag(ev, id) {
+  if (QD.busy) return; ev.preventDefault(); const el = ev.currentTarget, size = ev.target.dataset.h === "1", r = id === "q" ? QD.qr : QD.nm, o = { ...r }, wr = qdEl("qdWrap").getBoundingClientRect(), g = qdGeo(), f = QD.w / wr.width / g.k, sx = ev.clientX, sy = ev.clientY;
+  try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+  const mv = e => {
+    const dx = (e.clientX - sx) * f, dy = (e.clientY - sy) * f;
+    if (size) { if (id === "q") r.s = Math.max(QD.iw * .05, o.s + Math.max(dx, dy)); else { r.w = Math.max(QD.iw * .06, o.w + dx); r.h = Math.max(QD.ih * .015, o.h + dy); } }
+    else { r.x = o.x + dx; r.y = o.y + dy; const w = r.s || r.w; if (Math.abs(r.x + w / 2 - QD.iw / 2) < QD.iw * .012) r.x = (QD.iw - w) / 2; }
+    if (id === "q") qdEl("qdQs").value = Math.round(QD.qr.s * g.k / (QD_UNIT[QD.unit] || 1) * 100) / 100; qdPaint();
+  };
+  const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); qdSave(); };
+  el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+}
+// ── print file ──
+async function qdBuild(items, onStep) {
+  await blLoadScript("/jspdf.umd.min.js"); await blLoadScript("/jsQR.js"); if (!window.jspdf || !window.jsQR) throw new Error("Print tool load nahi hua. Internet check karke dobara dabao.");
+  const maker = await qrLoadMaker(), logo = await qdLogo(), g = qdGeo(), b = QD.bleed ? 3 : 0, PW = QD.w + 2 * b, PH = QD.h + 2 * b, { jsPDF } = window.jspdf;
+  // 300 DPI, more if the design has more (up to 600), within what phones can hold
+  const want = Math.max(300, Math.min(600, 25.4 / g.k)); let bg, jpg = "", p;
+  for (const cap of [24e6, 12e6, 6e6]) { p = Math.min(want / 25.4, Math.sqrt(cap / (PW * PH))); try { bg = qdBg(p, b); jpg = bg.toDataURL("image/jpeg", .96); } catch (e) { jpg = ""; } if (jpg.length > 2000) break; }
+  if (jpg.length < 2000) throw new Error("Design is device ke liye bahut badi hai. Computer par try karo.");
+  const q = qdMm(g, QD.qr), n = qdMm(g, QD.nm), pdf = new jsPDF({ unit: "mm", format: [PW, PH], orientation: PW > PH ? "l" : "p", compress: true }), bad = [];
+  pdf.setProperties({ title: "QR cards - " + (QT.profile.hotelName || QT.hotel || "") });
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], link = qdLink(it), r = qdQr(maker, link, logo); onStep(i + 1);
+    const ck = qdCheck(r.z).find(o => o.bad); if (ck) throw new Error(qdName(it) + ": " + ck.t);
+    // scan test on the finished card (design + QR), sharp and at a far-away camera's size
+    const pad = q.w * .12, okAll = [640, 280].every(px => { const f = px / (q.w + 2 * pad), [t, x] = qdCanvas(px, px, true); x.fillStyle = "#fff"; x.imageSmoothingQuality = "high"; x.fillRect(0, 0, px, px); x.drawImage(bg, (pad - q.x - b) * f, (pad - q.y - b) * f, PW * f, PH * f); if (QD.showName) qdText(x, (n.x - q.x + pad) * f, (n.y - q.y + pad) * f, n.w * f, n.h * f, qdName(it)); x.drawImage(r.c, pad * f, pad * f, q.w * f, q.w * f); const d = x.getImageData(0, 0, px, px), a = window.jsQR(d.data, px, px, { inversionAttempts: "attemptBoth" }); void t; return !!a && a.data === link; });
+    if (!okAll) bad.push(qdName(it));
+    if (i) pdf.addPage([PW, PH], PW > PH ? "l" : "p");
+    pdf.addImage(jpg, "JPEG", 0, 0, PW, PH, "design", "NONE");
+    if (QD.showName) { const np = Math.min(600 / 25.4, 2400 / n.w), [c, x] = qdCanvas(n.w * np, n.h * np, QD.back !== "none"); qdText(x, 0, 0, c.width, c.height, qdName(it)); pdf.addImage(c.toDataURL("image/png"), "PNG", n.x + b, n.y + b, n.w, n.h, "n" + i, "FAST"); }
+    pdf.addImage(r.c.toDataURL("image/png"), "PNG", q.x + b, q.y + b, q.w, q.w, "q" + i, "FAST");
+    await qdPause();
+  }
+  return { pdf, bad };
+}
+async function qdMake() {
+  if (QD.busy || QT.busy || !QD.img) return;
+  const items = qdItems(); if (!items.length) return qdNote("❌ Pehle table banao ya list me tick karo.", false);
+  if (!QT.profile.roomOrderToken) return qdNote("❌ Pehle upar \"🔗 QR link banao\" dabao.", false);
+  const warn = []; if (items.some(x => x.kind === "table") && !qtHas("table_qr")) warn.push("Restaurant Table QR"); if (items.some(x => x.kind === "room") && !qtHas("qr_ordering")) warn.push("Room QR Ordering");
+  if (warn.length && !confirm("Is hotel me \"" + warn.join("\" aur \"") + "\" add-on OFF hai — QR scan to hoga par order nahi hoga.\n\nPhir bhi file banani hai?")) return;
+  QD.busy = true; qdSync();
+  try {
+    const { pdf, bad } = await qdBuild(items, i => qdNote("⏳ Card " + i + " / " + items.length + " ban raha hai aur scan check ho raha hai..."));
+    if (bad.length) { qdNote("❌ Ye QR scan check me pass nahi hue: " + bad.slice(0, 6).join(", ") + (bad.length > 6 ? "…" : "") + ". QR thoda bada karo" + (qmLogoOn() && qrValidLogo(QT.profile) ? " ya beech ka logo hatao" : "") + ". File nahi banayi.", false); return; }
+    const c = v => String(Math.round(v) / 10); blDownload(pdf.output("blob"), (String(QT.profile.hotelName || QT.hotel || "Hotel").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Hotel") + "_QR_" + c(QD.w) + "x" + c(QD.h) + "cm" + (QD.bleed ? "_bleed3mm" : "") + "_" + items.length + "cards.pdf");
+    const rids = items.filter(x => x.kind === "room").map(x => x.id); if (rids.length) qrPrintedAdd(QT.key, rids);
+    qdNote("✅ PDF ban gayi: " + items.length + " card, har page ek card" + (QD.bleed ? " (3 mm bleed ke saath)" : "") + ". Saare QR scan check me pass. Printing wale ko bolo \"100% / Actual size\" par print kare.", true);
+  } catch (e) { qdNote("❌ " + (e && e.message || e), false); }
+  finally { QD.busy = false; qdSync(); }
 }
 // ── banquet ──
 function qmHallUse(id) { const today = new Date().toISOString().slice(0, 10); return QM.events.filter(e => e && e.hallId === id && (e.status === "booked" || e.status === "quote") && String(e.date) >= today).length; }
