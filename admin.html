@@ -1621,10 +1621,13 @@ const ADDON_CATALOG = [
   { id: "guest_photo", label: "Guest Photo", desc: "Check-in pe Aadhaar ke saath guest ki apni photo (webcam / camera / upload) — KYC copy me bhi aati hai; photo sirf hotel ke device pe rehti hai" },
   { id: "id_crop", label: "ID Card Crop (background hatao)", desc: "Aadhaar / ID ki photo me se sirf card kaat ke seedha karta hai — camera me card ka frame, card apne-aap dhundhna, aur 4 kone haath se theek karne ka option. KYC copy saaf aur chhoti" },
   { id: "bulk_booking", label: "Bulk / Group Booking", desc: "Ek guest ke naam par ek booking ID me multiple rooms; checkout par combined bill ya har room ka alag bill" },
-  { id: "staff_attendance", label: "Staff & Attendance", desc: "Staff list + monthly salary, selfie + time se IN/OUT (PIN optional), biometric machine ka CSV upload, mahine ka attendance (P/H/A/L/W) + salary hisaab, advance / salary payment (Expenses me apne aap)" },
+  { id: "staff_attendance", label: "Staff & Attendance", desc: "Staff list + monthly salary, time ke saath IN/OUT (PIN optional; photo ke liye alag add-on), biometric machine ka CSV upload, mahine ka attendance (P/H/A/L/W) + salary hisaab, advance / salary payment (Expenses me apne aap)" },
+  { id: "att_photo", label: "Attendance Photo (Selfie)", desc: "Staff attendance me IN/OUT se pehle selfie zaroori; Today me photo dikhti hai. 'Staff & Attendance' bhi ON hona chahiye. OFF ho to bina photo ke IN/OUT" },
   { id: "stock", label: "Stock & Inventory", desc: "Item list + purchase + current stock, menu item bikne pe recipe ke hisaab se stock apne aap ghate (restaurant + room bill), room service request (towel/water) pe stock ghate, kam stock alert" },
   { id: "expenses", label: "Expenses", desc: "Kharche category ke saath (bijli, kiraya, repair…), mahine ka total; stock purchase aur salary/advance apne aap expense me; Reports me profit" },
-  { id: "cash_book", label: "Cash Book", desc: "Office me roz ka cash hisaab: opening, cash in/out, closing. Room bill, advance, restaurant, banquet, kharche ki CASH entries apne aap; note ginti (kam/zyada), bank deposit / owner ne liya, shift handover, din band (sirf Owner khole), print + CSV" }
+  { id: "cash_book", label: "Cash Book", desc: "Office me roz ka cash hisaab: opening, cash in/out, closing. Room bill, advance, restaurant, banquet, kharche ki CASH entries apne aap; note ginti (kam/zyada), bank deposit / owner ne liya, shift handover, din band (sirf Owner khole), print + CSV" },
+  { id: "corporate_gst", label: "Corporate GST Bill", desc: "Room aur restaurant bill par company ka naam, address aur GSTIN; galat GSTIN pakadta hai, company save rehti hai; Reports me Company GST (B2B) list + CSV for CA" },
+  { id: "nc_bill", label: "Complimentary (NC) Bill", desc: "Room / khana free dene par alag NC number ka ₹0 bill (poora ya kuch items); wajah + approval zaroori, sale / GST / Cash Book me nahi judta; Owner ko Reports me asli value. Manager / Receptionist / Restaurant ko Owner Access se right de" }
 ];
 const PLAN_DEFAULT_FEATURES = {
   TRIAL: [],
@@ -3206,11 +3209,12 @@ function payLabel(l) {
   return n + (l.payGst === "none" ? " (GST not applicable)" : typeof l.payAmount === "number" ? " (including GST)" : "");
 }
 function buildShareMsg(l) {
+  l = lcView(l);
   const planLabels = { TRIAL: "Trial (Free)", BASIC: "Basic Plan", PRO: "Pro Plan", PREM: "Premium Plan" };
   const amount = licPayAmount(l);
   const name = (l.owner || "").trim();
   const lines = ["🏨 *AtithiBook Hotel Management*", "", "Hello" + (name ? " " + name : "") + ",", "Your hotel management app is ready.", "",
-    "*Client name:* " + (name || "—"), "*Hotel:* " + (l.hotel || "—"), "*License Key:* `" + l.key + "`", "*Plan:* " + (planLabels[l.plan] || l.plan || "")].concat(amount > 0 && l.payDiscount > 0 ? ["*Price:* ₹" + Number(l.payPrice).toLocaleString("en-IN", { maximumFractionDigits: 2 }), "*Discount:* ₹" + Number(l.payDiscount).toLocaleString("en-IN", { maximumFractionDigits: 2 }) + (l.payDiscLabel ? " (" + l.payDiscLabel + " off)" : ""), "*Amount to pay:* " + payLabel(l)] : amount > 0 ? ["*Amount:* " + payLabel(l)] : []).concat(["*Activation link:* " + lcActLink(l), "_(Tap the link — your license key fills in by itself)_"]);
+    "*Client name:* " + (name || "—"), "*Hotel:* " + (l.hotel || "—"), "*License Key:* `" + l.key + "`", "*Plan:* " + (l.planText || planLabels[l.plan] || l.plan || "")].concat(amount > 0 && l.payDiscount > 0 ? ["*Price:* ₹" + Number(l.payPrice).toLocaleString("en-IN", { maximumFractionDigits: 2 }), "*Discount:* ₹" + Number(l.payDiscount).toLocaleString("en-IN", { maximumFractionDigits: 2 }) + (l.payDiscLabel ? " (" + l.payDiscLabel + " off)" : ""), "*Amount to pay:* " + payLabel(l)] : amount > 0 ? ["*Amount:* " + payLabel(l)] : []).concat(["*Activation link:* " + lcActLink(l), "_(Tap the link — your license key fills in by itself)_"]);
   if (l.plan === "TRIAL" && l.expiry) lines.push("*Trial valid till:* " + l.expiry + " (7 days)");
   if (l.pending) {
     lines.push("", "⚠️ *Your license key is not activated yet.*", "Please complete the payment" + (amount > 0 ? " of " + payLabel(l) : "") + " to activate your key. As soon as we receive the payment, we will activate your key and the app will start working.");
@@ -3254,9 +3258,25 @@ function lcKeyTerms() {
     "Disputes: disputes are settled by arbitration, seat at Gonda, Uttar Pradesh."
   ];
 }
+// ── EDITED LETTER (v5.50.4) ───────────────────────────────────────
+// license.letter = what admin typed for the papers of this client. Only the
+// papers change (letter, WhatsApp / email text, proforma — so they all agree);
+// the license itself (plan, phone, expiry, activation) stays as it is.
+// Every field is always written: cloud saves MERGE maps, so a missing one
+// would keep its old value.
+const LCE = ["owner", "hotel", "addr", "gstin", "phone", "date", "ref", "plan", "from", "till", "intro", "note", "terms"];
+const lcIntro = hotel => "Thank you for choosing AtithiBook — Hotel Management Software for " + (hotel || "your hotel") + ". Your license has been created. Please find the details below.";
+function lcView(l) {
+  const v = l && l.letter; if (!v) return l;
+  const o = { ...l, owner: v.owner || "", hotel: v.hotel || "", planText: v.plan || "", clientAddr: v.addr || "", clientGstin: v.gstin || "" };
+  if (l.plan !== "TRIAL" && typeof v.price === "number") Object.assign(o, { payPrice: v.price, payDiscount: v.disc || 0, payAmount: Math.max(0, Math.round(v.price - (v.disc || 0))), payGst: v.gst === "none" ? "none" : "incl", payDiscLabel: v.disc > 0 && v.disc === l.payDiscount && v.price === l.payPrice ? l.payDiscLabel || "" : "" });
+  return o;
+}
+const lcPlan = l => l.planText || LC_PLAN[l.plan] || l.plan;
 function lcLetterHTML(l) {
+  l = lcView(l); const v = l.letter || {};
   const s = lcSeller(), e = blEsc, amount = licPayAmount(l);
-  const today = blFmtDate(blToday());
+  const today = blFmtDate(v.date || blToday());
   const name = (l.owner || "").trim() || "Sir / Madam";
   const upi = amount > 0 && l.pending ? buildUpiString(amount, (l.hotel || "") + " - AtithiBook " + l.plan) : "";
   const upiQr = upi ? qrDataUrl(upi, 3) : "";
@@ -3288,14 +3308,14 @@ function lcLetterHTML(l) {
       <div><div class="brand">${e(s.businessName || "Vrindam Automation Solution")}</div>
       ${lcLegal(s).unit ? `<div style="font-size:12px;color:#475569">(A unit of ${e(s.legalName)})</div>` : ""}</div></div>
       <div class="muted">Supplier: ${e(lcLegal(s).supplier)}<br>${e(s.address || LC_ADDR).replace(/\n/g, "<br>")}<br>${[s.gstin ? "GSTIN: " + e(s.gstin) : "", s.pan ? "PAN: " + e(s.pan) : "", e([s.phone, s.email].filter(Boolean).join(" · "))].filter(Boolean).join(" &nbsp;·&nbsp; ")}</div></div>
-    <div style="text-align:right;white-space:nowrap;flex-shrink:0"><div style="font-weight:800;color:#1e3a5f">LICENSE LETTER</div><div class="muted">Date: ${e(today)}<br>Ref: ${e(l.key.slice(-6))}</div></div>
+    <div style="text-align:right;white-space:nowrap;flex-shrink:0"><div style="font-weight:800;color:#1e3a5f">LICENSE LETTER</div><div class="muted">Date: ${e(today)}<br>Ref: ${e(v.ref || l.key.slice(-6))}</div></div>
   </div>
   <div class="bar"></div>
   <h1>Welcome to AtithiBook</h1>
   <div>Dear ${e(name)},</div>
-  <div style="margin-top:6px">Thank you for choosing <b>AtithiBook — Hotel Management Software</b> for <b>${e(l.hotel || "your hotel")}</b>. Your license has been created. Please find the details below.</div>
+  <div style="margin-top:6px">${v.intro ? e(v.intro).replace(/\n/g, "<br>") : `Thank you for choosing <b>AtithiBook — Hotel Management Software</b> for <b>${e(l.hotel || "your hotel")}</b>. Your license has been created. Please find the details below.`}</div>
   <h3>License details</h3>
-  <table>${row("Client name", e(l.owner || "—"))}${row("Hotel", e(l.hotel || "—"))}${row("License Key", e(l.key), true)}${row("Plan", e(LC_PLAN[l.plan] || l.plan))}${l.plan === "TRIAL" && l.expiry ? row("Trial valid till", e(blFmtDate(l.expiry))) : ""}${payRows}${row("Status", status)}</table>
+  <table>${row("Client name", e(l.owner || "—"))}${row("Hotel", e(l.hotel || "—"))}${v.addr ? row("Address", e(v.addr).replace(/\n/g, "<br>")) : ""}${v.gstin ? row("Client GSTIN", e(v.gstin)) : ""}${v.phone ? row("Phone", e(v.phone)) : ""}${row("License Key", e(l.key), true)}${row("Plan", e(lcPlan(l)))}${v.from ? row("Valid from", e(blFmtDate(v.from))) : ""}${v.till ? row(l.plan === "TRIAL" ? "Trial valid till" : "Valid till", e(blFmtDate(v.till))) : l.plan === "TRIAL" && l.expiry ? row("Trial valid till", e(blFmtDate(l.expiry))) : ""}${payRows}${row("Status", status)}</table>${v.note ? `<div class="box" style="white-space:pre-line"><b>Note:</b> ${e(v.note)}</div>` : ""}
   ${upi ? `<div class="box pay"><div class="flex">${upiQr ? `<img src="${upiQr}" style="width:78px;height:78px;image-rendering:pixelated" alt="UPI QR"/>` : ""}<div>
     <div style="font-weight:800;color:#92400e;font-size:13.5px">Please pay ${e(payLabel(l))} to activate your key</div>
     <div>Scan the QR with any UPI app (GPay, PhonePe, Paytm…)${s.upiId ? " or pay to UPI ID <b>" + e(s.upiId) + "</b>" : ""}.</div>
@@ -3307,7 +3327,7 @@ function lcLetterHTML(l) {
     <div style="font-family:Consolas,monospace;font-size:11.5px;word-break:break-all;color:#1d4ed8">${e(lcActLink(l))}</div></div></div></div>
   <h3>Getting started</h3>
   <ol><li>Open the link above. Your license key is filled in automatically.</li><li>Enter your registered phone number${l.phone ? " (ending " + e(String(l.phone).split(",")[0].replace(/\D/g, "").slice(-4)) + ")" : ""} and tap <b>Activate &amp; Start</b>.</li><li>Log in with Username <b>admin</b> and Password <b>admin123</b>, then set your own password. Need help? Call / WhatsApp ${e(s.phone || "8447992260, 9315660112")}.</li></ol>
-  <div class="terms"><h3>Key terms</h3><ol>${lcKeyTerms().map(t => "<li>" + e(t) + "</li>").join("")}</ol>
+  <div class="terms"><h3>Key terms</h3><ol>${(v.terms ? v.terms.split("\n").map(t => t.trim()).filter(Boolean) : lcKeyTerms()).map(t => "<li>" + e(t) + "</li>").join("")}</ol>
   <div>Full Terms of Service: ${e(ACT_BASE)}/terms.html</div></div>
   <div class="sign"><div class="muted">Please keep this letter safe. Do not share your license key with anyone outside your hotel.</div>
     <div style="text-align:center;min-width:250px;flex-shrink:0"><div style="font-weight:700;font-size:11.5px">For ${e(lcLegal(s).supplier)}</div><div style="border-top:1px solid #94a3b8;margin-top:20px;padding-top:4px;font-size:11px;color:#475569">${s.signatory ? e(s.signatory) + " — " : ""}Authorised Signatory</div></div></div>
@@ -3315,18 +3335,19 @@ function lcLetterHTML(l) {
 </div>`;
 }
 function lcProformaInv(l) {
+  l = lcView(l);
   const s0 = lcSeller();
   const s = { ...s0, address: s0.address || LC_ADDR, ...(l.payGst === "none" ? { gstRate: 0 } : {}) };
   const today = blToday();
   const ph = String(l.phone || "").split(",")[0].trim();
-  const draft = { client: { name: l.hotel || l.owner || "", contact: l.owner || "", phone: ph, email: l.email || "", address: "", stateCode: "", gstin: "" },
-    items: [{ desc: "AtithiBook — " + (LC_PLAN[l.plan] || l.plan) + " subscription", period: "", sac: "997331", qty: 1, rate: typeof l.payPrice === "number" && l.payPrice > 0 ? l.payPrice : licPayAmount(l) }],
+  const draft = { client: { name: l.hotel || l.owner || "", contact: l.owner || "", phone: ph, email: l.email || "", address: l.clientAddr || "", stateCode: "", gstin: l.clientGstin || "" },
+    items: [{ desc: "AtithiBook — " + lcPlan(l) + " subscription", period: "", sac: "997331", qty: 1, rate: typeof l.payPrice === "number" && l.payPrice > 0 ? l.payPrice : licPayAmount(l) }],
     discount: l.payDiscount > 0 ? l.payDiscount : 0, inclusive: l.payGst !== "extra" };
   const t = blCompute(draft, s);
   const num = (s.prefix || "VAS") + "/PI/" + blInvNumber("", blFY(today), "").replace(/^\/|\/$/g, "") + "/" + l.key.slice(-5);
   return { id: num.replace(/\//g, "-"), number: num, fy: "", seq: 0, createdAt: Date.now(), updatedAt: Date.now(), date: today, dueDate: blAddDays(today, s.termsDays || 7), status: "unpaid", seller: s, client: draft.client, plan: l.plan, inclusive: draft.inclusive, totals: { ...t, items: t.items }, notes: "Your AtithiBook license key will be activated as soon as this payment is received.", payment: null, cancelled: null };
 }
-async function lcPdf(html, sel, title) {
+async function lcPdf(html, sel, title, fit) {
   await Promise.all([blLoadScript("/html2canvas.min.js"), blLoadScript("/jspdf.umd.min.js")]);
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;background:#fff";
@@ -3339,7 +3360,7 @@ async function lcPdf(html, sel, title) {
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ unit: "pt", format: "a4" });
     const pw = 595.28, ph = 841.89, ih = canvas.height * pw / canvas.width;
-    if (ih <= ph * 1.06) { const w = ih > ph ? pw * ph / ih : pw; pdf.addImage(img, "JPEG", (pw - w) / 2, 0, w, Math.min(ih, ph)); } // fits one page
+    if (ih <= ph * (fit || 1.06)) { const w = ih > ph ? pw * ph / ih : pw; pdf.addImage(img, "JPEG", (pw - w) / 2, 0, w, Math.min(ih, ph)); } // fits one page
     else { let y = 0, first = true; while (y < ih - 1) { if (!first) pdf.addPage(); first = false; pdf.addImage(img, "JPEG", 0, -y, pw, ih); y += ph; } }
     pdf.setProperties({ title, author: lcSeller().businessName || "Vrindam Hospitality" });
     return pdf.output("blob");
@@ -3347,8 +3368,9 @@ async function lcPdf(html, sel, title) {
 }
 const lcSafe = t => String(t || "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30) || "Hotel";
 async function lcFiles(l, withProforma) {
+  l = lcView(l);
   const files = [];
-  const letter = await lcPdf(lcLetterHTML(l), ".lcl", "AtithiBook License Letter — " + (l.hotel || l.key));
+  const letter = await lcPdf(lcLetterHTML(l), ".lcl", "AtithiBook License Letter — " + (l.hotel || l.key), l.letter ? 1.15 : 0);
   files.push(new File([letter], "AtithiBook_License_" + lcSafe(l.hotel) + ".pdf", { type: "application/pdf" }));
   if (withProforma && licPayAmount(l) > 0) {
     const inv = lcProformaInv(l);
@@ -3358,10 +3380,11 @@ async function lcFiles(l, withProforma) {
   return files;
 }
 function buildEmailBody(l) {
+  l = lcView(l);
   const amount = licPayAmount(l), s = lcSeller();
   const out = ["Dear " + ((l.owner || "").trim() || "Sir / Madam") + ",", "",
     "Thank you for choosing AtithiBook — Hotel Management Software for " + (l.hotel || "your hotel") + ". Your license has been created.", "",
-    "Client name: " + (l.owner || "—"), "Hotel: " + (l.hotel || "—"), "License Key: " + l.key, "Plan: " + (LC_PLAN[l.plan] || l.plan)];
+    "Client name: " + (l.owner || "—"), "Hotel: " + (l.hotel || "—"), "License Key: " + l.key, "Plan: " + lcPlan(l)];
   if (amount > 0) { if (l.payDiscount > 0) out.push("Price: " + lcMoney(l.payPrice), "Discount: " + lcMoney(l.payDiscount) + (l.payDiscLabel ? " (" + l.payDiscLabel + " off)" : "")); out.push((l.payDiscount > 0 ? "Amount to pay: " : "Amount: ") + payLabel(l)); }
   if (l.pending) {
     out.push("", "Your license key is not activated yet. Please complete the payment" + (amount > 0 ? " of " + payLabel(l) : "") + " to activate your key. As soon as we receive the payment, we will activate your key and the app will start working.");
@@ -3375,16 +3398,75 @@ function buildEmailBody(l) {
 // ── Share window ──
 let lcShareIdx = -1;
 function openShareModal(i) {
-  const l = licenses[i]; if (!l) return;
+  const l = lcView(licenses[i]); if (!l) return;
   lcShareIdx = i;
   const amount = licPayAmount(l);
   document.getElementById("lcShareTitle").textContent = "📤 Share — " + (l.hotel || l.key);
-  document.getElementById("lcShareInfo").innerHTML = "👤 " + blEsc(l.owner || "—") + " · 📱 " + blEsc(l.phone || "—") + " · 📧 " + blEsc(l.email || "no email") + "<br>" + (l.pending ? "⏳ Not activated" + (amount > 0 ? " · asks " + blEsc(payLabel(l)) : "") : "✅ Active");
+  document.getElementById("lcShareInfo").innerHTML = "👤 " + blEsc(l.owner || "—") + " · 📱 " + blEsc(l.phone || "—") + " · 📧 " + blEsc(l.email || "no email") + "<br>" + (l.letter ? "✏️ Letter edited · " : "") + (l.pending ? "⏳ Not activated" + (amount > 0 ? " · asks " + blEsc(payLabel(l)) : "") : "✅ Active");
   document.getElementById("lcWithPI").checked = amount > 0 && !!l.pending;
   document.getElementById("lcPIRow").style.display = amount > 0 ? "flex" : "none";
   document.getElementById("lcPIBtn").style.display = amount > 0 ? "" : "none";
   document.getElementById("lcShareMsg").textContent = "";
   document.getElementById("lcShareModal").classList.add("open");
+}
+// ── Letter editor ──
+const lceEl = k => document.getElementById("lce_" + k);
+function openLetterEdit() {
+  const l = licenses[lcShareIdx]; if (!l) return;
+  const v = l.letter || {}, d = { owner: l.owner || "", hotel: l.hotel || "", date: blToday(), ref: l.key.slice(-6), plan: LC_PLAN[l.plan] || l.plan || "", till: l.plan === "TRIAL" ? l.expiry || "" : "" };
+  LCE.forEach(k => { lceEl(k).value = l.letter && k !== "date" && k !== "ref" ? v[k] || "" : v[k] || d[k] || ""; });
+  if (!lceEl("plan").value) lceEl("plan").value = d.plan;
+  lceEl("intro").value = v.intro || lcIntro(lceEl("hotel").value); lceEl("terms").value = v.terms || lcKeyTerms().join("\n");
+  lceEl("hotel").oninput = () => { if (!lceEl("intro").dataset.own) lceEl("intro").value = lcIntro(lceEl("hotel").value.trim()); };
+  lceEl("intro").dataset.own = v.intro ? "1" : ""; lceEl("intro").oninput = () => { lceEl("intro").dataset.own = "1"; };
+  const x = lcView(l), amt = licPayAmount(x);
+  lceEl("price").value = x.payDiscount > 0 ? x.payPrice : amt; lceEl("disc").value = x.payDiscount > 0 ? x.payDiscount : ""; lceEl("gst").value = x.payGst === "none" ? "none" : "incl";
+  document.getElementById("lcePay").style.display = l.plan === "TRIAL" ? "none" : ""; lcePay();
+  document.getElementById("lceFixed").textContent = "License key " + l.key + " aur status (" + (l.pending ? "Activation pending" : "Active") + ") asli license se aate hain, yahan nahi badalte.";
+  document.getElementById("lceReset").style.display = l.letter ? "" : "none";
+  document.getElementById("lcePrev").style.display = "none"; lceNote("");
+  document.getElementById("lcEditModal").classList.add("open");
+}
+function closeLetterEdit() { document.getElementById("lcEditModal").classList.remove("open"); }
+function lceNote(t, ok) { const el = document.getElementById("lceMsg"); el.style.color = ok === false ? "#f87171" : "#4ade80"; el.textContent = t; }
+function lcePay() {
+  const p = Number(lceEl("price").value) || 0, d = Number(lceEl("disc").value) || 0, el = document.getElementById("lcePayLine");
+  el.style.color = d > p ? "#f87171" : "#4ade80"; el.textContent = d > p ? "⚠️ Discount price se zyada hai" : "Letter me amount: " + lcMoney(Math.round(p - d)) + (lceEl("gst").value === "none" ? " (GST not applicable)" : " (including GST)");
+}
+// → the letter object, or null after showing what is wrong
+function lceRead() {
+  const l = licenses[lcShareIdx], v = {}, max = { owner: 60, hotel: 80, addr: 200, gstin: 15, phone: 60, date: 10, ref: 30, plan: 60, from: 10, till: 10, intro: 600, note: 400, terms: 4000 };
+  LCE.forEach(k => { v[k] = String(lceEl(k).value || "").replace(/\r/g, "").trim().slice(0, max[k]); });
+  v.gstin = v.gstin.toUpperCase().replace(/\s/g, "");
+  const bad = !v.owner ? "Client ka naam bharo" : !v.hotel ? "Hotel ka naam bharo" : !v.date ? "Letter ki date bharo" : v.gstin && !/^\d{2}[A-Z0-9]{13}$/.test(v.gstin) ? "GSTIN 15 character ka hona chahiye" : v.from && v.till && v.till < v.from ? "Valid till, valid from se pehle hai" : "";
+  if (bad) { lceNote("❌ " + bad, false); return null; }
+  if (v.date === blToday()) v.date = ""; // "today" stays today when it is sent later
+  if (v.intro === lcIntro(v.hotel)) v.intro = "";
+  if (v.terms === lcKeyTerms().join("\n")) v.terms = "";
+  if (v.ref === l.key.slice(-6)) v.ref = "";
+  if (v.plan === (LC_PLAN[l.plan] || l.plan)) v.plan = "";
+  if (l.plan === "TRIAL") Object.assign(v, { price: null, disc: 0, gst: "incl" });
+  else {
+    const p = Math.round((Number(lceEl("price").value) || 0) * 100) / 100, d = Math.round((Number(lceEl("disc").value) || 0) * 100) / 100;
+    if (p < 0 || d < 0 || d > p) { lceNote("❌ Price / discount theek karo", false); return null; }
+    Object.assign(v, { price: p, disc: d, gst: lceEl("gst").value === "none" ? "none" : "incl" });
+  }
+  return v;
+}
+function lcePreview() {
+  const v = lceRead(); if (!v) return;
+  const box = document.getElementById("lcePrev"), f = document.getElementById("lceFrame"); box.style.display = "";
+  f.onload = () => { const el = f.contentDocument.querySelector(".lcl"); if (!el) return; const h = el.offsetHeight, z = box.clientWidth / 794; f.style.height = h + "px"; f.style.transform = "scale(" + z + ")"; box.style.height = Math.ceil(h * z) + "px";
+    if (h > 1123 * 1.15) lceNote("⚠️ Letter ek page se lamba ho gaya, PDF 2 page ka banega. Terms ya note chhota karo.", false); else lceNote("✅ Aisa letter niklega"); };
+  f.srcdoc = "<body style='margin:0'>" + lcLetterHTML({ ...licenses[lcShareIdx], letter: v }) + "</body>";
+}
+function lceSave() {
+  const l = licenses[lcShareIdx], v = lceRead(); if (!l || !v) return;
+  l.letter = v; saveLicenses(l.key, ["letter"]); closeLetterEdit(); openShareModal(lcShareIdx); lcNote("✅ Letter save ho gaya. Ab PDF / WhatsApp / Email me yahi detail jayegi.");
+}
+function lceReset() {
+  const l = licenses[lcShareIdx]; if (!l || !confirm("Letter ki apni details hata kar asli license wali details lagayein?")) return;
+  l.letter = null; saveLicenses(l.key, ["letter"]); closeLetterEdit(); openShareModal(lcShareIdx); lcNote("↩️ Letter wapas asli license ki details par aa gaya.");
 }
 function closeShareModal() { document.getElementById("lcShareModal").classList.remove("open"); }
 function lcNote(t, ok) { const el = document.getElementById("lcShareMsg"); el.style.color = ok === false ? "#f87171" : "#4ade80"; el.textContent = t; }
@@ -3396,7 +3478,7 @@ async function lcBusy(fn) {
 }
 const lcCanShareFiles = files => { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files })); } catch (e) { return false; } };
 function lcDownloadPdf(kind) {
-  const l = licenses[lcShareIdx]; if (!l) return;
+  const l = lcView(licenses[lcShareIdx]); if (!l) return;
   return lcBusy(async () => {
     lcNote("⏳ PDF ban raha hai…");
     if (kind === "letter") { const f = (await lcFiles(l, false))[0]; blDownload(f, f.name); }
@@ -3405,7 +3487,7 @@ function lcDownloadPdf(kind) {
   });
 }
 function lcShareWhatsApp() {
-  const l = licenses[lcShareIdx]; if (!l) return;
+  const l = lcView(licenses[lcShareIdx]); if (!l) return;
   return lcBusy(async () => {
     lcNote("⏳ PDF ban raha hai…");
     const files = await lcFiles(l, document.getElementById("lcWithPI").checked);
@@ -3422,7 +3504,7 @@ function lcShareWhatsApp() {
   });
 }
 function lcShareEmail() {
-  const l = licenses[lcShareIdx]; if (!l) return;
+  const l = lcView(licenses[lcShareIdx]); if (!l) return;
   return lcBusy(async () => {
     lcNote("⏳ PDF ban raha hai…");
     const files = await lcFiles(l, document.getElementById("lcWithPI").checked);
@@ -3439,7 +3521,7 @@ function lcShareEmail() {
   });
 }
 function lcCopyMsg() {
-  const l = licenses[lcShareIdx]; if (!l) return;
+  const l = lcView(licenses[lcShareIdx]); if (!l) return;
   const t = buildShareMsg(l);
   navigator.clipboard?.writeText(t).then(() => lcNote("📋 Message copy ho gaya")).catch(() => prompt("Copy:", t));
 }
@@ -3630,6 +3712,7 @@ async function refreshKeyStatus(){
     </div>
     <div id="lcShareInfo" style="font-size:12px;color:#94a3b8;margin-bottom:12px;line-height:1.6"></div>
     <label id="lcPIRow" style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:#cbd5e1;margin-bottom:10px;cursor:pointer"><input type="checkbox" id="lcWithPI" style="width:auto;margin:0"/> Proforma Invoice bhi attach karo</label>
+    <button class="btn" data-t="lc-edit" onclick="openLetterEdit()" style="width:100%;background:#d97706;color:#fff;margin-bottom:8px">✏️ Letter ki details edit karo</button>
     <button class="btn" data-busy data-t="lc-wa" onclick="lcShareWhatsApp()" style="width:100%;background:#25d366;color:#fff;margin-bottom:8px">💬 WhatsApp — message + PDF</button>
     <button class="btn" data-busy data-t="lc-email" onclick="lcShareEmail()" style="width:100%;background:#1d4ed8;color:#fff;margin-bottom:8px">📧 Email — formal email + PDF</button>
     <div style="display:flex;gap:8px;margin-bottom:8px">
@@ -3639,6 +3722,24 @@ async function refreshKeyStatus(){
     <button class="btn" onclick="lcCopyMsg()" style="width:100%;background:#0b1220;color:#94a3b8;border:1px solid #263248">📋 Copy WhatsApp message</button>
     <div id="lcShareMsg" data-t="lc-msg" style="font-size:12px;margin-top:10px;line-height:1.5"></div>
     <div style="font-size:11px;color:#64748b;margin-top:8px">💡 Phone pe WhatsApp / Gmail me PDF seedha attach hota hai. Computer pe PDF download hota hai aur message khulta hai — wahan 📎 se attach karna padta hai.</div>
+  </div>
+</div>
+<style>#lcEditModal input[type=date]{min-width:0;max-width:100%;padding-left:10px;padding-right:6px;color-scheme:dark}</style>
+<div class="modal-overlay" id="lcEditModal">
+  <div class="modal-box" style="max-width:640px">
+    <div class="modal-head"><div class="modal-title">✏️ License Letter edit</div><button class="modal-close" onclick="closeLetterEdit()">×</button></div>
+    <div style="font-size:12px;color:#94a3b8;margin-bottom:12px;line-height:1.5">Jo yahan likhoge wahi letter me niklega. Khaali optional line letter me nahi aayegi. Naam, hotel, plan aur amount WhatsApp / email message aur proforma me bhi yahi jayenge. <span id="lceFixed"></span></div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end"><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_owner">Client name</label><input id="lce_owner" type="text" /></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_hotel">Hotel name</label><input id="lce_hotel" type="text" /></div></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_addr">Hotel address (optional)</label><textarea id="lce_addr" rows="2" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #263248;background:#0b1220;color:#e2e8f0;font:inherit;font-size:13px;line-height:1.45;resize:vertical"></textarea></div><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end"><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_gstin">Client GSTIN (optional)</label><input id="lce_gstin" type="text" maxlength="15"/></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_phone">Phone (optional)</label><input id="lce_phone" type="text" /></div></div><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end"><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_date">Letter date</label><input id="lce_date" type="date" /></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_ref">Ref no.</label><input id="lce_ref" type="text" /></div></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_plan">Plan (letter me jaisa likhna hai)</label><input id="lce_plan" type="text" /></div><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end"><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_from">Valid from (optional)</label><input id="lce_from" type="date" /></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_till">Valid till (optional)</label><input id="lce_till" type="date" /></div></div>
+    <div id="lcePay"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px"><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_price">Price ₹</label><input id="lce_price" type="number" min="0" oninput="lcePay()"/></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_disc">Discount ₹</label><input id="lce_disc" type="number" min="0" oninput="lcePay()"/></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_gst">GST</label><select id="lce_gst" onchange="lcePay()"><option value="incl">Including GST</option><option value="none">GST not applicable</option></select></div></div>
+    <div id="lcePayLine" style="font-size:12px;font-weight:700;margin:-2px 0 12px"></div></div>
+    <div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_intro">Letter ka message</label><textarea id="lce_intro" rows="3" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #263248;background:#0b1220;color:#e2e8f0;font:inherit;font-size:13px;line-height:1.45;resize:vertical"></textarea></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_note">Special note (optional)</label><textarea id="lce_note" rows="2" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #263248;background:#0b1220;color:#e2e8f0;font:inherit;font-size:13px;line-height:1.45;resize:vertical"></textarea></div><div class="field-group" style="margin-bottom:10px"><label class="field-label" for="lce_terms">Key terms (har line ek point)</label><textarea id="lce_terms" rows="7" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #263248;background:#0b1220;color:#e2e8f0;font:inherit;font-size:13px;line-height:1.45;resize:vertical"></textarea></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" data-t="lce-preview" onclick="lcePreview()" style="flex:1;background:#1e293b;color:#e2e8f0">👁 Preview</button>
+      <button class="btn btn-primary" data-t="lce-save" onclick="lceSave()" style="flex:1.4;margin:0">💾 Save letter</button>
+    </div>
+    <button class="btn" id="lceReset" data-t="lce-reset" onclick="lceReset()" style="width:100%;background:#0b1220;color:#94a3b8;border:1px solid #263248;margin-top:8px">↩️ Asli license ki details wapas lao</button>
+    <div id="lceMsg" role="status" style="font-size:12.5px;margin-top:10px;line-height:1.5"></div>
+    <div id="lcePrev" style="display:none;margin-top:10px;overflow:hidden;border-radius:8px;background:#fff"><iframe id="lceFrame" title="Letter preview" style="width:794px;height:1123px;border:0;transform-origin:0 0;display:block"></iframe></div>
   </div>
 </div>
 <div class="modal-overlay" id="editHotelModal">

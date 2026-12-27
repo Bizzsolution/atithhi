@@ -1037,6 +1037,12 @@ function planStayChange(b, newCheckOut, newRate, scope) {
   return { checkOut: newCheckOut, roomTotal, rateSegments: merged.length > 1 ? merged : null };
 }
 
+// v5.50.2 third pricing style "none": no GST at all (hotel not registered, or
+// composition). Settled bills keep the style they were made with.
+const noGstNow = () => !!CURRENT_PROFILE && CURRENT_PROFILE.gstMode === "none";
+const noGstBill = b => b && b.status === "checkedout" && b.gstBreakdown ? b.gstBreakdown.gstMode === "none" : noGstNow();
+const gstWord = (t, b) => (b ? noGstBill(b) : noGstNow()) ? "" : t;
+const NO_GST_RULE = r => ({ ...r, rate: 0 });
 function calcBillGST(booking, roomObj, allRooms, gstMode) {
   // A COMPLETED (checked-out) booking's bill is a finalized financial
   // record — it must never change just because the hotel later flips its
@@ -1082,6 +1088,7 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
     };
   }
   gstMode = gstMode || CURRENT_PROFILE.gstMode || "exclusive";
+  const noGst = gstMode === "none", ruleOf = (...a) => { const r = resolveGSTRule(...a); return noGst ? NO_GST_RULE(r) : r; };
   const roomAmtRaw = booking.roomTotal || 0;
   // Use the ACTUAL per-night rate charged for THIS booking (which may have
   // been negotiated/discounted at check-in, overriding the room's usual
@@ -1095,12 +1102,12 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
   const hotelState = deriveStateFromGSTIN(CURRENT_PROFILE && CURRENT_PROFILE.hotelGstin);
   const ruleCtx = { nightlyRate, specifiedPremises: specified };
 
-  const roomRule = resolveGSTRule("accommodation", ruleCtx, supplyDate, overrides);
-  const foodRule = resolveGSTRule("restaurant", ruleCtx, supplyDate, overrides);
-  const laundryRule = resolveGSTRule("laundry", ruleCtx, supplyDate, overrides);
-  const transportRule = resolveGSTRule("transport", ruleCtx, supplyDate, overrides);
-  const extraBedRule = resolveGSTRule("extra_bed", ruleCtx, supplyDate, overrides);
-  const otherRule = resolveGSTRule("other_services", ruleCtx, supplyDate, overrides);
+  const roomRule = ruleOf("accommodation", ruleCtx, supplyDate, overrides);
+  const foodRule = ruleOf("restaurant", ruleCtx, supplyDate, overrides);
+  const laundryRule = ruleOf("laundry", ruleCtx, supplyDate, overrides);
+  const transportRule = ruleOf("transport", ruleCtx, supplyDate, overrides);
+  const extraBedRule = ruleOf("extra_bed", ruleCtx, supplyDate, overrides);
+  const otherRule = ruleOf("other_services", ruleCtx, supplyDate, overrides);
 
   let foodAmtRaw = 0, laundryAmtRaw = 0, transportAmtRaw = 0, extraBedAmtRaw = 0, otherAmtRaw = 0;
   (booking.charges || []).forEach(c => {
@@ -1140,7 +1147,7 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
     roomSegs = segList.map(x => {
       const nn = nts(x.from, x.to);
       const amt = Math.round(x.rate * nn);
-      const rule = resolveGSTRule("accommodation", { nightlyRate: x.rate, specifiedPremises: specified }, x.from || supplyDate, overrides);
+      const rule = ruleOf("accommodation", { nightlyRate: x.rate, specifiedPremises: specified }, x.from || supplyDate, overrides);
       const sp = split(amt, rule.rate);
       return { from: x.from, to: x.to, nights: nn, rate: x.rate, amount: amt, taxable: sp.base, gst: sp.gst, gstRate: rule.rate, sac: rule.sac, ruleId: rule.id };
     });
@@ -1201,8 +1208,8 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
     // an explicit field, not omitted, so an invoice's tax table always has
     // a place to show IGST if a future line item genuinely needs it.
     totalIGST: 0,
-    placeOfSupply: hotelState ? hotelState.name : null,
-    placeOfSupplyCode: hotelState ? hotelState.code : null,
+    placeOfSupply: hotelState && !noGst ? hotelState.name : null,
+    placeOfSupplyCode: hotelState && !noGst ? hotelState.code : null,
     grandTotal,
     specifiedPremises: specified
   };
@@ -1245,6 +1252,9 @@ function buildTaxedLineItems(booking, roomObj, allRooms) {
         sac: AdminCfg.inv("roomSac") || x.sac || G.roomSAC, rate: x.gstRate, taxable: x.taxable, cgst: cs.cgst, sgst: cs.sgst, total: x.taxable + x.gst
       });
     });
+  } else if (booking.nc && booking.nc.room) {
+    lines.push({ date: booking.checkIn || "", desc: "Room " + (booking.roomId || "") + (roomObj?.type ? " — " + roomObj.type : "") + " (" + nts(booking.checkIn, booking.checkOut) + "N) — Complimentary",
+      sac: AdminCfg.inv("roomSac") || G.roomSAC, rate: 0, taxable: 0, cgst: 0, sgst: 0, total: 0 });
   } else if (roomLineTotal > 0) {
     const s = split(roomLineTotal, G.roomGSTRate);
     const cs = splitCgstSgst(s.gst);
@@ -1264,6 +1274,7 @@ function buildTaxedLineItems(booking, roomObj, allRooms) {
   }
   (booking.charges || []).forEach(c => {
     const lineTotal = (c.price || 0) * (c.qty || 0);
+    if (c.nc) { lines.push({ date: c.date || booking.checkIn || "", desc: c.name + (c.qty > 1 ? " x" + c.qty : "") + " — Complimentary", sac: "", rate: 0, taxable: 0, cgst: 0, sgst: 0, total: 0 }); return; }
     if (lineTotal <= 0) return;
     const cat = chargeCat(c);
     let rate, sac;
@@ -1288,6 +1299,66 @@ function buildTaxedLineItems(booking, roomObj, allRooms) {
   return { lines, G };
 }
 
+// ── COMPANY GST BILL (add-on "corporate_gst") + COMPLIMENTARY / NC BILL
+//    (add-on "nc_bill"), v5.50.0 ──────────────────────────────────────
+// b.co = { name, addr, gstin } on a booking or restaurant bill.
+// b.nc = { all, room, reason, note, appr, by, at, value… } once it is settled
+// as complimentary: free lines are stored at price 0 (so sales, GST and cash
+// are 0 everywhere) and only b.nc remembers what they were worth.
+// A bill that is free in full gets its own NC/… number, never an invoice number.
+const NC_REASONS = ["VIP / business guest", "Complaint / service recovery", "Staff", "Owner / family", "House use", "Promotion / other"];
+const isNcBill = b => !!(b && b.nc && b.nc.all);
+const canMakeNc = (user, permissions) => !!user && hasFeature("nc_bill") && (user.role === "Owner" || permsFor(permissions, user.role).includes("ncbill"));
+const RIGHT_ONLY = ["editbill", "ncbill"]; // rights, not screens
+// 15-character GSTIN: known state code + official check digit. (UN / embassy
+// UINs have another shape and no check digit.)
+function gstinError(v) {
+  const g = String(v || "").trim().toUpperCase();
+  if (g.length !== 15) return "GSTIN must have 15 characters (now " + g.length + ")";
+  if (/^\d{4}[A-Z]{3}\d{5}[A-Z0-9]{3}$/.test(g)) return "";
+  if (!/^\d{2}[A-Z0-9]{13}$/.test(g)) return "GSTIN is not in the right format";
+  if (!GST_STATE_CODES[g.slice(0, 2)]) return "GSTIN starts with a state code that does not exist (" + g.slice(0, 2) + ")";
+  const A = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"; let t = 0;
+  for (let i = 0; i < 14; i++) { const p = A.indexOf(g[i]) * (i % 2 ? 2 : 1); t += Math.floor(p / 36) + p % 36; }
+  return A[(36 - t % 36) % 36] === g[14] ? "" : "This GSTIN has a typing mistake — please check it again";
+}
+const cleanCo = c => ({ name: String(c.name || "").trim().slice(0, 100), addr: String(c.addr || "").replace(/\s+/g, " ").trim().slice(0, 200), gstin: String(c.gstin || "").trim().toUpperCase().slice(0, 15) });
+const coError = c => { c = cleanCo(c || {}); return gstinError(c.gstin) || (!c.name ? "Enter the company name" : !c.addr ? "Enter the company address (needed on a GST invoice)" : ""); };
+const CompanyStore = {
+  list: () => BO.list("companies"),
+  async remember(c) { c = cleanCo(c); return BO.tx("companies", l => [{ ...c, at: Date.now() }].concat(l.filter(x => x.gstin !== c.gstin)).slice(0, 500)); }
+};
+// lines for the printed bill: { t, b(old), h(eading) }
+function billPartyLines(b) {
+  const L = [];
+  if (b && b.co && b.co.gstin) { L.push({ t: "Bill To (Company):", h: 1 }); L.push({ t: b.co.name || "", b: 1 }); if (b.co.addr) L.push({ t: b.co.addr }); L.push({ t: "GSTIN: " + b.co.gstin, b: 1 }); }
+  if (b && b.nc) { L.push({ t: "Complimentary: " + (b.nc.reason || ""), h: 1 }); if (b.nc.appr) L.push({ t: "Approved by: " + b.nc.appr }); }
+  return L;
+}
+const billPartyHTML = (b, st) => { const L = billPartyLines(b); return L.length ? "<div class=party style=\"" + st + "\">" + L.map(x => "<div" + (x.b || x.h ? " style='font-weight:700" + (x.h ? ";text-decoration:underline" : "") + "'" : "") + ">" + escHtml(x.t) + "</div>").join("") + "</div>" : ""; };
+// The booking as it will be settled. spec = { off: { key: true } (what stays
+// chargeable), reason, note, appr, by }. Keys: "<bid>|room", "<bid>|<n>".
+const ncKeys = b => (Number(b.roomTotal) > 0 ? [{ k: b.id + "|room", label: "Room " + b.roomId + " rent", v: Number(b.roomTotal) || 0 }] : []).concat((b.charges || []).map((c, i) => ({ k: b.id + "|" + (c.id || i), label: c.name + " × " + c.qty, v: (Number(c.price) || 0) * (Number(c.qty) || 0) })).filter(x => x.v > 0));
+function ncApply(b, spec) {
+  if (!spec) return b;
+  const off = spec.off || {}, free = k => !off[k];
+  const room = Number(b.roomTotal) > 0 && free(b.id + "|room");
+  let food = 0, other = 0;
+  const charges = (b.charges || []).map((c, i) => { const v = (Number(c.price) || 0) * (Number(c.qty) || 0); if (!(v > 0) || !free(b.id + "|" + (c.id || i))) return c; const k = chargeCat(c); if (k === "🍛 Food" || k === "☕ Beverages") food += v; else other += v; return { ...c, price: 0, ncPrice: c.price, nc: 1 }; });
+  const roomValue = room ? Number(b.roomTotal) : 0, value = roomValue + food + other;
+  if (!(value > 0)) return b;
+  const all = (room || !(Number(b.roomTotal) > 0)) && !charges.some(c => (Number(c.price) || 0) * (Number(c.qty) || 0) > 0);
+  return { ...b, roomTotal: room ? 0 : b.roomTotal, ...(room ? { rateSegments: null } : {}), charges,
+    nc: { all, room, reason: spec.reason, note: spec.note || "", appr: spec.appr || "", by: spec.by || "", at: new Date().toISOString(), roomValue, foodValue: food, otherValue: other, value } };
+}
+// GST of one room bill, split by rate (for the B2B list): [{ rate, taxable, gst }]
+function gstRateRows(G) {
+  const m = {}, add = (rate, t, g) => { t = Number(t) || 0; g = Number(g) || 0; if (!t && !g) return; const k = Math.round((Number(rate) || 0) * 10000) / 100; m[k] = m[k] || { rate: k, taxable: 0, gst: 0 }; m[k].taxable += t; m[k].gst += g; };
+  if (Array.isArray(G.roomSegs) && G.roomSegs.length > 1) G.roomSegs.forEach(x => add(x.gstRate, x.taxable, x.gst)); else add(G.roomGSTRate, G.roomAmt, G.roomGST);
+  add(G.foodGSTRate, G.foodAmt, G.foodGST); add(G.laundryGSTRate, G.laundryAmt, G.laundryGST); add(G.transportGSTRate, G.transportAmt, G.transportGST); add(G.extraBedGSTRate, G.extraBedAmt, G.extraBedGST); add(G.otherGSTRate, G.otherMiscAmt, G.otherMiscGST);
+  return Object.keys(m).map(Number).sort((a, b) => a - b).map(k => m[k]);
+}
+
 // ── COMBINED GROUP BILL ───────────────────────────────────────────
 // A group booking checked out with "one combined bill" leaves one frozen
 // record per room, all with the same invoiceNo and groupBill:true. For
@@ -1295,12 +1366,12 @@ function buildTaxedLineItems(booking, roomObj, allRooms) {
 // (and per rate segment), every room's food/services, summed GST/totals,
 // and all advances. Falls back to the single room's bill if the other
 // rooms' records aren't on this device.
-function rackOf(b, roomObj) { return b && b._groupView ? (b._rackTotal || 0) : (roomObj && roomObj.rate || 0); }
+function rackOf(b, roomObj) { return b && b._groupView ? (b._rackTotal || 0) : b && b.nc && b.nc.room ? 0 : (roomObj && roomObj.rate || 0); }
 // v5.48.7: rooms of one group can leave on different dates, so nights differ per
 // room. These keep rate, nights and discount right on the combined bill.
 const chargeOf = (b, n) => b && b._mixed ? b._mixed.charge : (n > 0 ? Math.round((b.roomTotal || 0) / n) : 0);
 const nightsOf = (b, n) => b && b._mixed ? b._mixed.nights : n;
-const rackSumOf = (b, roomObj, n) => b && b._mixed ? b._mixed.rack : (roomObj && roomObj.rate || 0) * n;
+const rackSumOf = (b, roomObj, n) => b && b._mixed ? b._mixed.rack : b && b.nc && b.nc.room && !b._groupView ? 0 : (roomObj && roomObj.rate || 0) * n;
 function groupBillView(b) {
   if (!b || b._groupView || !b.groupBill || !b.groupId || !b.invoiceNo) return b;
   const mem = [];
@@ -1327,7 +1398,7 @@ function groupBillView(b) {
   const grand = sum("grandTotal");
   const advances = [].concat(...mem.map(m => Array.isArray(m.advances) && m.advances.length ? m.advances : (Number(m.advance) > 0 ? [{ amount: Number(m.advance), mode: m.advanceMode || "", date: m.checkIn }] : [])));
   const adv = advances.reduce((t, a) => t + (Number(a.amount) || 0), 0);
-  const nn = mem.map(m => nts(m.checkIn, m.checkOut)), rk = m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return Number(r && r.rate) || 0; };
+  const nn = mem.map(m => nts(m.checkIn, m.checkOut)), rk = m => { if (m.nc && m.nc.room) return 0; const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return Number(r && r.rate) || 0; };
   const mixed = nn.some(x => x !== nn[0]) ? {
     charge: Math.round(mem.reduce((t, m, i) => t + (Number(m.roomTotal) || 0) / nn[i], 0)),
     rack: mem.reduce((t, m, i) => t + rk(m) * nn[i], 0),
@@ -1340,7 +1411,8 @@ function groupBillView(b) {
     roomId: mem.map(m => m.roomId).join(", "),
     roomTotal: sum("roomTotal"), rateSegments: null, _roomLines: roomLines, charges,
     _roomType: [...new Set(mem.map(m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return r ? r.type : ""; }).filter(Boolean))].join(", "),
-    _rackTotal: mem.reduce((t, m) => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return t + (Number(r && r.rate) || 0); }, 0),
+    _rackTotal: mem.reduce((t, m) => t + rk(m), 0),
+    co: (mem.find(m => m.co) || {}).co, nc: (() => { const f = mem.find(m => m.nc); return f && { ...f.nc, all: mem.every(isNcBill) }; })(),
     checkIn: minD("checkIn"), checkOut: maxD("checkOut"),
     adults: String(sum("adults")), children: String(sum("children")),
     grandTotal: grand, subTotal: sum("subTotal"), gstAmt: sum("gstAmt"),
@@ -2892,13 +2964,16 @@ function restBillModel(bill) {
   meta.push({ t: [fmtDate(bill.date), fmtTime(bill.time)].filter(Boolean).join(" ") });
   if (bill.table) meta.push({ t: "Table " + bill.table, b: 1 });
   if (bill.cust || bill.phone) meta.push({ t: [bill.cust, bill.phone].filter(Boolean).join(" ") });
+  if (bill.co) { meta.push({ t: "Bill To: " + bill.co.name, b: 1 }); meta.push({ t: bill.co.addr }); meta.push({ t: "GSTIN: " + bill.co.gstin, b: 1 }); }
+  if (bill.nc) { if (!bill.preview) meta[0] = { t: "NC No: " + (bill.id || "") };
+    return { name: H.name, head, title: "COMPLIMENTARY BILL", meta, items: (bill.items || []).map(i => ({ name: i.name, qty: String(i.qty), rate: rs2(0), amt: rs2(0) })), sums: [], total: rs2(0), paid: "", upi: null, note: "Reason: " + bill.nc.reason, note2: bill.nc.appr ? "Approved by: " + bill.nc.appr : "" }; }
   const sums = [];
   if (n(bill.discount) > 0) { sums.push(["Items total", rs2(bill.gross)]); sums.push(["Discount" + (bill.discLabel ? " (" + bill.discLabel + ")" : ""), "-" + rs2(bill.discount), 1]); }
-  sums.push([bill.inclusive ? "Subtotal (excl. GST)" : "Subtotal", rs2(bill.taxable)]);
-  sums.push(["CGST (" + pct + "%)", rs2(bill.cgst)]); sums.push(["SGST (" + pct + "%)", rs2(bill.sgst)]);
+  if (!bill.noGst) sums.push([bill.inclusive ? "Subtotal (excl. GST)" : "Subtotal", rs2(bill.taxable)]);
+  if (!bill.noGst) sums.push(["CGST (" + pct + "%)", rs2(bill.cgst)]), sums.push(["SGST (" + pct + "%)", rs2(bill.sgst)]);
   const off = Math.round((n(bill.total) - n(bill.taxable) - n(bill.cgst) - n(bill.sgst)) * 100) / 100;
   if (off !== 0) sums.push(["Round off", rs2(off)]);
-  return { name: H.name, head, title: bill.preview ? "BILL (NOT PAID YET)" : "TAX INVOICE", meta, items: (bill.items || []).map(i => ({ name: i.name, qty: String(i.qty), rate: rs2(i.price), amt: rs2(n(i.price) * n(i.qty)) })), sums, total: rs2(bill.total), paid: !bill.preview && bill.payMode ? bill.payMode : "", upi: billUpi(bill),
+  return { name: H.name, head, title: bill.preview ? "BILL" : bill.noGst ? (H.gstin ? "BILL OF SUPPLY" : "INVOICE") : "TAX INVOICE", meta, items: (bill.items || []).map(i => ({ name: i.name, qty: String(i.qty), rate: rs2(i.price), amt: rs2(n(i.price) * n(i.qty)) })), sums, total: rs2(bill.total), paid: "" /* v5.50.1: the bill never says paid / not paid */, upi: billUpi(bill),
     note: bill.inclusive ? "Rates include GST" : "" };
 }
 function billEscPos(bill, widthMm) {
@@ -2930,7 +3005,7 @@ function billEscPos(bill, widthMm) {
     for (let y = 0; y < c; y++) { const row = new Array(wb).fill(0); for (let x = 0; x < c; x++) if (q.isDark(y, x)) for (let j = x * k; j < (x + 1) * k; j++) row[j >> 3] |= 0x80 >> (j & 7); for (let r = 0; r < k; r++) push(...row); }
     push(0x0a); wrap("UPI: " + M.upi.pa); hr();
   }
-  if (M.note) wrap(M.note);
+  if (M.note) wrap(M.note); if (M.note2) wrap(M.note2);
   line("Thank you! Visit again :)"); line("Powered by AtithiBook");
   align(0); push(0x1b, 0x64, 0x04); push(0x1d, 0x56, 0x42, 0x00);
   return new Uint8Array(bytes);
@@ -2944,7 +3019,7 @@ function restBillBody(bill, qrSize) {
     "<div class=hr></div><table><colgroup><col><col style='width:2.6em'><col style='width:5.1em'><col style='width:5.6em'></colgroup><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>" + M.items.map(i => "<tr><td>" + e(i.name) + "</td><td>" + e(i.qty) + "</td><td>" + e(i.rate) + "</td><td>" + e(i.amt) + "</td></tr>").join("") + "</tbody></table><div class=hr2></div>" +
     M.sums.map(x => r(x[0], rs(x[1]))).join("") + r("TOTAL", rs(M.total), "g") + (M.paid ? r("Paid by", M.paid) : "") + "<div class=hr></div>" +
     (q ? "<div class='c b'>Scan &amp; Pay Rs." + e(M.total) + "</div><img class=qr alt='UPI QR' width=" + qrSize + " height=" + qrSize + " src='" + q.createDataURL(6, 0) + "'><div class=c>UPI: " + e(M.upi.pa) + "</div><div class=hr></div>" : "") +
-    (M.note ? "<div class=c>" + e(M.note) + "</div>" : "") + "<div class=c>Thank you! Visit again :)</div><div class='c pw'>Powered by AtithiBook</div></div>";
+    (M.note ? "<div class=c>" + e(M.note) + "</div>" : "") + (M.note2 ? "<div class=c>" + e(M.note2) + "</div>" : "") + "<div class=c>Thank you! Visit again :)</div><div class='c pw'>Powered by AtithiBook</div></div>";
 }
 // v5.49.4: like BillBlitz, no page size is forced — the printer driver decides
 // the paper, and the slip is a fixed-width block that shrinks (text too) when
@@ -2977,7 +3052,7 @@ const printRestSlip = bill => printSlip(w => billEscPos(bill, w), w => billTherm
 function roomSlipRows(b, roomObj) {
   b = groupBillView(b);
   const { lines, G } = buildTaxedLineItems(b, roomObj, CURRENT_ROOMS);
-  const H = invoiceHeader(), out = b.status === "checkedout", adv = bkAdvance(b), grand = G.grandTotal;
+  const H = invoiceHeader(b), out = b.status === "checkedout", adv = bkAdvance(b), grand = G.grandTotal;
   const n = nts(b.checkIn, b.checkOut), pay = b.paymentMode || (out ? "Cash" : "");
   const rows = [{ c: H.name || "", big: 1 }];
   const c = t => t && rows.push({ c: t }), hr = () => rows.push({ hr: 1 }), t = x => x && rows.push({ t: x }), r = (l, v, o) => rows.push({ l, r: v, ...(o || {}) });
@@ -2986,17 +3061,19 @@ function roomSlipRows(b, roomObj) {
   if (out && b.invoiceNo) t("Bill No: " + b.invoiceNo);
   t("Reg No: " + b.id); t("Date: " + fmtDate(b.checkOutActual || todayStr()));
   t("Guest: " + (b.name || "") + (b.mobile ? " " + b.mobile : ""));
+  billPartyLines(b).forEach(x => t(x.t));
   t((b._groupView ? "Rooms: " : "Room: ") + b.roomId + (!b._groupView && roomObj && roomObj.type ? " (" + roomObj.type + ")" : ""));
   t("In: " + fmtDateTime(b.checkIn, b.checkInTime)); t("Out: " + fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)));
   r("Nights: " + nightsOf(b, n), "Guests: " + (Number(b.adults || 1) + Number(b.children || 0)));
   if (G.placeOfSupply && G.placeOfSupplyCode) t("Place of Supply: " + G.placeOfSupplyCode);
   hr(); lines.forEach(l => r(l.desc, l.taxable, { amt: 1 })); hr();
-  r("Subtotal", G.subtotal, { amt: 1 });
-  if (G.totalIGST > 0) r("IGST", G.totalIGST, { amt: 1 });
+  const nog = G.gstMode === "none";
+  if (!nog) r("Subtotal", G.subtotal, { amt: 1 });
+  if (nog) {} else if (G.totalIGST > 0) r("IGST", G.totalIGST, { amt: 1 });
   else { r("CGST", G.totalCGST || 0, { amt: 1 }); r("SGST", G.totalSGST || 0, { amt: 1 }); }
   r("TOTAL", grand, { amt: 1, big: 1 });
   if (adv > 0) { r("Advance received", adv, { amt: 1 }); r(adv > grand ? "Refund due" : out ? "Balance received" : "Balance to pay", Math.abs(grand - adv), { amt: 1, b: 1 }); }
-  if (out && pay) r("Paid by", pay);
+  if (out && pay && !isNcBill(b)) r("Paid by", pay);
   hr(); if (out) { rows.push({ gap: 1 }); t("Guest sign: ____________________"); }
   c("Thank you for staying with " + (H.footerName || H.name || "us") + "!");
   return rows;
@@ -3056,7 +3133,9 @@ function kotNotify(res) {
 function calcRestaurantBill(items, disc) {
   const specified = isSpecifiedPremises(CURRENT_ROOMS);
   const overrides = (CURRENT_PROFILE && CURRENT_PROFILE.gstOverrides) || null;
-  const rule = resolveGSTRule("restaurant", { nightlyRate: 0, specifiedPremises: specified }, localDateStr(), overrides);
+  const noGst = noGstNow();
+  let rule = resolveGSTRule("restaurant", { nightlyRate: 0, specifiedPremises: specified }, localDateStr(), overrides);
+  if (noGst) rule = NO_GST_RULE(rule);
   const inclusive = (CURRENT_PROFILE && CURRENT_PROFILE.gstMode) === "inclusive";
   const gross = (items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
   const dv = disc ? Math.max(0, Number(disc.v) || 0) : 0;
@@ -3066,6 +3145,7 @@ function calcRestaurantBill(items, disc) {
   const gst = inclusive ? Math.round(amtRaw - amtRaw / (1 + rule.rate)) : Math.round(amtRaw * rule.rate);
   const cs = splitCgstSgst(gst);
   const out = { rate: rule.rate, sac: rule.sac, ruleId: rule.id, inclusive, taxable: base, gst, cgst: cs.cgst, sgst: cs.sgst, total: base + gst };
+  if (noGst) out.noGst = true;
   if (discount > 0) { out.gross = gross; out.discount = discount; out.discLabel = disc.type === "pct" ? Math.min(dv, 100) + "%" : ""; }
   return out;
 }
@@ -3878,7 +3958,7 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   const { jsPDF } = window.jspdf;
   const n = nts(b.checkIn, b.checkOut);
   const { lines: taxedLines, G } = buildTaxedLineItems(b, roomObj, CURRENT_ROOMS);
-  const RH = invoiceHeader();
+  const RH = invoiceHeader(b);
   const grand = G.grandTotal, sub = G.subtotal, gst = G.totalGST, igstTotal = G.totalIGST || 0;
   const payMode = b.paymentMode || (b.status === "checkedout" ? "Cash" : "-");
   const advV = bkAdvance(b);
@@ -3890,7 +3970,7 @@ async function buildInvoiceVectorPDF(b, roomObj) {
     gstin: pdfSafe(RH.gstin), title: pdfSafe(RH.title),
     guest: pdfSafe(b.name), mobile: pdfSafe(b.mobile), address: pdfSafe(b.address), id: pdfSafe((b.docType || "Aadhaar Card") + ": " + (idVal || "-")),
     footerNote: pdfSafe(RH.footerNote), checkoutNote: pdfSafe(RH.checkoutNote), jurisdiction: pdfSafe(RH.jurisdiction),
-    signatory: pdfSafe(RH.signatory), thanks: pdfSafe(RH.footerName)
+    signatory: pdfSafe(RH.signatory), thanks: pdfSafe(RH.footerName), party: pdfSafe(billPartyLines(b).map(x => x.t).join(" "))
   };
   const rows = taxedLines.map(l => ({ date: pdfSafe(fmtDate(l.date)), desc: pdfSafe(l.desc), sac: pdfSafe(l.sac), rate: l.rate, cgst: l.cgst, sgst: l.sgst, igst: igstTotal > 0 ? Math.round(l.taxable * l.rate - l.cgst - l.sgst) : 0, total: l.total }));
   const allText = Object.values(T).join(" ") + rows.map(r => r.desc + r.date + r.sac).join(" ");
@@ -3926,6 +4006,7 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   if (T.mobile) { doc.text(T.mobile, M + pad, ly); ly += 11; }
   if (T.address) wrap(T.address, colW - 2 * pad).slice(0, 3).forEach(l => { doc.text(l, M + pad, ly); ly += 11; });
   doc.text(T.id, M + pad, ly); ly += 11;
+  billPartyLines(b).forEach((x, i) => { if (x.h) ly += 4; font(x.b || x.h ? "bold" : "normal", 9, x.b || x.h ? [0, 0, 0] : [60, 60, 60]); wrap(pdfSafe(x.t), colW - 2 * pad).slice(0, 3).forEach(l => { doc.text(l, M + pad, ly); ly += 11; }); });
   const kv = (k, v) => { font("normal", 8.8, [70, 70, 70]); doc.text(k, M + colW + pad, ry); font("bold", 8.8); doc.text(pdfSafe(v), M + W - pad, ry, { align: "right" }); ry += 11.5; };
   if (b.invoiceNo) kv("Bill No", b.invoiceNo);
   kv("Reg No", b.id);
@@ -3949,10 +4030,11 @@ async function buildInvoiceVectorPDF(b, roomObj) {
     ["CGST%", 34, "right"], ["CGST", 50, "right"], ["SGST%", 34, "right"], ["SGST", 50, "right"],
     ["IGST", 46, "right"], ["Total", 62, "right"]
   ];
+  const nog = G.gstMode === "none"; if (nog) for (let k = 3; k < 8; k++) C[k][1] = 0; // no tax columns
   C[1][1] = W - C.reduce((t, c) => t + c[1], 0);
   const xs = []; C.reduce((x, c) => { xs.push(x); return x + c[1]; }, M);
   const cellText = (txt, i, yy, bold, size) => {
-    const [, w, al] = C[i]; font(bold ? "bold" : "normal", size || 8.6);
+    const [, w, al] = C[i]; if (!w) return; font(bold ? "bold" : "normal", size || 8.6);
     const x = al === "right" ? xs[i] + w - 4 : al === "center" ? xs[i] + w / 2 : xs[i] + 4;
     doc.text(String(txt), x, yy, { align: al });
   };
@@ -3994,10 +4076,10 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   if (advV > 0) {
     doc.text("Advance received (earlier): " + money(advV), M + pad, py); py += 12;
     doc.text((advV > grand ? "Refund due to guest: " : "Balance received by " + pdfSafe(payMode) + ": ") + money(Math.abs(grand - advV)), M + pad, py); py += 12;
-  } else { doc.text("Received by " + pdfSafe(payMode) + ": " + money(grand), M + pad, py); py += 12; }
+  } else { doc.text(isNcBill(b) ? "Complimentary - nothing to pay" : "Received by " + pdfSafe(payMode) + ": " + money(grand), M + pad, py); py += 12; }
   let ty = boxTop + 14;
   const tl = (k, v, bold) => { font(bold ? "bold" : "normal", bold ? 11 : 9.5, bold ? NAVY : [0, 0, 0]); doc.text(k, M + lw + pad, ty); doc.text(v, M + W - pad, ty, { align: "right" }); ty += bold ? 16 : 13; };
-  tl("Subtotal", money(sub)); tl("Total GST", money(gst)); tl("Round Off", money(0));
+  tl("Subtotal", money(sub)); if (!nog) tl("Total GST", money(gst)); tl("Round Off", money(0));
   doc.setLineWidth(0.6); doc.line(M + lw + pad, ty - 8, M + W - pad, ty - 8); ty += 4;
   tl("Net Amount", money(grand), true);
   y = Math.max(py, ty) + 2;
@@ -4029,7 +4111,7 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   if (T.jurisdiction) { y += 15; font("bold", 10); doc.text("SUBJECT TO " + T.jurisdiction.toUpperCase() + " JURISDICTION", PW / 2, y, { align: "center" }); y += 4; }
   y += 16; font("bold", 11, NAVY); doc.text("Thank You For Staying With " + T.thanks + "!", PW / 2, y, { align: "center" });
   y += 14; font("normal", 7.5, [110, 110, 110]);
-  wrap("Computer-generated invoice. " + (G.gstMode === "inclusive" ? "Displayed rate is inclusive of GST." : "GST charged in addition to displayed rate.") + " GST as per rates effective 22 Sept 2025.", W).forEach(l => { doc.text(l, PW / 2, y, { align: "center" }); y += 9; });
+  wrap(isNcBill(b) ? "Complimentary bill - no amount charged. This is not a tax invoice." : nog ? "Computer-generated bill. No GST charged." : "Computer-generated invoice. " + (G.gstMode === "inclusive" ? "Displayed rate is inclusive of GST." : "GST charged in addition to displayed rate.") + " GST as per rates effective 22 Sept 2025.", W).forEach(l => { doc.text(l, PW / 2, y, { align: "center" }); y += 9; });
   doc.setProperties({ title: (b.invoiceNo ? "Invoice " + b.invoiceNo : "Invoice " + b.id), creator: "AtithiBook" });
   return doc.output("blob");
 }
@@ -4038,7 +4120,7 @@ function buildInvoicePDFBlob(b, roomObj) {
   const n = nts(b.checkIn, b.checkOut);
   const { lines: taxedLines, G } = buildTaxedLineItems(b, roomObj, CURRENT_ROOMS);
   const igstTotal = G.totalIGST || 0;
-  const RH = invoiceHeader();
+  const RH = invoiceHeader(b);
   const L = [];
   const row = (label, amount, opts) => {
     const o = opts || {};
@@ -4067,6 +4149,7 @@ function buildInvoicePDFBlob(b, roomObj) {
   const idLabel = b.docType || "Aadhaar Card";
   const idVal = (b.docType && b.docType !== "Aadhaar Card") ? (b.aadhaar || "") : maskAadhaar(b.aadhaar);
   if (idVal) L.push({ text: idLabel + ": " + idVal, size: 9, lh: 13 });
+  billPartyLines(b).forEach(x => L.push({ text: x.t, size: 9, bold: !!(x.b || x.h), lh: 12 }));
   if (b.isForeigner) {
     L.push({ text: "Nationality: " + (b.nationality || "") +
       (b.visaNumber ? "   Visa: " + b.visaNumber : "") +
@@ -4085,7 +4168,7 @@ function buildInvoicePDFBlob(b, roomObj) {
   L.push({ text: "Pay Mode: " + payMode, size: 9, align: "right", lh: 12 });
   L.push({ text: "Arrival: " + (b.checkIn || "") + " " + (b.checkInTime || ""), size: 9, lh: 0 });
   L.push({ text: "Departure: " + (b.checkOutActual || b.checkOut || "") + " " + (b.checkOutActualTime || b.checkOutTime || ""), size: 9, align: "right", lh: 12 });
-  L.push({ text: "Rack Rate: Rs." + (roomObj?.rate || 0) + "/night", size: 9, lh: 0 });
+  L.push({ text: "Rack Rate: Rs." + (b.nc && b.nc.room ? 0 : roomObj?.rate || 0) + "/night", size: 9, lh: 0 });
   L.push({ text: "Charge Rate: Rs." + chargeOf(b, n) + "/night", size: 9, align: "right", lh: 12 });
   const rackTotal = rackSumOf(b, roomObj, n);
   const discAmt = rackTotal - (b.roomTotal || 0);
@@ -4143,6 +4226,10 @@ function buildInvoicePDFBlob(b, roomObj) {
   L.push({ text: igstTotal > 0 ? "Rs." + igstTotal : "-", x: COLX.iV, size: 8.5, bold: true, lh: 0 });
   L.push({ text: "Rs." + G.grandTotal, size: 9, bold: true, align: "right", lh: 18 });
 
+  if (G.gstMode === "none") { // no tax columns: blank their texts, drop their rules
+    const tax = [COLX.cP, COLX.cV, COLX.sP, COLX.sV, COLX.iP, COLX.iV], lines = [COLX.cP - 4, COLX.sV + 22, COLX.iP - 4];
+    L.forEach(x => { if (tax.includes(x.x)) x.text = ""; if (x.vlines) x.vlines = x.vlines.filter(v => !lines.includes(v)); });
+  }
   // ── Payment / totals ──
   const advP = bkAdvance(b);
   if (advP > 0) {
@@ -4153,25 +4240,27 @@ function buildInvoicePDFBlob(b, roomObj) {
     L.push({ text: "Invoice total", size: 9, lh: 0 });
     L.push({ text: "Rs. " + G.grandTotal, size: 9, align: "right", lh: 12 });
   } else {
-    L.push({ text: "Received by " + payMode, size: 9, lh: 0 });
+    L.push({ text: isNcBill(b) ? "Complimentary - nothing to pay" : "Received by " + payMode, size: 9, lh: 0 });
     L.push({ text: "Rs. " + G.grandTotal, size: 9, align: "right", lh: 12 });
   }
   L.push({ text: "Subtotal", size: 8, lh: 0 });
   L.push({ text: "Rs. " + G.subtotal, size: 8, align: "right", lh: 11 });
+  if (G.gstMode !== "none") {
   L.push({ text: "Total GST", size: 8, lh: 0 });
   L.push({ text: "Rs. " + G.totalGST, size: 8, align: "right", lh: 11 });
+  }
   L.push({ text: "Round Off", size: 8, lh: 0 });
   L.push({ text: "Rs. 0.00", size: 8, align: "right", lh: 12 });
   L.push({ text: "Net Amount", size: 10, bold: true, lh: 0 });
   L.push({ text: "Rs. " + G.grandTotal, size: 10, bold: true, align: "right", lh: 16 });
   L.push({ text: "Amount in Words: " + amountInWords(G.grandTotal), size: 8.5, lh: 14 });
 
-  L.push({ text: (G.gstMode === "inclusive"
+  L.push({ text: G.gstMode === "none" ? "No GST charged." : (G.gstMode === "inclusive"
     ? "Displayed rate is inclusive of GST."
     : "GST charged in addition to displayed rate.") +
     " Rates as per 56th GST Council (eff. 22 Sept 2025).", size: 8, lh: 10, gap: 5 });
   L.push({ text: b.status === "checkedout"
-    ? "This bill is final — GST locked at the rate/mode active at checkout."
+    ? G.gstMode === "none" ? "This bill is final." : "This bill is final — GST locked at the rate/mode active at checkout."
     : "Guest still checked in — amounts use current pricing and lock at checkout.", size: 8, lh: 14 });
 
   L.push({ text: "Thank you for staying with " + RH.footerName + "!", size: 11, bold: true, gap: 3, lh: 13 });
@@ -4188,7 +4277,7 @@ let OPEN_INVOICE_HANDLER = null;
 // ── INVOICE PRINTER ────────────────────────────────────────────
 // Bill header/footer: BizzSathi admin's bill settings first, then the
 // hotel's own Settings, then (name/address only) the demo defaults.
-function invoiceHeader() {
+function invoiceHeader(b) {
   const A = k => AdminCfg.inv(k);
   return {
     name: A("hotelName") || CURRENT_PROFILE.hotelName || HOTEL.name,
@@ -4200,7 +4289,7 @@ function invoiceHeader() {
     website: A("website"),
     gstin: A("gstin") || CURRENT_PROFILE.hotelGstin || "", // never the demo GSTIN — blank if hotel has none
     footerName: A("thanksName") || CURRENT_PROFILE.invoiceFooterName || A("hotelName") || CURRENT_PROFILE.hotelName || HOTEL.name,
-    title: A("title") || "TAX INVOICE",
+    title: isNcBill(b) ? "COMPLIMENTARY BILL" : b && noGstBill(b) ? (A("title") && !/tax/i.test(A("title")) ? A("title") : A("gstin") || CURRENT_PROFILE.hotelGstin ? "BILL OF SUPPLY" : "INVOICE") : (A("title") || "TAX INVOICE"),
     footerNote: A("footerNote"),
     checkoutNote: A("checkoutNote"),
     jurisdiction: A("jurisdiction"),
@@ -4288,7 +4377,7 @@ function departureTime(b) {
 // Shared numbers for the classic layout (HTML and PDF).
 function classicInvoiceData(b, roomObj) {
   const { lines, G } = buildTaxedLineItems(b, roomObj, CURRENT_ROOMS);
-  const RH = invoiceHeader();
+  const RH = invoiceHeader(b);
   const n = nts(b.checkIn, b.checkOut);
   const igst = (G.totalIGST || 0) > 0;
   const rows = lines.map(l => {
@@ -4309,7 +4398,7 @@ function classicInvoiceData(b, roomObj) {
   const payMode = b.paymentMode || (settled ? "Cash" : "");
   const received = settled ? Math.max(0, grand - adv) : 0;
   return {
-    RH, G, rows, n, igst,
+    RH, G, rows, n, igst, nog: G.gstMode === "none",
     tot: { roomAmt: sum("roomAmt"), extraBed: sum("extraBed"), cgst: G.totalCGST || sum("cgst"), sgst: G.totalSGST || sum("sgst"), igst: G.totalIGST || sum("igstAmt"), total: lineTotal },
     total: lineTotal, roundOff: Math.round((grand - lineTotal) * 100) / 100, discount: 0,
     advance: adv, received, due: settled ? Math.max(0, adv > grand ? 0 : grand - adv - received) : Math.max(0, grand - adv),
@@ -4332,7 +4421,7 @@ function buildClassicInvoiceHTML(b, roomObj) {
   const e = escHtml;
   const STAMP = invoiceStamp();
   const blankRows = Math.max(0, 9 - D.rows.length);
-  const shareText = "🏨 *" + (RH.name || "") + "*\nTax Invoice: " + (b.invoiceNo || b.id) + "\n\nGuest: " + b.name +
+  const shareText = "🏨 *" + (RH.name || "") + "*\n" + (isNcBill(b) ? "Complimentary Bill: " : noGstBill(b) ? "Bill: " : "Tax Invoice: ") + (b.invoiceNo || b.id) + "\n\nGuest: " + b.name +
     "\nRoom: " + b.roomId + " (" + (roomObj?.type || "") + ")\nCheck-In: " + D.arrival + "\nCheck-Out: " + D.departure + "\nTotal: ₹" + D.grand;
   const kv = (k, v) => `<tr><td class="k">${e(k)}</td><td class="v">${e(v)}</td></tr>`;
   const num = (v, show) => show === false || !v ? "" : n2(v);
@@ -4406,7 +4495,7 @@ table.it th:last-child,table.it td:last-child{border-right:none}
       <div style="font-weight:700">${e(b.name || "")}</div>
       ${b.address ? `<div>${e(b.address)}</div>` : ""}
       ${b.mobile ? `<div>${e(b.mobile)}</div>` : ""}
-      <div>${e(D.idLine)}</div>
+      <div>${e(D.idLine)}</div>${billPartyHTML(b, "margin-top:4px")}
     </div>
     <div><table>
       ${kv("Reg. No.", b.id)}${kv("Room Type", roomObj?.type || "")}${kv("Room No", b.roomId || "")}
@@ -4421,20 +4510,20 @@ table.it th:last-child,table.it td:last-child{border-right:none}
   <table class="it">
     <thead>
       <tr><th rowspan="2">DATE</th><th rowspan="2">HSN<br>SAC</th><th rowspan="2" style="width:22%">DESCRIPTION</th><th rowspan="2">ROOM<br>AMT</th><th rowspan="2">EXTRA<br>BED</th>
-        <th colspan="2">CGST</th><th colspan="2">SGST</th><th colspan="2">IGST</th><th rowspan="2">TOTAL<br>AMT</th></tr>
-      <tr><th>%</th><th>AMT</th><th>%</th><th>AMT</th><th>%</th><th>AMT</th></tr>
+        ${D.nog ? "" : `<th colspan="2">CGST</th><th colspan="2">SGST</th><th colspan="2">IGST</th>`}<th rowspan="2">TOTAL<br>AMT</th></tr>
+      ${D.nog ? "<tr></tr>" : `<tr><th>%</th><th>AMT</th><th>%</th><th>AMT</th><th>%</th><th>AMT</th></tr>`}
     </thead>
     <tbody>
       ${D.rows.map(r => `<tr><td>${e(r.date)}</td><td>${e(r.sac)}</td><td>${e(r.desc)}</td><td class="r">${num(r.roomAmt)}</td><td class="r">${num(r.extraBed)}</td>
-        <td class="r">${D.igst ? "" : r.cgstP.toFixed(2)}</td><td class="r">${D.igst ? "" : n2(r.cgst)}</td><td class="r">${D.igst ? "" : r.sgstP.toFixed(2)}</td><td class="r">${D.igst ? "" : n2(r.sgst)}</td>
-        <td class="r">${D.igst ? r.igstP.toFixed(2) : ""}</td><td class="r">${D.igst ? n2(r.igstAmt) : ""}</td><td class="r">${n2(r.total)}</td></tr>`).join("")}
-      ${Array.from({ length: blankRows }, () => `<tr>${"<td></td>".repeat(12)}</tr>`).join("")}
-      <tr class="tot"><td>Total</td><td></td><td></td><td class="r">${n2(D.tot.roomAmt)}</td><td class="r">${D.tot.extraBed ? n2(D.tot.extraBed) : ""}</td><td></td><td class="r">${D.igst ? "" : n2(D.tot.cgst)}</td><td></td><td class="r">${D.igst ? "" : n2(D.tot.sgst)}</td><td></td><td class="r">${D.igst ? n2(D.tot.igst) : ""}</td><td class="r">${n2(D.tot.total)}</td></tr>
+        ${D.nog ? "" : `<td class="r">${D.igst ? "" : r.cgstP.toFixed(2)}</td><td class="r">${D.igst ? "" : n2(r.cgst)}</td><td class="r">${D.igst ? "" : r.sgstP.toFixed(2)}</td><td class="r">${D.igst ? "" : n2(r.sgst)}</td>
+        <td class="r">${D.igst ? r.igstP.toFixed(2) : ""}</td><td class="r">${D.igst ? n2(r.igstAmt) : ""}</td>`}<td class="r">${n2(r.total)}</td></tr>`).join("")}
+      ${Array.from({ length: blankRows }, () => `<tr>${"<td></td>".repeat(D.nog ? 6 : 12)}</tr>`).join("")}
+      <tr class="tot"><td>Total</td><td></td><td></td><td class="r">${n2(D.tot.roomAmt)}</td><td class="r">${D.tot.extraBed ? n2(D.tot.extraBed) : ""}</td>${D.nog ? "" : `<td></td><td class="r">${D.igst ? "" : n2(D.tot.cgst)}</td><td></td><td class="r">${D.igst ? "" : n2(D.tot.sgst)}</td><td></td><td class="r">${D.igst ? n2(D.tot.igst) : ""}</td>`}<td class="r">${n2(D.tot.total)}</td></tr>
     </tbody>
   </table>
   <div class="bot">
     <div>
-      ${D.settled ? `<div>Received by ${e(D.payMode.toLowerCase())} ${n2(D.received)}${D.refund ? " · Refund due " + n2(D.refund) : ""}</div>` : `<div>Guest in-house — bill not yet settled</div>`}
+      ${isNcBill(b) ? `<div>Complimentary bill — nothing to pay. This is not a tax invoice.${D.refund ? " Refund due " + n2(D.refund) : ""}</div>` : D.settled ? `<div>Received by ${e(D.payMode.toLowerCase())} ${n2(D.received)}${D.refund ? " · Refund due " + n2(D.refund) : ""}</div>` : `<div>Guest in-house — bill not yet settled</div>`}
       ${RH.footerNote ? `<div style="margin-top:10px;text-align:center">${e(RH.footerNote).replace(/\n/g, "<br>")}</div>` : ""}
     </div>
     <div>
@@ -4477,7 +4566,7 @@ async function buildClassicInvoicePDF(b, roomObj) {
   const D = classicInvoiceData(b, roomObj);
   const RH = D.RH;
   const S = pdfSafe;
-  const T = [RH.name, RH.tagline, RH.addr, RH.phone, RH.gstin, RH.email, RH.website, RH.footerNote, RH.checkoutNote, RH.jurisdiction, RH.signatory, RH.title, b.name, b.address, b.mobile, D.idLine, D.planType].map(x => S(x)).join(" ") + D.rows.map(r => S(r.desc) + S(r.date)).join(" ");
+  const T = [RH.name, RH.tagline, RH.addr, RH.phone, RH.gstin, RH.email, RH.website, RH.footerNote, RH.checkoutNote, RH.jurisdiction, RH.signatory, RH.title, b.name, b.address, b.mobile, D.idLine, D.planType, billPartyLines(b).map(x => x.t).join(" ")].map(x => S(x)).join(" ") + D.rows.map(r => S(r.desc) + S(r.date)).join(" ");
   if (!pdfIsLatin1(T)) return null;
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const PW = 595.28, M = 24, W = PW - 2 * M;
@@ -4505,6 +4594,7 @@ async function buildClassicInvoicePDF(b, roomObj) {
   font("bold", 8.6); wrap(S(b.name), c1 - 12).forEach(l => { doc.text(l, x1 + 6, ly); ly += 10.5; });
   font("normal", 8.4);
   [b.address, b.mobile, D.idLine].filter(Boolean).forEach(v => wrap(S(v), c1 - 12).slice(0, 3).forEach(l => { doc.text(l, x1 + 6, ly); ly += 10.5; }));
+  billPartyLines(b).forEach(x => { font(x.b || x.h ? "bold" : "normal", 8.4); wrap(S(x.t), c1 - 12).slice(0, 3).forEach(l => { doc.text(l, x1 + 6, ly); ly += 10.5; }); });
   const kv = (x, w, yy, k, v) => { font("bold", 8.4); doc.text(k, x + 6, yy); font("normal", 8.4); doc.text(wrap(S(v), w * 0.5)[0] || "", x + w * 0.47, yy); return yy + 11; };
   my = kv(x2, c2, my, "Reg. No.", b.id); my = kv(x2, c2, my, "Room Type", roomObj?.type || ""); my = kv(x2, c2, my, "Room No", b.roomId || "");
   if (D.planType) my = kv(x2, c2, my, "Plan Type", D.planType);
@@ -4517,20 +4607,22 @@ async function buildClassicInvoicePDF(b, roomObj) {
   y = infoBot;
   // items table
   const cols = [["DATE", 52], ["HSN\nSAC", 38], ["DESCRIPTION", 0], ["ROOM\nAMT", 52], ["EXTRA\nBED", 38], ["%", 26], ["AMT", 40], ["%", 26], ["AMT", 40], ["%", 26], ["AMT", 40], ["TOTAL\nAMT", 56]];
+  if (D.nog) for (let k = 5; k < 11; k++) cols[k][1] = 0;
   cols[2][1] = W - cols.reduce((t, c) => t + c[1], 0);
   const xs = []; cols.reduce((x, c) => { xs.push(x); return x + c[1]; }, M);
   const hTop = y, hMid = y + 14, hBot = y + 30;
   doc.setLineWidth(0.7);
   font("bold", 7.6);
-  [[5, 6, "CGST"], [7, 8, "SGST"], [9, 10, "IGST"]].forEach(([a, bI, t]) => { doc.text(t, (xs[a] + xs[bI] + cols[bI][1]) / 2, hTop + 10, { align: "center" }); doc.line(xs[a], hMid, xs[bI] + cols[bI][1], hMid); });
+  (D.nog ? [] : [[5, 6, "CGST"], [7, 8, "SGST"], [9, 10, "IGST"]]).forEach(([a, bI, t]) => { doc.text(t, (xs[a] + xs[bI] + cols[bI][1]) / 2, hTop + 10, { align: "center" }); doc.line(xs[a], hMid, xs[bI] + cols[bI][1], hMid); });
   cols.forEach((c, i) => {
+    if (!c[1]) return;
     const isSub = i >= 5 && i <= 10;
     const lines = c[0].split("\n");
     const cyy = isSub ? hMid + 11 : hTop + (lines.length > 1 ? 12 : 18);
     lines.forEach((l, k) => doc.text(l, xs[i] + c[1] / 2, cyy + k * 9, { align: "center" }));
   });
   doc.line(M, hBot, M + W, hBot);
-  const cell = (txt, i, yy, al, bold) => { font(bold ? "bold" : "normal", 8.2); const x = al === "r" ? xs[i] + cols[i][1] - 3 : xs[i] + 3; doc.text(String(txt), x, yy, { align: al === "r" ? "right" : "left" }); };
+  const cell = (txt, i, yy, al, bold) => { if (!cols[i][1]) return; font(bold ? "bold" : "normal", 8.2); const x = al === "r" ? xs[i] + cols[i][1] - 3 : xs[i] + 3; doc.text(String(txt), x, yy, { align: al === "r" ? "right" : "left" }); };
   y = hBot;
   const bodyTop = y;
   D.rows.forEach(r => {
@@ -4545,7 +4637,7 @@ async function buildClassicInvoicePDF(b, roomObj) {
   });
   y = Math.max(y, bodyTop + 190);
   // column rules from header top to table bottom
-  xs.slice(1).forEach((x, i) => { const j = i + 1; const from = (j >= 6 && j <= 10 && j !== 7 && j !== 9) ? hMid : hTop; doc.line(x, j === 6 || j === 8 || j === 10 ? hMid : hTop, x, y + 16); });
+  xs.slice(1).forEach((x, i) => { const j = i + 1; if (!cols[j][1]) return; const from = (j >= 6 && j <= 10 && j !== 7 && j !== 9) ? hMid : hTop; doc.line(x, j === 6 || j === 8 || j === 10 ? hMid : hTop, x, y + 16); });
   doc.line(M, y, M + W, y);
   cell("Total", 0, y + 11, "l", true); cell(n2(D.tot.roomAmt), 3, y + 11, "r", true); if (D.tot.extraBed) cell(n2(D.tot.extraBed), 4, y + 11, "r", true);
   if (!D.igst) { cell(n2(D.tot.cgst), 6, y + 11, "r", true); cell(n2(D.tot.sgst), 8, y + 11, "r", true); } else cell(n2(D.tot.igst), 10, y + 11, "r", true);
@@ -4555,7 +4647,7 @@ async function buildClassicInvoicePDF(b, roomObj) {
   const bTop = y, lw = W * 0.6;
   let py = y + 14;
   font("normal", 8.8);
-  doc.text(D.settled ? "Received by " + S(D.payMode.toLowerCase()) + " " + n2(D.received) + (D.refund ? "  |  Refund due " + n2(D.refund) : "") : "Guest in-house - bill not yet settled", M + 8, py); py += 14;
+  doc.text(isNcBill(b) ? "Complimentary bill - nothing to pay. This is not a tax invoice." + (D.refund ? "  Refund due " + n2(D.refund) : "") : D.settled ? "Received by " + S(D.payMode.toLowerCase()) + " " + n2(D.received) + (D.refund ? "  |  Refund due " + n2(D.refund) : "") : "Guest in-house - bill not yet settled", M + 8, py); py += 14;
   if (RH.footerNote) { String(RH.footerNote).split("\n").map(S).forEach(p => wrap(p, lw - 16).forEach(l => { doc.text(l, M + lw / 2, py, { align: "center" }); py += 10.5; })); }
   let ty = y + 13;
   const tl = (k, v) => { font("bold", 8.8); doc.text(k, M + lw + 8, ty); doc.text(v, M + W - 8, ty, { align: "right" }); ty += 12.5; };
@@ -4599,10 +4691,10 @@ const buildInvoiceHTML = (b, roomObj) => {
   // Each hotel's OWN saved details (Profile settings) always take priority
   // over the HOTEL demo constant — every customer must see their real
   // name/address/GSTIN on invoices, not the shared placeholder data.
-  const RH = invoiceHeader();
+  const RH = invoiceHeader(b);
   const LOGO = invoiceLogo();
   const STAMP = invoiceStamp();
-  const shareText = "🏨 *" + (RH.name || "") + "*\nTax Invoice: " + (b.invoiceNo || b.id) +
+  const shareText = "🏨 *" + (RH.name || "") + "*\n" + (isNcBill(b) ? "Complimentary Bill: " : noGstBill(b) ? "Bill: " : "Tax Invoice: ") + (b.invoiceNo || b.id) +
     "\n\nGuest: " + b.name +
     "\nRoom: " + b.roomId + " (" + (roomObj?.type || "") + ")" +
     "\nCheck-In: " + fmtDateTime(b.checkIn, b.checkInTime) +
@@ -4614,13 +4706,14 @@ const buildInvoiceHTML = (b, roomObj) => {
   const rackTotal = rackSumOf(b, roomObj, n);
   const discAmt = rackTotal - (b.roomTotal || 0);
   const discPct = rackTotal > 0 ? (discAmt / rackTotal * 100) : 0;
+  const nog = G.gstMode === "none";
   const itemRows = taxedLines.map(l => `<tr>
     <td>${escHtml(fmtDate ? fmtDate(l.date) : l.date)}</td>
     <td>${escHtml(l.desc)}</td>
     <td class="center">${escHtml(l.sac)}</td>
-    <td class="num">${igstTotal > 0 ? "—" : (l.rate * 50).toFixed(1)}</td><td class="num">${inrAmt(l.cgst)}</td>
+    ${nog ? "" : `<td class="num">${igstTotal > 0 ? "—" : (l.rate * 50).toFixed(1)}</td><td class="num">${inrAmt(l.cgst)}</td>
     <td class="num">${igstTotal > 0 ? "—" : (l.rate * 50).toFixed(1)}</td><td class="num">${inrAmt(l.sgst)}</td>
-    <td class="num">${igstTotal > 0 ? (l.rate*100).toFixed(1) : "—"}</td><td class="num">${igstTotal > 0 ? inrAmt((l.taxable*l.rate)-l.cgst-l.sgst) : "—"}</td>
+    <td class="num">${igstTotal > 0 ? (l.rate*100).toFixed(1) : "—"}</td><td class="num">${igstTotal > 0 ? inrAmt((l.taxable*l.rate)-l.cgst-l.sgst) : "—"}</td>`}
     <td class="num">${inrAmt(l.total)}</td>
   </tr>`).join("");
 
@@ -4723,22 +4816,22 @@ table.items td.center,table.items th.center{text-align:center}
     ${G.placeOfSupply ? `<div class="metarow"><span>Place of Supply</span><b>${escHtml(G.placeOfSupplyCode || "")}</b></div>` : ""}
   </div>
 </div>
-${Array.isArray(b.family) && b.family.length ? `<div class="familybox">
+${billPartyHTML(b, "padding:8px 14px;border-bottom:1px solid #000;font-size:11.5px;line-height:1.5")}${Array.isArray(b.family) && b.family.length ? `<div class="familybox">
 <div class="ft">Additional Occupants (${b.family.length}) — Total Guests: ${1 + b.family.length}</div>
 ${b.family.map((m, i) => `${i + 1}. ${escHtml(m.name || "—")}${m.relation ? " (" + escHtml(m.relation) + ")" : ""} ${m.idNumber ? "— ID: " + escHtml(m.idNumber) : ""}`).join("<br>")}
 </div>` : ""}
 <table class="items">
 <tr>
   <th rowspan="2">Date</th><th rowspan="2">Particulars</th><th rowspan="2">SAC</th>
-  <th colspan="2">CGST</th><th colspan="2">SGST</th><th colspan="2">IGST</th><th rowspan="2">Total</th>
+  ${nog ? "" : `<th colspan="2">CGST</th><th colspan="2">SGST</th><th colspan="2">IGST</th>`}<th rowspan="2">Total</th>
 </tr>
-<tr><th>%</th><th>Value</th><th>%</th><th>Value</th><th>%</th><th>Value</th></tr>
+${nog ? "<tr></tr>" : `<tr><th>%</th><th>Value</th><th>%</th><th>Value</th><th>%</th><th>Value</th></tr>`}
 ${itemRows}
 <tr class="totrow">
   <td colspan="3">Total</td>
-  <td class="num"></td><td class="num">${inrAmt(G.totalCGST)}</td>
+  ${nog ? "" : `<td class="num"></td><td class="num">${inrAmt(G.totalCGST)}</td>
   <td class="num"></td><td class="num">${inrAmt(G.totalSGST)}</td>
-  <td class="num"></td><td class="num">${igstTotal > 0 ? inrAmt(igstTotal) : "—"}</td>
+  <td class="num"></td><td class="num">${igstTotal > 0 ? inrAmt(igstTotal) : "—"}</td>`}
   <td class="num">${inrAmt(grand)}</td>
 </tr>
 </table>
@@ -4747,12 +4840,12 @@ ${itemRows}
     <div class="metatitle">Payment</div>
     ${advV > 0 ? `<div class="totline"><span>Advance received (earlier)</span><b>${inrAmt(advV)}</b></div>
     <div class="totline"><span>${advV > grand ? "Refund due to guest" : "Balance received by " + escHtml(payMode)}</span><b>${inrAmt(Math.abs(grand - advV))}</b></div>
-    <div class="totline"><span>Invoice total</span><b>${inrAmt(grand)}</b></div>` : `<div class="totline"><span>Received by ${escHtml(payMode)}</span></div>
+    <div class="totline"><span>Invoice total</span><b>${inrAmt(grand)}</b></div>` : `<div class="totline"><span>${isNcBill(b) ? "Complimentary — nothing to pay" : "Received by " + escHtml(payMode)}</span></div>
     <div class="totline"><b>${inrAmt(grand)}</b></div>`}
   </div>
   <div class="bcol">
     <div class="totline"><span>Subtotal</span><b>${inrAmt(sub)}</b></div>
-    <div class="totline"><span>Total GST</span><b>${inrAmt(gst)}</b></div>
+    ${nog ? "" : `<div class="totline"><span>Total GST</span><b>${inrAmt(gst)}</b></div>`}
     <div class="totline"><span>Round Off</span><b>₹0.00</b></div>
     <div class="grandline"><span>Net Amount</span><span>${inrAmt(grand)}</span></div>
   </div>
@@ -4772,7 +4865,7 @@ ${RH.checkoutNote || RH.footerNote ? `<div class="footer" style="color:#222;font
 ${RH.jurisdiction ? `<div class="footer" style="text-align:center;font-weight:700;color:#222;font-size:11.5px">SUBJECT TO ${escHtml(RH.jurisdiction.toUpperCase())} JURISDICTION</div>` : ""}
 <div class="thanks">🙏 Thank You For Staying With ${escHtml(RH.footerName)}!</div>
 <div class="footer">
-GST as per rates effective 22 Sept 2025 (56th GST Council). Room slab based on ${inrAmt(roomObj?.rate || 0)}/night tariff. ${G.gstMode === "inclusive" ? "Displayed rate is inclusive of GST." : "GST charged in addition to displayed rate."} ${b.status === "checkedout" ? "This bill is final — GST locked at the rate/mode active at checkout." : "Guest still checked in — amounts use current pricing and lock at checkout."}<br>
+${isNcBill(b) ? "Complimentary bill — no amount charged. This is not a tax invoice.<br>" : ""}${nog ? (b.status === "checkedout" ? "This bill is final. No GST charged." : "Guest still checked in — amounts lock at checkout. No GST charged.") : `GST as per rates effective 22 Sept 2025 (56th GST Council).${b.nc && b.nc.room ? "" : ` Room slab based on ${inrAmt(roomObj?.rate || 0)}/night tariff.`} ${G.gstMode === "inclusive" ? "Displayed rate is inclusive of GST." : "GST charged in addition to displayed rate."} ${b.status === "checkedout" ? "This bill is final — GST locked at the rate/mode active at checkout." : "Guest still checked in — amounts use current pricing and lock at checkout."}`}<br>
 Computer-generated invoice, no signature required. ${escHtml(RH.phone)} ${RH.email ? "| " + escHtml(RH.email) : ""}
 </div>
 </div>
@@ -4994,6 +5087,17 @@ div[style*="position: fixed"][style*="align-items: flex-end"] > div{max-width:62
 .ab-main[data-view=reserve] .scrollable{padding-left:max(28px,calc((100% - 1100px)/2))!important;padding-right:max(28px,calc((100% - 1100px)/2))!important;}
 .ab-cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:12px;align-items:start;}
 .ab-settings > div:not(:first-child){max-width:560px;margin-left:auto!important;margin-right:auto!important;}
+/* v5.50.1: on a computer the phone's many small sizes (9-15px) become five
+   readable ones (13-16px). Printed bills are separate documents: untouched. */
+.ab-shell [style*="font-size: 9px"],.ab-shell [style*="font-size: 9.5px"],.ab-shell [style*="font-size: 10px"],.ab-shell [style*="font-size: 10.5px"]{font-size:13px!important}
+.ab-shell [style*="font-size: 11px"],.ab-shell [style*="font-size: 11.5px"]{font-size:13.5px!important}
+.ab-shell [style*="font-size: 12px"],.ab-shell [style*="font-size: 12.5px"]{font-size:14.5px!important}
+.ab-shell [style*="font-size: 13px"],.ab-shell [style*="font-size: 13.5px"],.ab-shell [style*="font-size: 14px"]{font-size:15.5px!important}
+.ab-shell [style*="font-size: 14.5px"],.ab-shell [style*="font-size: 15px"],.ab-shell [style*="font-size: 15.5px"]{font-size:16px!important}
+.ab-shell .badge,.ab-shell .st{font-size:13.5px}
+.ab-shell .btn-s{font-size:14.5px}.ab-shell .btn-o{font-size:15.5px}.ab-shell .btn-p,.ab-shell .btn-n,.ab-shell .btn-d{font-size:16px}
+.ab-shell input:not([type=file]):not([type=checkbox]):not([type=radio]),.ab-shell select,.ab-shell textarea{font-size:16px}
+.ab-shell .ab-nav-lb{font-size:16px!important}.ab-shell .ab-sec{font-size:15.5px}.ab-shell .ab-acts>button{font-size:15px!important}.ab-shell .ab-acts>div{font-size:13px!important}
 }
 `;
 
@@ -5827,7 +5931,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.49.4";
+const APP_VERSION = "5.50.4";
 function LoginScreen({
   onLogin
 }) {
@@ -6553,15 +6657,25 @@ function roomConflict(roomId, ci, co, reservations, bookings, ignoreResId) {
   }
   return null;
 }
+// ── OUT OF ORDER ROOM (v5.50.1) ────────────────────────────────────
+// room.status "ooo" + room.ooo { reason, until, by, at }. The room is never
+// "empty", so it can't be picked for a check-in on any device. "until" is the
+// expected ready date: later dates can be booked, but the room itself opens
+// only when staff press "Room is ready".
+const OOO_REASONS = ["Construction / renovation", "Plumbing / water", "Electrical / AC", "Painting", "Furniture / other"];
+const oooOn = (room, day) => !!room && room.status === "ooo" && (day <= todayStr() || !(room.ooo && room.ooo.until) || day < room.ooo.until);
+const oooText = room => { const o = (room && room.ooo) || {}; return "Room " + room.id + " is out of order" + (o.reason ? " (" + o.reason + ")" : "") + (o.until ? ", expected ready on " + fmtDate(o.until) : ""); };
 function roomStateOnDate(room, date, reservations, bookings) {
   const today = todayStr();
   const res = (reservations || []).find(r => r.status === "reserved" && r.roomId === room.id && r.checkIn <= date && date < r.checkOut);
   if (date <= today) {
     if (room.status === "occupied") return { s: "occupied" };
+    if (room.status === "ooo") return { s: "ooo" };
     return res ? { s: "reserved", r: res } : { s: "free" };
   }
   const stay = (bookings || []).find(b => b.status === "active" && b.roomId === room.id && b.checkIn <= date && date < b.checkOut);
   if (stay) return { s: "occupied", b: stay };
+  if (oooOn(room, date)) return { s: "ooo" };
   return res ? { s: "reserved", r: res } : { s: "free" };
 }
 function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdvance, onCancel, onCheckInNow, start }) {
@@ -6595,6 +6709,7 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
     if (f.checkOut <= f.checkIn) return alert("Check-out date must be after the check-in date");
     if (!(rate > 0)) return alert("Please enter the rate per night");
     if (adv < 0) return alert("Advance amount is invalid");
+    if (oooOn(room, f.checkIn)) return alert(oooText(room) + ". Please choose another room or a later date.");
     const c = roomConflict(f.roomId, f.checkIn, f.checkOut, reservations, bookings, null);
     if (c) {
       return alert(c.kind === "res"
@@ -6623,7 +6738,7 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
       _h("div", { style: { fontSize: 12.5, marginTop: 8, color: "#334155" } }, "📅 " + fmtDate(r.checkIn) + " → " + fmtDate(r.checkOut) + " (" + nts(r.checkIn, r.checkOut) + " night" + (nts(r.checkIn, r.checkOut) > 1 ? "s" : "") + ") · ₹" + (r.rate || 0) + "/night"),
       r.note ? _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 4 } }, "📝 " + r.note) : null,
       _h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8, alignItems: "center" } },
-        chip("Room ₹" + (r.roomTotal || 0).toLocaleString("en-IN") + " + GST", "#f1f5f9", "#334155"),
+        chip("Room ₹" + (r.roomTotal || 0).toLocaleString("en-IN") + gstWord(" + GST"), "#f1f5f9", "#334155"),
         chip(adT > 0 ? "💵 Advance ₹" + adT.toLocaleString("en-IN") : "Advance: —", adT > 0 ? "#dcfce7" : "#f1f5f9", adT > 0 ? "#166534" : "#64748b"),
         adT > 0 ? chip("Balance (before GST) ₹" + balance.toLocaleString("en-IN"), "#fff7ed", "#9a3412") : null),
       (r.advances || []).length ? _h("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 6 } }, (r.advances || []).map(a => "₹" + a.amount + " " + a.mode + " (" + fmtDate(a.date) + ")").join(" · ")) : null,
@@ -6654,7 +6769,7 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
     open ? _h("div", { className: "card", style: { margin: "0 14px 12px", padding: "14px 16px" } },
       _h("div", { className: "st" }, "NEW FUTURE BOOKING"),
       _h("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
-        _h("div", null, _h("label", { style: lbl }, "ROOM *"), _h("select", { "data-t": "f-room", value: f.roomId, onChange: e => { set("roomId", e.target.value); set("rate", ""); } }, rooms.map(r => _h("option", { key: r.id, value: r.id }, "Room " + r.id + " — " + r.type + " · ₹" + r.rate + "/night")))),
+        _h("div", null, _h("label", { style: lbl }, "ROOM *"), _h("select", { "data-t": "f-room", value: f.roomId, onChange: e => { set("roomId", e.target.value); set("rate", ""); } }, rooms.map(r => _h("option", { key: r.id, value: r.id, disabled: oooOn(r, f.checkIn) }, "Room " + r.id + (oooOn(r, f.checkIn) ? " 🚧 Out of order" : "") + " — " + r.type + " · ₹" + r.rate + "/night")))),
         _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } },
           _h("div", null, _h("label", { style: lbl }, "CHECK-IN *"), _h("input", { type: "date", "data-t": "f-in", min: todayStr(), value: f.checkIn, onChange: e => { set("checkIn", e.target.value); if (f.checkOut <= e.target.value) set("checkOut", new Date(new Date(e.target.value + "T12:00:00").getTime() + 86400000).toISOString().slice(0, 10)); } })),
           _h("div", null, _h("label", { style: lbl }, "CHECK-OUT *"), _h("input", { type: "date", "data-t": "f-out", min: f.checkIn, value: f.checkOut, onChange: e => set("checkOut", e.target.value) }))),
@@ -6664,12 +6779,12 @@ function ReservationsView({ rooms, bookings, reservations, user, onAdd, onAddAdv
           _h("div", null, _h("label", { style: lbl }, "ADULTS"), _h("input", { type: "number", min: "1", value: f.adults, onChange: e => set("adults", e.target.value) })),
           _h("div", null, _h("label", { style: lbl }, "CHILDREN"), _h("input", { type: "number", min: "0", value: f.children, onChange: e => set("children", e.target.value) })),
           _h("div", null, _h("label", { style: lbl }, "RATE/NIGHT ₹"), _h("input", { type: "number", "data-t": "f-rate", value: f.rate, onChange: e => set("rate", e.target.value), placeholder: String(room?.rate || "") }))),
-        _h("div", { style: { background: "#fef3c7", borderRadius: 10, padding: "9px 12px", display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, color: "#92400e" } }, _h("span", null, "🌙 " + nights + " night" + (nights !== 1 ? "s" : "")), _h("span", null, "Room: ₹" + total.toLocaleString("en-IN") + " + GST")),
+        _h("div", { style: { background: "#fef3c7", borderRadius: 10, padding: "9px 12px", display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, color: "#92400e" } }, _h("span", null, "🌙 " + nights + " night" + (nights !== 1 ? "s" : "")), _h("span", null, "Room: ₹" + total.toLocaleString("en-IN") + gstWord(" + GST"))),
         _h("div", { style: { background: "#f0fdf4", borderRadius: 10, padding: "10px 12px" } },
           _h("div", { style: { fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 6 } }, "💵 ADVANCE (optional)"),
           _h("input", { type: "number", inputMode: "numeric", "data-t": "f-adv", value: f.advance, onChange: e => set("advance", e.target.value), placeholder: "Advance amount ₹ (received now)" }),
           _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6, marginTop: 8 } }, RES_PAY_MODES.map(m => _h("button", { key: m, onClick: () => set("mode", m), style: { padding: "7px 2px", borderRadius: 8, fontSize: 11.5, fontWeight: 700, cursor: "pointer", border: "1.5px solid " + (f.mode === m ? "#16a34a" : "var(--border)"), background: f.mode === m ? "#dcfce7" : "#fff", color: "#333" } }, m))),
-          adv > 0 ? _h("div", { style: { fontSize: 12, color: "#166534", marginTop: 8 } }, "Advance ₹" + adv.toLocaleString("en-IN") + " · remaining room amount (before GST): ₹" + Math.max(0, total - adv).toLocaleString("en-IN")) : null),
+          adv > 0 ? _h("div", { style: { fontSize: 12, color: "#166534", marginTop: 8 } }, "Advance ₹" + adv.toLocaleString("en-IN") + " · remaining room amount" + gstWord(" (before GST)") + ": ₹" + Math.max(0, total - adv).toLocaleString("en-IN")) : null),
         _h("div", null, _h("label", { style: lbl }, "NOTE (optional)"), _h("input", { "data-t": "f-note", value: f.note, onChange: e => set("note", e.target.value), placeholder: "e.g. late arrival, extra bed, OTA ref" })),
         _h("button", { className: "btn-p", "data-t": "f-save", onClick: submit }, "💾 Save booking"))) : null,
     _h("div", { style: { paddingLeft: 14, paddingRight: 14, display: "flex", flexDirection: "column", gap: 10 } },
@@ -6704,6 +6819,7 @@ function DashboardView({
       else if (onReleaseRoom && may("rooms")) onReleaseRoom(r); // marked occupied, no guest in it
       return;
     }
+    if (m.s === "ooo") { setModal({ type: "ooo", room: r }); return; }
     if (!may("checkin")) { alert("Check-in is not enabled for your login. Please ask the Owner."); return; }
     if (m.s === "reserved") { setView("reserve"); return; }
     if (day > todayStr()) { if (onNewBooking) onNewBooking({ roomId: r.id, checkIn: day }); else setView("reserve"); return; }
@@ -6715,6 +6831,7 @@ function DashboardView({
   const occ = rooms.filter(r => mapState(r).s === "occupied");
   const avail = rooms.filter(r => mapState(r).s === "free");
   const resRooms = rooms.filter(r => mapState(r).s === "reserved");
+  const oooRooms = rooms.filter(r => mapState(r).s === "ooo");
   const arrivals = (reservations || []).filter(r => r.status === "reserved").sort((a, b) => a.checkIn.localeCompare(b.checkIn));
   const active = bookings.filter(b => b.status === "active");
   const todayOut = bookings.filter(b => b.checkOut === todayStr() && b.status === "active");
@@ -6991,7 +7108,7 @@ function DashboardView({
   }, rooms.map(r => /*#__PURE__*/React.createElement("div", {
     key: r.id,
     role: "button", tabIndex: 0, "data-t": "map-" + r.id,
-    "aria-label": "Room " + r.id + " " + mapState(r).s,
+    "aria-label": "Room " + r.id + " " + (mapState(r).s === "ooo" ? "out of order" : mapState(r).s),
     onKeyDown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tapRoom(r); } },
     onClick: () => tapRoom(r),
     style: {
@@ -7001,14 +7118,14 @@ function DashboardView({
       flexDirection: "column",
       alignItems: "center",
       justifyContent: "center",
-      background: mapState(r).s === "occupied" ? "#fee2e2" : mapState(r).s === "reserved" ? "#fef3c7" : "#dcfce7",
-      border: `1.5px solid ${mapState(r).s === "occupied" ? "#fca5a5" : mapState(r).s === "reserved" ? "#fcd34d" : "#86efac"}`,
+      background: mapState(r).s === "occupied" ? "#fee2e2" : mapState(r).s === "reserved" ? "#fef3c7" : mapState(r).s === "ooo" ? "#e2e8f0" : "#dcfce7",
+      border: `1.5px solid ${mapState(r).s === "occupied" ? "#fca5a5" : mapState(r).s === "reserved" ? "#fcd34d" : mapState(r).s === "ooo" ? "#94a3b8" : "#86efac"}`,
       cursor: "pointer",
       fontSize: 11.5,
       fontWeight: 700,
-      color: mapState(r).s === "occupied" ? "var(--red)" : mapState(r).s === "reserved" ? "#b45309" : "var(--green)"
+      color: mapState(r).s === "occupied" ? "var(--red)" : mapState(r).s === "reserved" ? "#b45309" : mapState(r).s === "ooo" ? "#475569" : "var(--green)"
     }
-  }, mapState(r).s === "occupied" ? "🔴" : mapState(r).s === "reserved" ? "📅" : "🟢", r.id))), /*#__PURE__*/React.createElement("div", {
+  }, mapState(r).s === "occupied" ? "🔴" : mapState(r).s === "reserved" ? "📅" : mapState(r).s === "ooo" ? "🚧" : "🟢", r.id))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: 16,
@@ -7016,7 +7133,7 @@ function DashboardView({
       fontSize: 12,
       color: "var(--muted)"
     }
-  }, /*#__PURE__*/React.createElement("span", null, "🟢 ", avail.length, " Free"), /*#__PURE__*/React.createElement("span", null, "🔴 ", occ.length, " Occupied"), resRooms.length > 0 && /*#__PURE__*/React.createElement("span", null, "📅 ", resRooms.length, " Reserved")), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("span", null, "🟢 ", avail.length, " Free"), /*#__PURE__*/React.createElement("span", null, "🔴 ", occ.length, " Occupied"), resRooms.length > 0 && /*#__PURE__*/React.createElement("span", null, "📅 ", resRooms.length, " Reserved"), oooRooms.length > 0 && React.createElement("span", { "data-t": "map-ooo" }, "🚧 ", oooRooms.length, " Out of order")), /*#__PURE__*/React.createElement("div", {
     style: { display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 12, color: "var(--muted)", flexWrap: "wrap" }
   }, /*#__PURE__*/React.createElement("span", { style: { fontWeight: 600 } }, "📆 Occupancy on:"), /*#__PURE__*/React.createElement("input", {
     type: "date", "data-t": "map-date", min: todayStr(), value: mapDate,
@@ -7113,7 +7230,7 @@ function DashboardView({
         fontSize: 11,
         color: "var(--muted)"
       }
-    }, "+GST")));
+    }, gstWord("+GST"))));
   }), active.length > 5 && /*#__PURE__*/React.createElement("div", {
     "data-t": "active-all", role: "button", onClick: () => setShowAllActive(v => !v),
     style: {
@@ -7228,7 +7345,7 @@ function RoomsView({
       padding: "8px 0"
     }
   }, "No rooms on this floor"), rooms.filter(r => r.fl === floor).map(r => {
-    const occ = r.status === "occupied";
+    const occ = r.status === "occupied", ooo = r.status === "ooo", late = ooo && r.ooo && r.ooo.until && r.ooo.until <= todayStr();
     // Find the stay by its id, or — if the id link is broken — by the
     // active booking sitting in this room.
     const b = occ ? bookings.find(bk => bk.id === r.bookingId && bk.status === "active") || bookings.find(bk => bk.status === "active" && bk.roomId === r.id) || bookings.find(bk => bk.id === r.bookingId) : null;
@@ -7246,8 +7363,8 @@ function RoomsView({
         padding: "12px 14px",
         borderRadius: 12,
         marginBottom: 8,
-        background: occ ? "#fff5f5" : "#f0fdf4",
-        border: `1.5px solid ${occ ? "#fca5a5" : "#86efac"}`
+        background: occ ? "#fff5f5" : ooo ? "#f1f5f9" : "#f0fdf4",
+        border: `1.5px solid ${occ ? "#fca5a5" : ooo ? "#94a3b8" : "#86efac"}`
       }
     }, /*#__PURE__*/React.createElement("div", {
       onClick: () => {
@@ -7257,7 +7374,7 @@ function RoomsView({
           type: "booking",
           b,
           room: r
-        });else {
+        });else if (ooo) setModal({ type: "ooo", room: r });else {
           setCheckInRoom(r);
           setView("checkin");
         }
@@ -7285,7 +7402,7 @@ function RoomsView({
         width: 48,
         height: 48,
         borderRadius: 10,
-        background: occ ? "#fee2e2" : "#dcfce7",
+        background: occ ? "#fee2e2" : ooo ? "#e2e8f0" : "#dcfce7",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -7293,7 +7410,7 @@ function RoomsView({
         fontFamily: "'Josefin Sans',sans-serif",
         fontWeight: 700,
         fontSize: 15,
-        color: occ ? "var(--red)" : "var(--green)"
+        color: occ ? "var(--red)" : ooo ? "#475569" : "var(--green)"
       }
     }, r.id), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -7313,14 +7430,18 @@ function RoomsView({
         fontWeight: 600
       }
     }, meta.emoji, " ", r.name || `Room ${r.id}`), /*#__PURE__*/React.createElement("span", {
-      className: `badge ${occ ? "br" : "bg"}`
-    }, stuck ? "⚠️ Stuck" : occ ? "Occupied" : "Available")), /*#__PURE__*/React.createElement("div", {
+      className: `badge ${occ ? "br" : ooo ? "" : "bg"}`, style: ooo ? { background: "#e2e8f0", color: "#334155" } : undefined
+    }, stuck ? "⚠️ Stuck" : occ ? "Occupied" : ooo ? "🚧 Out of order" : "Available")), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 12,
         color: "var(--muted)",
         marginTop: 3
       }
-    }, r.type, " · ", stuck ? "No guest found — tap to free this room" : occ && b ? `${b.name} · Out: ${fmtDate(b.checkOut)}` : `₹${r.rate}/night`))), hasFeature("room_edit") && /*#__PURE__*/React.createElement("button", {
+    }, r.type, " · ", stuck ? "No guest found — tap to free this room" : occ && b ? `${b.name} · Out: ${fmtDate(b.checkOut)}` : ooo ? ((r.ooo && r.ooo.reason) || "Out of order") + (r.ooo && r.ooo.until ? (late ? " · was due " : " · ready by ") + fmtDate(r.ooo.until) : "") : `₹${r.rate}/night`))), !occ && React.createElement("button", {
+      type: "button", "data-t": "ooo-" + r.id, "aria-label": ooo ? "Room " + r.id + " is ready" : "Put room " + r.id + " out of order", title: ooo ? "Out of order — open" : "Out of order",
+      onClick: e => { e.stopPropagation(); setModal({ type: "ooo", room: r }); },
+      style: { padding: "7px 9px", background: "rgba(255,255,255,.8)", border: "1px solid var(--border)", borderRadius: 8, cursor: "pointer", fontSize: 14, flexShrink: 0 }
+    }, "🚧"), hasFeature("room_edit") && /*#__PURE__*/React.createElement("button", {
       onClick: e => {
         e.stopPropagation();
         setModal({
@@ -10410,9 +10531,12 @@ function ProfileEditModal({
       border: "1.5px solid " + (gstMode === "inclusive" ? "var(--navy)" : "var(--border)"),
       background: gstMode === "inclusive" ? "#eff6ff" : "#fff"
     }
-  }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: gstMode === "inclusive" ? "var(--navy)" : "var(--muted)" } }, "GST Included"), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 2 } }, "₹1200 room → guest pays ₹1200 (GST included)"))), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: gstMode === "inclusive" ? "var(--navy)" : "var(--muted)" } }, "GST Included"), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 2 } }, "₹1200 room → guest pays ₹1200 (GST included)")), React.createElement("div", {
+    onClick: () => setGstMode("none"), "data-t": "gst-none",
+    style: { flex: 1, padding: "10px", borderRadius: 10, cursor: "pointer", border: "1.5px solid " + (gstMode === "none" ? "var(--navy)" : "var(--border)"), background: gstMode === "none" ? "#eff6ff" : "#fff" }
+  }, React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: gstMode === "none" ? "var(--navy)" : "var(--muted)" } }, "Without GST"), React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 2 } }, "₹1200 room → guest pays ₹1200 (no GST on the bill)"))), gstMode === "none" && React.createElement("div", { "data-t": "gst-none-note", style: { fontSize: 12, color: "#92400e", background: "#fffbeb", borderRadius: 8, padding: "8px 10px", marginTop: 8 } }, "Room and restaurant bills will carry no GST. Only for a hotel that is not GST-registered or is under the composition scheme. A regular GST-registered hotel must charge GST; please ask your CA."), /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 10, color: "var(--muted)", marginTop: 6 }
-  }, "Decides whether the room rate you set is the final guest price or GST is added on top")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  }, "Decides whether the room rate you set is the final guest price, GST is added on top, or no GST is charged")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -10558,6 +10682,27 @@ function ProfileEditModal({
       flex: 2
     }
   }, "✅ Save Profile")))));
+}
+// Put a free room out of order / open it again (v5.50.1)
+function RoomOooModal({ room, bookings, reservations, onSave, onClose }) {
+  const _h = React.createElement, on = room.status === "ooo", o = room.ooo || {};
+  const [reason, setReason] = useState(o.reason || OOO_REASONS[0]), [note, setNote] = useState(o.note || ""), [until, setUntil] = useState(o.until || ""), [busy, setBusy] = useState(false);
+  const hit = (reservations || []).filter(r => r.status === "reserved" && r.roomId === room.id && r.checkOut > todayStr() && (!until || r.checkIn < until)).sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+  const run = async v => { if (busy) return; if (v && until && until <= todayStr()) { alert("The ready date must be after today"); return; } setBusy(true); try { if (await onSave(room, v)) onClose(); } finally { setBusy(false); } };
+  const lab = { fontSize: 12, fontWeight: 600, color: "var(--muted)", display: "block", marginBottom: 5 };
+  return _h("div", { style: { position: "fixed", inset: 0, background: "rgba(0,0,0,.5)", zIndex: 100, display: "flex", alignItems: "flex-end" }, onClick: onClose },
+    _h("div", { role: "dialog", "aria-modal": "true", "aria-label": "Out of order", "data-t": "ooo-modal", onClick: e => e.stopPropagation(), style: { width: "100%", maxHeight: "90vh", overflowY: "auto", background: "#fff", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, display: "flex", flexDirection: "column", gap: 12 } },
+      _h("h3", { style: { margin: 0 } }, "🚧 Room " + room.id + " — Out of order"),
+      on && _h("div", { "data-t": "ooo-info", style: { fontSize: 13, background: "#f1f5f9", borderRadius: 10, padding: "10px 12px" } }, (o.by ? "Closed by " + o.by : "Closed") + (o.at ? " on " + fmtDate(String(o.at).slice(0, 10)) : "") + ". Guests can't be checked in to this room until it is marked ready."),
+      _h("div", null, _h("label", { style: lab }, "WHY"), _h("select", { "data-t": "ooo-reason", "aria-label": "Why", value: reason, onChange: e => setReason(e.target.value) }, OOO_REASONS.map(r => _h("option", { key: r, value: r }, r)))),
+      _h("div", null, _h("label", { style: lab }, "NOTE (optional)"), _h("input", { "data-t": "ooo-note", "aria-label": "Note", value: note, maxLength: 80, onChange: e => setNote(e.target.value), placeholder: "e.g. bathroom tiles" })),
+      _h("div", null, _h("label", { style: lab }, "EXPECTED READY DATE (optional)"), _h("input", { type: "date", "data-t": "ooo-until", "aria-label": "Expected ready date", value: until, min: todayStr(), onChange: e => setUntil(e.target.value) }),
+        _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 4 } }, "Bookings from this date on stay possible. The room opens only when you press “Room is ready”.")),
+      hit.length > 0 && _h("div", { role: "alert", "data-t": "ooo-hit", style: { fontSize: 12.5, color: "#92400e", background: "#fffbeb", borderRadius: 10, padding: "9px 12px" } }, "⚠️ This room is already booked: " + hit.slice(0, 3).map(r => r.name + " (" + fmtDate(r.checkIn) + ")").join(", ") + (hit.length > 3 ? " and " + (hit.length - 3) + " more" : "") + ". Please give them another room."),
+      _h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+        _h("button", { className: "btn-o", onClick: onClose, style: { flex: "1 1 90px" } }, "Cancel"),
+        _h("button", { className: on ? "btn-o" : "btn-p", "data-t": "ooo-save", disabled: busy, onClick: () => run({ reason, note: note.trim(), until }), style: { flex: "1.5 1 130px", width: "auto" } }, on ? "Save changes" : "🚧 Out of order"),
+        on && _h("button", { className: "btn-p", "data-t": "ooo-ready", disabled: busy, onClick: () => run(null), style: { flex: "1.5 1 130px", width: "auto" } }, "✅ Room is ready"))));
 }
 function RoomEditModal({
   room,
@@ -10954,7 +11099,7 @@ function ChargesModal({ booking, onAdd, onClose, canEditMenu, user }) {
       total > 0 && _h("div", { style: { padding: "12px 14px", borderTop: "1px solid var(--border)", background: "var(--cream)" } },
         _h("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: 14 } },
           _h("span", { style: { fontWeight: 600 } }, items.length, " item", items.length > 1 ? "s" : "", " · ", fmtMoney(total)),
-          _h("span", { style: { color: "var(--muted)", fontSize: 12 } }, "+GST on the bill (5–18% as applicable)")),
+          _h("span", { style: { color: "var(--muted)", fontSize: 12 } }, gstWord("+GST on the bill (5–18% as applicable)"))),
         hasFood && hasFeature("restaurant") && _h("label", { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, marginBottom: 8 } }, _h("input", { type: "checkbox", style: { width: 18, height: 18, flex: "0 0 auto", margin: 0, accentColor: "var(--navy)" }, checked: kot, onChange: e => setKot(e.target.checked) }), "🧾 Print KOT for the kitchen", _h("span", { style: { color: "var(--muted)", fontSize: 11 } }, " (" + kotPrinterLabel() + ")")),
         _h("button", { className: "btn-p", disabled: busy, onClick: submit, style: { width: "100%" } }, busy ? "⏳ Adding…" : "Add " + fmtMoney(total) + " to Room Bill"))));
 }
@@ -11050,7 +11195,7 @@ function RestaurantStaffLoginCard() {
 }
 
 /* ── RESTAURANT COUNTER (paid add-on: "restaurant") ── */
-function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill, profile, onSaveTables }) {
+function RestaurantView({ canNc, rooms, bookings, user, onAddCharge, openHtmlBill, profile, onSaveTables }) {
   const _h = React.createElement;
   const isBoss = user && (user.role === "Owner" || user.role === "Manager");
   const [menu, setMenu] = useState(() => MenuStore.get());
@@ -11139,7 +11284,7 @@ function RestaurantView({ rooms, bookings, user, onAddCharge, openHtmlBill, prof
         _h("button", { onClick: () => setEditMenu(true), className: "btn-o", style: { padding: "8px 12px", fontSize: 12.5, width: "auto" } }, "📋 Menu"))),
     isBoss && showStock && _h("div", { style: { padding: "0 14px" } }, _h(MenuStockPanel, { compact: true })),
     _h("div", { style: { display: "flex", gap: 8, padding: "0 14px 10px" } }, seg("room", mode, setMode, "🛏️ Add to room bill"), seg("tables", mode, setMode, "🍽️ Tables")),
-    mode === "tables" && _h(TableFloor, { user, profile: profile || CURRENT_PROFILE, rooms, bookings, menu, openHtmlBill, onAddCharge, onSaveTables, onBilled: all => setBills(all.filter(x => x.date === localDateStr())) }),
+    mode === "tables" && _h(TableFloor, { canNc, user, profile: profile || CURRENT_PROFILE, rooms, bookings, menu, openHtmlBill, onAddCharge, onSaveTables, onBilled: all => setBills(all.filter(x => x.date === localDateStr())) }),
     toast && _h("div", { role: "status", style: { margin: "0 14px 10px", padding: "10px 12px", borderRadius: 10, background: "#dcfce7", color: "#166534", fontSize: 13, fontWeight: 600 } }, toast),
     mode === "room" && _h("div", { style: { padding: "0 14px" } },
       active.length === 0
@@ -11189,8 +11334,11 @@ function BookingModal({
   onAddAdvance,
   onOwnerEdit,
   onOwnerDelete,
+  onSetCompany,
+  canNc,
   onClose
 }) {
+  const [ncOn, setNcOn] = useState(false), [ncV, setNcV] = useState({}), [ncOff, setNcOff] = useState({});
   const [showC, setSC] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [advAmt, setAdvAmt] = useState("");
@@ -11223,7 +11371,12 @@ function BookingModal({
   const adv = bkAdvance(b);
   let grpGrand = 0, grpAdv = 0;
   if (canCombine) grpActive.forEach(m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); grpGrand += calcBillGST(m, r, CURRENT_ROOMS).grandTotal; grpAdv += bkAdvance(m); });
-  const payGrand = canCombine && billScope === "all" ? grpGrand : grand;
+  const payFor = canCombine && billScope === "all" ? grpActive : [b];
+  // complimentary: what the bill becomes once the ticked lines are free
+  const ncList = canNc && ncOn ? [].concat(...payFor.map(ncKeys)) : [];
+  const ncRes = canNc && ncOn ? payFor.map(m => ncApply(m, { off: ncOff })) : null;
+  const ncFull = !!ncRes && ncRes.every(isNcBill);
+  const payGrand = ncRes ? ncRes.reduce((t, m) => t + calcBillGST(m, (CURRENT_ROOMS || []).find(z => z.id === m.roomId), CURRENT_ROOMS).grandTotal, 0) : canCombine && billScope === "all" ? grpGrand : grand;
   const payAdv = canCombine && billScope === "all" ? grpAdv : adv;
   const advRows = adv > 0 ? /*#__PURE__*/React.createElement("div", { "data-t": "bm-adv" }, /*#__PURE__*/React.createElement("div", {
     style: { display: "flex", justifyContent: "space-between", fontSize: 13, color: "#166534", marginTop: 6 }
@@ -11407,7 +11560,7 @@ function BookingModal({
       fontSize: 13,
       color: "var(--muted)"
     }
-  }, /*#__PURE__*/React.createElement("span", null, "GST (room+services)"), /*#__PURE__*/React.createElement("span", null, fmtMoney(gst))), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("span", null, noGstBill(b) ? "GST" : "GST (room+services)"), /*#__PURE__*/React.createElement("span", null, noGstBill(b) ? "Not charged" : fmtMoney(gst))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       justifyContent: "space-between",
@@ -11447,7 +11600,7 @@ function BookingModal({
   rateChanged && !isLonger && /*#__PURE__*/React.createElement("div", { style: { fontSize: 11, color: "var(--muted)" } }, "The new rate applies to all nights of the stay."),
   /*#__PURE__*/React.createElement("div", {
     "data-t": "ext-preview", style: { fontSize: 12, color: "var(--muted)" }
-  }, extendNights, " night", extendNights > 1 ? "s" : "", " total (", extendNights > n ? "+" + (extendNights - n) + " extra" : extendNights < n ? (n - extendNights) + " fewer" : "no change", ")", extPlan ? " · Room amount will be " + inrAmt(extPlan.roomTotal) + ((CURRENT_PROFILE && CURRENT_PROFILE.gstMode) === "inclusive" ? " (incl. GST)" : " + GST") : "",
+  }, extendNights, " night", extendNights > 1 ? "s" : "", " total (", extendNights > n ? "+" + (extendNights - n) + " extra" : extendNights < n ? (n - extendNights) + " fewer" : "no change", ")", extPlan ? " · Room amount will be " + inrAmt(extPlan.roomTotal) + ((CURRENT_PROFILE && CURRENT_PROFILE.gstMode) === "inclusive" ? " (incl. GST)" : gstWord(" + GST")) : "",
     extPlan && extPlan.rateSegments ? " (" + extPlan.rateSegments.map(x => nts(x.from, x.to) + "N × " + inrAmt(x.rate)).join(" + ") + ")" : ""), /*#__PURE__*/React.createElement("div", {
     style: { display: "flex", gap: 8 }
   }, /*#__PURE__*/React.createElement("button", {
@@ -11484,7 +11637,7 @@ function BookingModal({
       justifyContent: "center",
       gap: 8
     }
-  }, "➕ Add Food / Services"), b.status === "active" && onAddAdvance && advUI, /*#__PURE__*/React.createElement("button", {
+  }, "➕ Add Food / Services"), b.status === "active" && onSetCompany && hasFeature("corporate_gst") && !noGstNow() && React.createElement(CompanyBox, { b, onSave: onSetCompany }), b.status === "active" && onAddAdvance && advUI, /*#__PURE__*/React.createElement("button", {
     className: "btn-p",
     onClick: () => openInvoice(b, room)
   }, "🖨️ Print / Share Invoice"), onOwnerEdit && user && /*#__PURE__*/React.createElement(BookingOwnerActions, {
@@ -11500,7 +11653,12 @@ function BookingModal({
     [["one", "Only Room " + b.roomId, "Separate bill · " + fmtMoney(grand)], ["all", "All " + grpActive.length + " rooms", "One combined bill · " + fmtMoney(grpGrand)]].map(([v, l, d]) => /*#__PURE__*/React.createElement("button", {
       key: v, type: "button", "data-t": "bill-scope-" + v, "aria-pressed": billScope === v, onClick: () => setBillScope(v),
       style: { padding: "8px 6px", borderRadius: 10, cursor: "pointer", textAlign: "left", border: "1.5px solid " + (billScope === v ? "#dc2626" : "var(--border)"), background: billScope === v ? "#fef2f2" : "#fff" }
-    }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700, color: billScope === v ? "#dc2626" : "#333" } }, (billScope === v ? "● " : "○ ") + l), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: "var(--muted)" } }, d)))), /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700, color: billScope === v ? "#dc2626" : "#333" } }, (billScope === v ? "● " : "○ ") + l), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: "var(--muted)" } }, d)))), canNc && React.createElement("div", { "data-t": "nc-box", style: { background: "#fff", border: "1.5px solid " + (ncOn ? "#7c3aed" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10, display: "grid", gap: 8 } },
+    React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", "data-t": "nc-on", checked: ncOn, onChange: e => { setNcOn(e.target.checked); setNcOff({}); }, style: { width: 18, height: 18, margin: 0 } }), "🎁 Complimentary (NC)"),
+    ncOn && React.createElement("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Ticked = free. Untick what the guest will pay for."),
+    ncOn && ncList.map(x => React.createElement("label", { key: x.k, "data-t": "nc-line", style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13 } }, React.createElement("input", { type: "checkbox", checked: !ncOff[x.k], onChange: e => { const on = e.target.checked; setNcOff(o => ({ ...o, [x.k]: !on })); }, style: { width: 17, height: 17, margin: 0 } }), React.createElement("span", { style: { flex: 1, minWidth: 0 } }, x.label), React.createElement("span", { style: { textDecoration: ncOff[x.k] ? "none" : "line-through", color: "var(--muted)" } }, fmtMoney(x.v)))),
+    ncOn && React.createElement(NcFields, { value: ncV, onChange: setNcV, user }),
+    ncOn && React.createElement("div", { "data-t": "nc-sum", style: { fontSize: 12.5, fontWeight: 700, color: "#6d28d9" } }, ncFull ? "Complimentary bill (NC number), guest pays ₹0" : (noGstNow() ? "Bill" : "Tax invoice") + " with free lines at ₹0, guest pays " + fmtMoney(payGrand) + gstWord(" incl. GST"))), !(ncFull && !payAdv) && /*#__PURE__*/React.createElement("div", {
     style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }
   }, ["Cash", "Card", "UPI", "Bank Transfer", "Online (OTA)", "Other"].map(m => /*#__PURE__*/React.createElement("button", {
     key: m,
@@ -11523,7 +11681,12 @@ function BookingModal({
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     onClick: () => {
       const all = canCombine && billScope === "all";
-      if (window.confirm(`Check out ${b.name}${all ? " — all " + grpActive.length + " rooms (" + grpActive.map(m => m.roomId).join(", ") + "), one combined bill" : ""}?\nTotal: ${fmtMoney(payGrand)} (incl. GST)` + (payAdv > 0 ? `\nAdvance: ${fmtMoney(payAdv)}\n${payAdv > payGrand ? "Refund due" : "Balance due"}: ${fmtMoney(Math.abs(payGrand - payAdv))}` : "") + `\nPayment: ${payMode}`)) { if (all) onGroupCheckOut(b.groupId, payMode, coSig); else onCheckOut(b.id, payMode, coSig); }
+      let nc = null, pm = payMode;
+      if (ncRes) {
+        const e = ncError(ncV, user) || (!ncRes.some(x => x.nc) ? "Nothing is ticked as free" : ""); if (e) { alert(e); return; }
+        nc = { ...ncClean(ncV, user), off: ncOff }; if (ncFull && !payAdv) pm = "Complimentary";
+      }
+      if (window.confirm(`Check out ${b.name}${all ? " — all " + grpActive.length + " rooms (" + grpActive.map(m => m.roomId).join(", ") + "), one combined bill" : ""}?\nTotal: ${fmtMoney(payGrand)}${gstWord(" (incl. GST)")}` + (payAdv > 0 ? `\nAdvance: ${fmtMoney(payAdv)}\n${payAdv > payGrand ? "Refund due" : "Balance due"}: ${fmtMoney(Math.abs(payGrand - payAdv))}` : "") + `${nc ? "\nComplimentary: " + nc.reason : ""}\nPayment: ${pm}`)) { if (all) onGroupCheckOut(b.groupId, pm, coSig, nc); else onCheckOut(b.id, pm, coSig, nc); }
     },
     style: { flex: 1.5, padding: "10px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }
   }, "✅ Confirm Check Out"))))))))), showC && /*#__PURE__*/React.createElement(ChargesModal, {
@@ -11534,6 +11697,55 @@ function BookingModal({
     onClose: () => setSC(false)
   }));
 }
+
+// Company details for a GST bill (v5.50.0). value = { name, addr, gstin }
+function CompanyFields({ value, onChange }) {
+  const _h = React.createElement, v = value || {};
+  const [list, setList] = useState([]);
+  useEffect(() => { CompanyStore.list().then(setList).catch(() => {}); }, []);
+  const set = (k, x) => onChange({ ...v, [k]: x });
+  const g = String(v.gstin || ""), bad = g.length >= 15 ? gstinError(g) : "";
+  const onGstin = x => { x = x.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 15); const f = x.length === 15 && list.find(c => c.gstin === x); onChange(f ? { name: f.name, addr: f.addr, gstin: x } : { ...v, gstin: x }); };
+  const lab = { fontSize: 11.5, fontWeight: 700, color: "var(--muted)", display: "block", margin: "0 0 3px" }, fld = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5, background: "#fff" };
+  const mine = deriveStateFromGSTIN(invoiceHeader().gstin), st = !bad && g.length === 15 ? deriveStateFromGSTIN(g) : null;
+  return _h("div", { "data-t": "co-fields", style: { display: "grid", gap: 8 } },
+    list.length > 0 && _h("select", { "data-t": "co-pick", "aria-label": "Saved companies", value: list.some(c => c.gstin === g) ? g : "", onChange: e => { const c = list.find(x => x.gstin === e.target.value); if (c) onChange(cleanCo(c)); }, style: fld }, _h("option", { value: "" }, "Pick a saved company…"), list.map(c => _h("option", { key: c.gstin, value: c.gstin }, c.name + " · " + c.gstin))),
+    _h("div", null, _h("label", { style: lab }, "Company GSTIN"), _h("input", { "data-t": "co-gstin", "aria-label": "Company GSTIN", value: g, maxLength: 15, autoCapitalize: "characters", onChange: e => onGstin(e.target.value), placeholder: "15 characters", style: { ...fld, fontFamily: "monospace", letterSpacing: 1, borderColor: bad ? "#dc2626" : "var(--border)" } }),
+      bad && _h("div", { role: "alert", "data-t": "co-err", style: { fontSize: 12, color: "#b91c1c", marginTop: 3 } }, bad),
+      st && _h("div", { "data-t": "co-ok", style: { fontSize: 12, color: "#15803d", marginTop: 3 } }, "✓ GSTIN looks right · " + st.name),
+      st && mine && st.code !== mine.code && _h("div", { style: { fontSize: 11.5, color: "#92400e", marginTop: 2 } }, "Company is in another state. The hotel bill still carries CGST + SGST of " + mine.name + ".")),
+    _h("div", null, _h("label", { style: lab }, "Company name"), _h("input", { "data-t": "co-name", "aria-label": "Company name", value: v.name || "", maxLength: 100, onChange: e => set("name", e.target.value), style: fld })),
+    _h("div", null, _h("label", { style: lab }, "Company address"), _h("input", { "data-t": "co-addr", "aria-label": "Company address", value: v.addr || "", maxLength: 200, onChange: e => set("addr", e.target.value), style: fld })),
+    !invoiceHeader().gstin && _h("div", { style: { fontSize: 12, color: "#b91c1c" } }, "⚠️ The hotel's own GSTIN is not entered in Settings. Without it the company can't use this bill."));
+}
+// The company of one booking, on the room bill screen
+function CompanyBox({ b, onSave }) {
+  const _h = React.createElement;
+  const [open, setOpen] = useState(false), [v, setV] = useState({}), [busy, setBusy] = useState(false);
+  const save = async co => { if (busy) return; if (co) { const e = coError(co); if (e) { alert(e); return; } } setBusy(true); try { await onSave(b.id, co ? cleanCo(co) : null); setOpen(false); } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); } };
+  if (!open) return b.co ? _h("div", { "data-t": "co-box", style: { background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 12, padding: "10px 12px", fontSize: 13, display: "flex", gap: 8, alignItems: "center" } },
+      _h("div", { style: { flex: 1, minWidth: 0 } }, _h("b", null, "🏢 " + b.co.name), _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Company GST bill · " + b.co.gstin)),
+      _h("button", { className: "btn-s", "data-t": "co-edit", onClick: () => { setV(b.co); setOpen(true); }, style: { width: "auto", padding: "6px 10px" } }, "Change"))
+    : _h("button", { className: "btn-o", "data-t": "co-open", onClick: () => { setV({}); setOpen(true); }, style: { width: "100%" } }, "🏢 Company GST bill");
+  return _h("div", { "data-t": "co-form", style: { background: "#f8fafc", border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "grid", gap: 10 } },
+    _h("b", { style: { fontSize: 13.5, color: "var(--navy)" } }, "🏢 Company GST bill"), _h(CompanyFields, { value: v, onChange: setV }),
+    _h("div", { style: { display: "flex", gap: 8 } },
+      _h("button", { className: "btn-o", onClick: () => setOpen(false), style: { flex: 1 } }, "Cancel"),
+      b.co && _h("button", { className: "btn-o", "data-t": "co-remove", disabled: busy, onClick: () => save(null), style: { flex: 1 } }, "Remove"),
+      _h("button", { className: "btn-p", "data-t": "co-save", disabled: busy, onClick: () => save(v), style: { flex: 1.4 } }, busy ? "Saving…" : "Save")));
+}
+// Why it is free and who agreed. value = { reason, note, appr }
+function NcFields({ value, onChange, user }) {
+  const _h = React.createElement, v = value || {}, own = !!user && user.role === "Owner";
+  const fld = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5, background: "#fff" };
+  return _h("div", { "data-t": "nc-fields", style: { display: "grid", gap: 8 } },
+    _h("select", { "data-t": "nc-reason", "aria-label": "Reason", value: v.reason || "", onChange: e => onChange({ ...v, reason: e.target.value }), style: fld }, _h("option", { value: "" }, "Why is it free? (required)"), NC_REASONS.map(r => _h("option", { key: r, value: r }, r))),
+    (v.reason === "Owner / family" || v.reason === "Staff") && _h("div", { "data-t": "nc-warn", style: { fontSize: 12, color: "#92400e", background: "#fffbeb", borderRadius: 8, padding: "7px 10px" } }, "GST can still apply on the market value when it is free for an owner, director or staff member. The app does not add it — please ask your CA."),
+    _h("input", { "data-t": "nc-note", "aria-label": "Note for the report", value: v.note || "", maxLength: 120, onChange: e => onChange({ ...v, note: e.target.value }), placeholder: "Note" + (v.reason === "Promotion / other" ? " (required)" : " (optional)") + ", only in the report", style: fld }),
+    !own && _h("input", { "data-t": "nc-appr", "aria-label": "Approved by", value: v.appr || "", maxLength: 40, onChange: e => onChange({ ...v, appr: e.target.value }), placeholder: "Approved by (required)", style: fld }));
+}
+const ncError = (v, user) => !v || !v.reason ? "Please choose why it is free" : v.reason === "Promotion / other" && !String(v.note || "").trim() ? "Please write a note for this complimentary bill" : user && user.role !== "Owner" && !String(v.appr || "").trim() ? "Please enter who approved it" : "";
+const ncClean = (v, user) => ({ reason: v.reason, note: String(v.note || "").trim().slice(0, 120), appr: (user && user.role === "Owner" ? (user.name || "Owner") : String(v.appr || "").trim()).slice(0, 40), by: BO.by(user) });
 
 // ── OWNER: FIX OR DELETE A WRONG ENTRY ──────────────────────────────
 // Owner-only. Works for a guest still in the hotel (wrong entry, or the
@@ -11570,6 +11782,7 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
     adults: String(b.adults || 1), children: String(b.children || 0), roomId: b.roomId, checkIn: b.checkIn, checkOut: b.checkOut,
     rate: String(Math.round((b.roomTotal || 0) / n0)), paymentMode: b.paymentMode || "Cash"
   });
+  const [co, setCo] = useState(b.co || null), coOK = hasFeature("corporate_gst") && !isNcBill(b) && !noGstBill(b);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
@@ -11578,7 +11791,7 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
   // keeps that split unless the rate or dates are changed here.
   const keepSegs = Array.isArray(b.rateSegments) && b.rateSegments.length > 1 && f.checkIn === b.checkIn && f.checkOut === b.checkOut && f.rate === String(Math.round((b.roomTotal || 0) / n0));
   const roomTotal = keepSegs ? (b.roomTotal || 0) : Math.round((Number(f.rate) || 0) * nights);
-  const roomChoices = (rooms || []).filter(r => r.id === b.roomId || !isActive || r.status !== "occupied");
+  const roomChoices = (rooms || []).filter(r => r.id === b.roomId || !isActive || (r.status !== "occupied" && r.status !== "ooo"));
   const lab = { fontSize: 11.5, fontWeight: 700, color: "var(--muted)", display: "block", marginBottom: 4 };
   const field = (k, label, props) => _h("div", null, _h("label", { htmlFor: "be-" + k, style: lab }, label), _h("input", Object.assign({ id: "be-" + k, value: f[k], onChange: e => set(k, e.target.value) }, props || {})));
   const save = async () => {
@@ -11586,6 +11799,7 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
     if (!f.name.trim()) return alert("Please enter the guest's name");
     if (!nights) return alert("Check-out date must be after the check-in date");
     if (!(Number(f.rate) >= 0)) return alert("Please enter a valid rate");
+    if (coOK && co) { const e = coError(co); if (e) return alert(e); }
     if (!isActive && reason.trim().length < 3) return alert("Please enter a reason for changing a settled bill");
     setBusy(true);
     try {
@@ -11595,6 +11809,7 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
         adults: String(Math.max(1, parseInt(f.adults, 10) || 1)), children: String(Math.max(0, parseInt(f.children, 10) || 0)),
         roomId: f.roomId, checkIn: f.checkIn, checkOut: f.checkOut, roomTotal,
         ...(Array.isArray(b.rateSegments) ? { rateSegments: keepSegs ? b.rateSegments : null } : {}),
+        ...(coOK && (co || b.co) ? { co: co ? cleanCo(co) : null } : {}),
         ...(isActive ? {} : { paymentMode: f.paymentMode })
       }, reason.trim().slice(0, 120));
     } finally { setBusy(false); }
@@ -11611,11 +11826,14 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
       field("adults", "ADULTS", { type: "number", min: 1 }),
       field("children", "CHILDREN", { type: "number", min: 0 }),
       _h("div", null, _h("label", { htmlFor: "be-roomId", style: lab }, "ROOM"), _h("select", { id: "be-roomId", value: f.roomId, onChange: e => set("roomId", e.target.value) }, roomChoices.map(r => _h("option", { key: r.id, value: r.id }, r.id + " · " + r.type + (r.id === b.roomId ? " (current)" : ""))))),
-      field("rate", "RATE ₹ / NIGHT", { type: "number", min: 0 }),
+      field("rate", b.nc && b.nc.room ? "RATE (COMPLIMENTARY)" : "RATE ₹ / NIGHT", { type: "number", min: 0, disabled: !!(b.nc && b.nc.room) }),
       field("checkIn", "CHECK-IN", { type: "date" }),
       field("checkOut", "CHECK-OUT", { type: "date" }),
-      !isActive && _h("div", { style: { gridColumn: "1 / -1" } }, _h("label", { htmlFor: "be-pay", style: lab }, "PAYMENT MODE"), _h("select", { id: "be-pay", value: f.paymentMode, onChange: e => set("paymentMode", e.target.value) }, ["Cash", "Card", "UPI", "Bank Transfer", "Online (OTA)", "Other"].map(m => _h("option", { key: m }, m))))),
-    _h("div", { style: { fontSize: 12.5, color: "var(--muted)", margin: "10px 0" } }, nights + " night × ", fmtMoney(Number(f.rate) || 0), " = ", _h("b", null, fmtMoney(roomTotal)), " room rent (GST extra)"),
+      !isActive && _h("div", { style: { gridColumn: "1 / -1" } }, _h("label", { htmlFor: "be-pay", style: lab }, "PAYMENT MODE"), _h("select", { id: "be-pay", value: f.paymentMode, onChange: e => set("paymentMode", e.target.value) }, ["Cash", "Card", "UPI", "Bank Transfer", "Online (OTA)", "Other"].concat(f.paymentMode === "Complimentary" ? ["Complimentary"] : []).map(m => _h("option", { key: m }, m))))),
+    coOK && _h("div", { "data-t": "be-co", style: { marginTop: 10, border: "1px solid var(--border)", borderRadius: 10, padding: 10 } },
+      _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, marginBottom: co ? 8 : 0 } }, _h("input", { type: "checkbox", "data-t": "be-co-on", checked: !!co, onChange: e => setCo(e.target.checked ? (b.co || {}) : null), style: { width: 18, height: 18, margin: 0 } }), "🏢 Company GST bill"),
+      co && _h(CompanyFields, { value: co, onChange: setCo })),
+    _h("div", { style: { fontSize: 12.5, color: "var(--muted)", margin: "10px 0" } }, nights + " night × ", fmtMoney(Number(f.rate) || 0), " = ", _h("b", null, fmtMoney(roomTotal)), " room rent" + (noGstBill(b) ? "" : " (GST extra)")),
     _h("div", null, _h("label", { htmlFor: "be-reason", style: lab }, isActive ? "REASON (optional)" : "REASON *"), _h("input", { id: "be-reason", value: reason, onChange: e => setReason(e.target.value), maxLength: 120, placeholder: "e.g. name was typed incorrectly" })),
     _h("button", { className: "btn-p", "data-t": "be-save", disabled: busy, onClick: save, style: { width: "100%", marginTop: 14 } }, busy ? "⏳ Saving..." : "💾 Save"));
 }
@@ -11784,7 +12002,7 @@ function BillingView({
         fontSize: 11,
         color: "var(--muted)"
       }
-    }, "incl. GST"))));
+    }, gstWord("incl. GST", b)))));
   })));
 }
 
@@ -14637,7 +14855,7 @@ function permsFor(permissions, role) {
   return p;
 }
 // Views that also need a plan feature / paid add-on.
-const FEATURE_GATED_VIEWS = { access: "roles", history: "history", storage: "storage", restaurant: "restaurant", drivers: "driver_commission", orders: "qr_any", kitchen: "qr_any", staff: "staff_attendance", stock: "stock", expenses: "expenses", cash: "cash_book", banquet: "banquet", kiosk: "kiosk" };
+const FEATURE_GATED_VIEWS = { access: "roles", history: "history", storage: "storage", restaurant: "restaurant", drivers: "driver_commission", orders: "qr_any", kitchen: "qr_any", staff: "staff_attendance", stock: "stock", expenses: "expenses", cash: "cash_book", banquet: "banquet", kiosk: "kiosk", ncbill: "nc_bill" };
 const ALL_FEATURES = [
   { id: "dash", label: "Dashboard", icon: "📊" },
   { id: "rooms", label: "Room list (from the Dashboard)", icon: "🏨" },
@@ -14656,7 +14874,8 @@ const ALL_FEATURES = [
   { id: "expenses", label: "Expenses", icon: "💸" },
   { id: "cash", label: "Cash Book (cash in/out, handover, day closing)", icon: "💵" },
   { id: "reports", label: "Reports", icon: "📈" },
-  { id: "editbill", label: "Edit room entries & bills (deleting stays with the Owner)", icon: "✏️", roles: ["Manager", "Receptionist"] }
+  { id: "editbill", label: "Edit room entries & bills (deleting stays with the Owner)", icon: "✏️", roles: ["Manager", "Receptionist"] },
+  { id: "ncbill", label: "Make complimentary (NC) bills", icon: "🎁", roles: ["Manager", "Receptionist", "Restaurant"] }
 ];
 // v5.49.1: a right, not a screen — the Owner can let a Manager / Receptionist
 // correct a check-in entry or a settled room bill. Off unless switched on.
@@ -14758,6 +14977,45 @@ function roBeep() {
       o.start(c.currentTime + t); o.stop(c.currentTime + t + 0.2);
     });
   } catch (e) {}
+}
+// Loud telephone-style ring for a guest waiting at the check-in desk (v5.50.1).
+// Browsers allow sound only after a touch / click, so the first touch in the
+// app switches it on.
+function deskRing() {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+    const c = roBeep._c || (roBeep._c = new C());
+    const play = () => {
+      const out = c.createDynamicsCompressor(), vol = c.createGain(); vol.gain.value = 0.9; out.connect(vol); vol.connect(c.destination);
+      const t0 = c.currentTime + 0.05;
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 2; k++) { // tring-tring × 3
+        const t = t0 + r * 1.5 + k * 0.55, g = c.createGain(); g.connect(out);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.8, t + 0.02); g.gain.setValueAtTime(0.8, t + 0.34); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+        for (let i = 0; i < 10; i++) { const o = c.createOscillator(); o.type = "square"; o.frequency.value = i % 2 ? 1320 : 1050; o.connect(g); o.start(t + i * 0.042); o.stop(t + (i + 1) * 0.042); }
+      }
+      deskRing.count = (deskRing.count || 0) + 1;
+    };
+    if (c.state === "suspended") c.resume().then(play).catch(() => {}); else play();
+  } catch (e) {}
+}
+// Always on while staff are logged in (any screen), draws nothing. Uses the
+// same live list as the bar on the Dashboard.
+function DeskRinger() {
+  useEffect(() => {
+    let seen = null, off = null, iv = null, gone = false;
+    const wake = () => { try { const C = window.AudioContext || window.webkitAudioContext; if (!C) return; const c = roBeep._c || (roBeep._c = new C()); if (c.state === "suspended") c.resume().catch(() => {}); } catch (e) {} };
+    const take = v => {
+      const L = (Array.isArray(v) ? v : []).filter(x => x && x.kind === "in");
+      const fresh = L.filter(x => seen ? !seen.has(x.id) : Date.now() - (Number(x.at) || 0) < 120000);
+      seen = new Set([...(seen || []), ...L.map(x => x.id)]);
+      if (fresh.length) deskRing();
+    };
+    const poll = () => { if (iv || gone) return; const f = () => { if (!document.hidden) Kiosk.queue().then(take).catch(() => {}); }; f(); iv = setInterval(f, 15000); };
+    try { if (!window._db) throw new Error("offline"); off = WS._ref(Kiosk.Q).onSnapshot(sn => take(sn.exists ? sn.data().value : []), () => poll()); } catch (e) { poll(); }
+    wake(); document.addEventListener("pointerdown", wake);
+    return () => { gone = true; if (iv) clearInterval(iv); if (off) off(); document.removeEventListener("pointerdown", wake); };
+  }, []);
+  return null;
 }
 function roTimeAgo(ms) {
   const m = Math.max(0, Math.round((Date.now() - (Number(ms) || 0)) / 60000));
@@ -16595,7 +16853,7 @@ function TableTabsPanel({ user, openHtmlBill, onBilled }) {
       const b = {
         id, date: localDateStr(now), time: localTimeStr(now), cust: cust.trim().slice(0, 60), phone: ph.slice(0, 20), table: t,
         items: lines.map(i => ({ name: i.name, price: i.price, qty: i.qty, cat: i.cat })), payMode, source: "table_qr",
-        rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
+        rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, ...(g.noGst ? { noGst: true } : {}), taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
         by: String(user && (user.name || user.u) || "").slice(0, 40), kot: "", createdAt: now.toISOString()
       };
       const all = await RestaurantBills.append(b);
@@ -16637,7 +16895,7 @@ function TableTabsPanel({ user, openHtmlBill, onBilled }) {
 // bill before payment, discount, move / join tables, split, or put the
 // whole table on a hotel room's bill. Uses the same running tabs as the
 // table QR orders (TableTabs), so QR and waiter orders sit on one bill.
-function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBilled, onAddCharge, onSaveTables }) {
+function TableFloor({ canNc, user, profile, rooms, bookings, menu, openHtmlBill, onBilled, onAddCharge, onSaveTables }) {
   const _h = React.createElement;
   const boss = !!(user && (user.role === "Owner" || user.role === "Manager"));
   const [data, setData] = useState({ tabs: {} });
@@ -16658,6 +16916,9 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
   const [phone, setPhone] = useState("");
   const [roomBk, setRoomBk] = useState("");
   const [settle, setSettle] = useState("");
+  const [kind, setKind] = useState("normal"), [co, setCo] = useState({}), [ncV, setNcV] = useState({}); // normal | co | nc
+  const isNc = kind === "nc" && canNc, isCo = kind === "co" && hasFeature("corporate_gst") && !noGstNow();
+  const resetKind = () => { setKind("normal"); setCo({}); setNcV({}); };
   const load = () => TableTabs.get().then(setData).catch(() => {});
   useEffect(() => { load(); const iv = setInterval(() => { if (!document.hidden) { load(); setNow(Date.now()); } }, 10000); return () => clearInterval(iv); }, []);
   const saved = Array.isArray(profile && profile.restaurantTables) ? profile.restaurantTables : [];
@@ -16674,7 +16935,7 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
   const by = String(user && (user.name || user.u) || "").slice(0, 40);
   const field = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 13.5 };
   const guestAt = t => { const id = TableTabs.roomOf(tabOf(t)); return id ? (bookings || []).find(b => b.id === id && b.status === "active") || null : null; };
-  const openT = t => { const g = guestAt(t); setSel(t); setPane("items"); setCart({}); setNote(""); setTake({}); setDVal(""); setSettle(""); setCust(""); setPhone(""); setRoomBk(g ? g.id : ""); };
+  const openT = t => { const g = guestAt(t); resetKind(); setSel(t); setPane("items"); setCart({}); setNote(""); setTake({}); setDVal(""); setSettle(""); setCust(""); setPhone(""); setRoomBk(g ? g.id : ""); };
   const close = () => { setSel(""); setPane("items"); setCart({}); };
   // items picked on the menu but not sent yet must not be forgotten
   const unsent = () => Object.keys(cart).length > 0;
@@ -16718,27 +16979,37 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
     const n = new Date();
     return { date: localDateStr(n), time: localTimeStr(n), cust: cust.trim().slice(0, 60), phone: phone.trim().slice(0, 20), table: sel,
       items: lines.map(i => ({ name: i.name, price: i.price, qty: i.qty, cat: i.cat })), payMode,
-      rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
+      rate: g.rate, sac: g.sac, ruleId: g.ruleId, inclusive: g.inclusive, ...(g.noGst ? { noGst: true } : {}), taxable: g.taxable, cgst: g.cgst, sgst: g.sgst, total: g.total,
       ...(g.discount ? { gross: g.gross, discount: g.discount, discLabel: g.discLabel } : {}),
       ...(g.settledFrom ? { settledFrom: g.settledFrom } : {}),
+      ...(isCo ? { co: cleanCo(co) } : {}),
       by, kot: "", createdAt: n.toISOString(), ...(extra || {}) };
   };
-  const preview = () => { const ls = billLines(); if (!ls.length || settleBad(ls)) return; openHtmlBill({ ...draft(ls), id: "PREVIEW", preview: true }); AuditLog.add("TABLE_BILL_PREVIEW", label(sel)); };
+  const preview = () => { const ls = billLines(); if (!ls.length || settleBad(ls)) return; if (isCo && coError(co)) { alert(coError(co)); return; } openHtmlBill({ ...draft(ls), id: "PREVIEW", preview: true }); AuditLog.add("TABLE_BILL_PREVIEW", label(sel)); };
   const makeBill = () => run(async () => {
     const tab = tabOf(sel); if (!tab) return;
-    const ls = billLines(); if (!ls.length || settleBad(ls)) return;
+    const ls = billLines(); if (!ls.length || (settleBad(ls) && !isNc)) return;
     const ph = phone.trim();
     if (ph && ph.replace(/\D/g, "").length < 10) { alert("Enter a 10-digit phone number (or leave blank)"); return; }
+    if (isCo && coError(co)) { alert(coError(co)); return; }
+    if (isNc) { const e = ncError(ncV, user) || (!cust.trim() ? "Please enter the guest's name for a complimentary bill" : ""); if (e) { alert(e); return; } if (!window.confirm("Make a complimentary (NC) bill for " + cust.trim() + "?\n" + ls.reduce((s, l) => s + l.qty, 0) + " items worth " + fmtMoney(sum(ls)) + " will be free.")) return; }
     const all = linesOf(sel);
     const whole = ls.length === all.length && ls.every(l => { const a = all.find(x => x.id === l.id && x.price === l.price); return a && a.qty === l.qty; });
-    const id = await generateDocumentNumber("RB");
+    const id = await generateDocumentNumber(isNc ? "NC" : "RB");
     const b = { id, ...draft(ls, { source: "table" }) };
+    if (isNc) { // free: every amount 0, the worth is kept only in b.nc
+      const value = sum(ls);
+      ["gross", "discount", "discLabel", "settledFrom"].forEach(k => delete b[k]);
+      Object.assign(b, { items: b.items.map(i => ({ ...i, price: 0, ncPrice: i.price })), taxable: 0, cgst: 0, sgst: 0, total: 0, payMode: "Complimentary", nc: { all: true, ...ncClean(ncV, user), at: b.createdAt, value, foodValue: value } });
+      AuditLog.add("NC_BILL", id + " · " + label(sel) + " · value " + fmtMoney(value) + " · " + b.nc.reason + " · approved by " + b.nc.appr);
+    }
+    if (isCo) CompanyStore.remember(co).catch(e => console.warn("company:", e.message));
     const saved = await RestaurantBills.append(b);
     if (whole) await TableTabs.closeOrders(sel, tab.orders.map(o => o.qr));
     else await TableTabs.addOrder(sel, { qr: "P" + id, at: Date.now(), items: ls.map(l => ({ id: l.id, name: l.name, price: l.price, qty: -l.qty, cat: l.cat })), by, paid: id });
-    AuditLog.add("TABLE_BILL", label(sel) + " · " + id + " · " + fmtMoney(b.total) + " · " + payMode + (b.discount ? " · discount " + fmtMoney(b.discount) : "") + (b.settledFrom ? " · settled " + fmtMoney(b.settledFrom) + " → " + fmtMoney(b.total) : "") + (whole ? "" : " · part bill"));
+    AuditLog.add("TABLE_BILL", label(sel) + " · " + id + " · " + fmtMoney(b.total) + " · " + b.payMode + (b.discount ? " · discount " + fmtMoney(b.discount) : "") + (b.settledFrom ? " · settled " + fmtMoney(b.settledFrom) + " → " + fmtMoney(b.total) : "") + (whole ? "" : " · part bill"));
     if (onBilled) onBilled(saved);
-    if (whole) close(); else { setTake({}); setDVal(""); setSettle(""); setCust(""); setPhone(""); setPane("items"); }
+    resetKind(); if (whole) close(); else { setTake({}); setDVal(""); setSettle(""); setCust(""); setPhone(""); setPane("items"); }
     openHtmlBill(b);
   });
   const moveTo = t => run(async () => {
@@ -16811,11 +17082,14 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
           _h("button", { className: "btn-s", "aria-label": "Less " + l.name, onClick: () => setTake(x => ({ ...x, [k]: Math.max(0, q - 1) })), style: { width: 32, padding: "4px 0" } }, "−"),
           _h("b", { "data-t": "tf-split-q", style: { minWidth: 34, textAlign: "center" } }, q + "/" + l.qty),
           _h("button", { className: "btn-s", "aria-label": "More " + l.name, onClick: () => setTake(x => ({ ...x, [k]: Math.min(l.qty, q + 1) })), style: { width: 32, padding: "4px 0" } }, "+")); }),
-      boss && _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
+      (canNc || (hasFeature("corporate_gst") && !noGstNow())) && _h("div", { "data-t": "tf-kind", style: { display: "flex", gap: 6 } }, [["normal", "🧾 Normal"]].concat(hasFeature("corporate_gst") && !noGstNow() ? [["co", "🏢 Company GST"]] : []).concat(canNc ? [["nc", "🎁 Complimentary"]] : []).map(([k, l]) => _h("button", { key: k, "data-t": "tf-kind-" + k, "aria-pressed": kind === k, onClick: () => setKind(k), style: { flex: 1, padding: "9px 4px", borderRadius: 10, border: "1.5px solid " + (kind === k ? "var(--navy)" : "var(--border)"), background: kind === k ? "var(--navy)" : "#fff", color: kind === k ? "#fff" : "var(--navy)", fontSize: 12.5, fontWeight: 700, cursor: "pointer" } }, l))),
+      isCo && _h(CompanyFields, { value: co, onChange: setCo }),
+      isNc && _h(NcFields, { value: ncV, onChange: setNcV, user }),
+      boss && !isNc && _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
         _h("span", { style: { fontSize: 12.5, fontWeight: 700 } }, "Discount"),
         _h("select", { "data-t": "tf-disc-type", "aria-label": "Discount type", value: dType, onChange: e => setDType(e.target.value), style: { ...field, width: 70 } }, _h("option", { value: "pct" }, "%"), _h("option", { value: "amt" }, "₹")),
         _h("input", { "data-t": "tf-disc", "aria-label": "Discount", type: "number", min: 0, value: dVal, onChange: e => setDVal(e.target.value), placeholder: "0", style: { ...field, flex: 1 } })),
-      boss && _h("div", null,
+      boss && !isNc && _h("div", null,
         _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
           _h("span", { style: { fontSize: 12.5, fontWeight: 700 } }, "Settlement ₹"),
           _h("input", { "data-t": "tf-settle", "aria-label": "Settlement amount", type: "number", inputMode: "numeric", min: 1, step: 1, value: settle, onChange: e => setSettle(e.target.value), placeholder: full ? "Optional — bill is " + full : "Optional", style: { ...field, flex: 1 } })),
@@ -16823,18 +17097,19 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
           : g && g.settledFrom ? _h("div", { "data-t": "tf-settle-note", style: { fontSize: 12, color: "#15803d", marginTop: 4 } }, "Bill " + fmtMoney(g.settledFrom) + " → final " + fmtMoney(g.total) + " (" + fmtMoney(g.settledFrom - g.total) + " less)")
           : _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 4 } }, "If the guest pays a round figure, enter it — the final bill and sales will be that amount.")),
       _h("div", { style: { display: "flex", gap: 6 } },
-        _h("input", { "aria-label": "Customer name", value: cust, maxLength: 60, onChange: e => setCust(e.target.value), placeholder: "Customer name (optional)", style: field }),
+        _h("input", { "aria-label": "Customer name", value: cust, maxLength: 60, onChange: e => setCust(e.target.value), placeholder: isNc ? "Guest name (required)" : "Customer name (optional)", style: field }),
         _h("input", { "aria-label": "Phone", value: phone, maxLength: 15, inputMode: "tel", onChange: e => setPhone(e.target.value), placeholder: "Phone (optional)", style: field })),
-      _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 } }, ["Cash", "UPI", "Card"].map(m => _h("button", { key: m, "data-t": "tf-pay-" + m, onClick: () => setPayMode(m), "aria-pressed": payMode === m, style: { padding: "9px 4px", borderRadius: 10, border: "1.5px solid " + (payMode === m ? "var(--navy)" : "var(--border)"), background: payMode === m ? "var(--navy)" : "#fff", color: payMode === m ? "#fff" : "var(--navy)", fontWeight: 700, cursor: "pointer" } }, m))),
-      g && _h("div", { "data-t": "tf-bill-sum", style: { fontSize: 13, background: "var(--cream)", borderRadius: 12, padding: 10 } },
+      _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 } }, (isNc ? [] : ["Cash", "UPI", "Card"]).map(m => _h("button", { key: m, "data-t": "tf-pay-" + m, onClick: () => setPayMode(m), "aria-pressed": payMode === m, style: { padding: "9px 4px", borderRadius: 10, border: "1.5px solid " + (payMode === m ? "var(--navy)" : "var(--border)"), background: payMode === m ? "var(--navy)" : "#fff", color: payMode === m ? "#fff" : "var(--navy)", fontWeight: 700, cursor: "pointer" } }, m))),
+      g && isNc && _h("div", { "data-t": "tf-nc-sum", style: { fontSize: 13, background: "#f5f3ff", borderRadius: 12, padding: 10, display: "flex", justifyContent: "space-between" } }, _h("span", null, "Free items worth " + fmtMoney(sum(bl))), _h("b", null, "Guest pays ₹0")),
+      g && !isNc && _h("div", { "data-t": "tf-bill-sum", style: { fontSize: 13, background: "var(--cream)", borderRadius: 12, padding: 10 } },
         g.discount > 0 && _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Items"), _h("b", null, fmtMoney(g.gross))),
         g.discount > 0 && _h("div", { style: { display: "flex", justifyContent: "space-between", color: "#15803d" } }, _h("span", null, "Discount" + (g.discLabel ? " (" + g.discLabel + ")" : "")), _h("b", null, "− " + fmtMoney(g.discount))),
-        _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Taxable"), _h("b", null, fmtMoney(g.taxable))),
-        _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "GST @ " + (g.rate * 100).toFixed(0) + "%"), _h("b", null, fmtMoney(g.gst))),
+        !g.noGst && _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "Taxable"), _h("b", null, fmtMoney(g.taxable))),
+        !g.noGst && _h("div", { style: { display: "flex", justifyContent: "space-between" } }, _h("span", null, "GST @ " + (g.rate * 100).toFixed(0) + "%"), _h("b", null, fmtMoney(g.gst))),
         _h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 16, marginTop: 4 } }, _h("b", null, "Total"), _h("b", { "data-t": "tf-total" }, fmtMoney(g.total)))),
       _h("div", { style: { display: "flex", gap: 6 } },
-        _h("button", { className: "btn-s", "data-t": "tf-preview2", disabled: !bl.length || bad, onClick: preview, style: { flex: 1 } }, "🖨️ Print bill"),
-        _h("button", { className: "btn-p", "data-t": "tf-confirm", disabled: busy || !bl.length || bad, onClick: makeBill, style: { flex: 1.4 } }, busy ? "Making bill…" : "✅ Paid — make bill")));
+        !isNc && _h("button", { className: "btn-s", "data-t": "tf-preview2", disabled: !bl.length || bad, onClick: preview, style: { flex: 1 } }, "🖨️ Print bill"),
+        _h("button", { className: "btn-p", "data-t": "tf-confirm", disabled: busy || !bl.length || (bad && !isNc), onClick: makeBill, style: { flex: 1.4 } }, busy ? "Making bill…" : isNc ? "🎁 Make complimentary bill" : "✅ Paid — make bill")));
   } else if (pane === "move") {
     body = _h("div", { style: { padding: 14 } },
       _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 8 } }, "Pick a free table to move, or a running table to join both into one bill."),
@@ -16845,7 +17120,7 @@ function TableFloor({ user, profile, rooms, bookings, menu, openHtmlBill, onBill
     body = _h("div", { style: { padding: 14, display: "grid", gap: 8 } },
       active.length === 0 ? _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "No guests are checked in right now.")
         : _h("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, active.map(b => _h("button", { key: b.id, "data-t": "tf-room-pick", onClick: () => setRoomBk(b.id), "aria-pressed": roomBk === b.id, style: { padding: "8px 10px", borderRadius: 10, border: "1.5px solid " + (roomBk === b.id ? "var(--gold)" : "var(--border)"), background: roomBk === b.id ? "#fff7e6" : "#fff", cursor: "pointer", textAlign: "left" } }, _h("div", { style: { fontWeight: 800, color: "var(--navy)" } }, "Room " + b.roomId), _h("div", { style: { fontSize: 11, color: "var(--muted)", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b.name)))),
-      _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "The whole table (" + fmtMoney(amt) + ") goes on the room's bill; GST is worked out on the room invoice at check-out."),
+      _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "The whole table (" + fmtMoney(amt) + ") goes on the room's bill" + gstWord("; GST is worked out on the room invoice at check-out") + "."),
       _h("button", { className: "btn-p", "data-t": "tf-room-confirm", disabled: busy || !roomBk || !ls.length, onClick: () => toRoom() }, "🛏️ Put on room bill"));
   } else {
     // v5.48.5: one screen — the order so far on top, the menu right below it
@@ -17718,7 +17993,7 @@ function StaffView({ user }) {
   if (tab === "month" && boss) body = _h(AttMonthView, { user, staff });
   if (tab === "pay" && boss) body = _h(StaffPay, { user, staff: active });
   if (tab === "staff" && boss) body = _h(StaffList, { user, staff, onSaved: load });
-  return boPage("👥 Staff", "Selfie attendance, monthly salary, advances.", _h(React.Fragment, null, boTabs(tabs, tab, setTab), body));
+  return boPage("👥 Staff", (hasFeature("att_photo") ? "Selfie attendance" : "Attendance") + ", monthly salary, advances.", _h(React.Fragment, null, boTabs(tabs, tab, setTab), body));
 }
 function AttPunch({ user, staff }) {
   const _h = React.createElement;
@@ -17730,18 +18005,19 @@ function AttPunch({ user, staff }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   useEffect(() => { AttStore.list(BO.ym()).then(l => setToday(l.filter(p => p.d === localDateStr()))); }, [msg]);
+  const photo = hasFeature("att_photo"); // paid add-on (v5.50.3): without it IN / OUT is marked with no photo
   const reset = () => { setSel(null); setPin(""); setOk(false); setShot(""); };
   const pick = s => { setMsg(""); setSel(s); setPin(""); setShot(""); setOk(!s.pin); };
   const checkPin = async () => { if ((await StaffStore.pinHash(sel.id, pin)) === sel.pin) setOk(true); else { alert("Wrong PIN"); setPin(""); } };
   const last = s => today.filter(p => p.sid === s.id).sort((a, b) => b.t - a.t)[0];
   const punch = async type => {
-    if (!shot) { alert("Take the selfie first"); return; }
+    if (photo && !shot) { alert("Take the selfie first"); return; }
     setBusy(true);
     try {
       const now = new Date(), id = BO.id("A");
-      const p = { id, sid: sel.id, t: now.getTime(), d: localDateStr(now), type, src: "selfie", by: BO.by(user) };
+      const p = { id, sid: sel.id, t: now.getTime(), d: localDateStr(now), type, src: photo ? "selfie" : "app", by: BO.by(user) };
       await AttStore.add(p);
-      AttStore.putSelfie(p.d, id, shot).catch(() => {});
+      if (photo) AttStore.putSelfie(p.d, id, shot).catch(() => {});
       AuditLog.add("ATTENDANCE_" + type.toUpperCase(), sel.name + " · " + localTimeStr(now));
       setMsg("✅ " + sel.name + " — " + (type === "in" ? "IN" : "OUT") + " at " + localTimeStr(now));
       reset();
@@ -17759,14 +18035,14 @@ function AttPunch({ user, staff }) {
     _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 } }, _h("b", { style: { fontSize: 17 } }, sel.name), _h("button", { className: "btn-s", onClick: reset, style: { width: "auto", padding: "5px 10px" } }, "✕")),
     !ok ? _h("div", null, _h("label", { style: BO_LABEL }, "Your 4-digit PIN"), _h("input", { "data-t": "att-pin", type: "password", inputMode: "numeric", maxLength: 4, value: pin, onChange: e => setPin(e.target.value.replace(/\D/g, "")), style: { ...BO_FIELD, fontSize: 20, letterSpacing: 8, textAlign: "center" } }),
         _h("button", { className: "btn-p", "data-t": "att-pin-ok", disabled: pin.length !== 4, onClick: checkPin, style: { width: "100%", marginTop: 8 } }, "Next"))
-      : !shot ? _h(SelfieCam, { onShot: setShot })
+      : photo && !shot ? _h(SelfieCam, { onShot: setShot })
       : _h("div", { style: { textAlign: "center" } },
-        _h("img", { src: shot, alt: "Selfie", "data-t": "att-shot", style: { width: 160, borderRadius: 14 } }),
+        photo && _h("img", { src: shot, alt: "Selfie", "data-t": "att-shot", style: { width: 160, borderRadius: 14 } }),
         _h("div", { style: { fontSize: 12, color: "var(--muted)", margin: "6px 0 10px" } }, new Date().toLocaleString("en-IN")),
         _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
           _h("button", { className: "btn-p", "data-t": "att-in", disabled: busy, onClick: () => punch("in"), style: { background: next === "in" ? "#15803d" : "#94a3b8" } }, "🟢 IN"),
           _h("button", { className: "btn-p", "data-t": "att-out", disabled: busy, onClick: () => punch("out"), style: { background: next === "out" ? "#b91c1c" : "#94a3b8" } }, "🔴 OUT")),
-        _h("button", { className: "btn-s", onClick: () => setShot(""), style: { marginTop: 8, width: "auto", padding: "5px 10px", fontSize: 12 } }, "Retake")));
+        photo && _h("button", { className: "btn-s", onClick: () => setShot(""), style: { marginTop: 8, width: "auto", padding: "5px 10px", fontSize: 12 } }, "Retake")));
 }
 function AttToday({ user, staff }) {
   const _h = React.createElement;
@@ -17776,7 +18052,7 @@ function AttToday({ user, staff }) {
   const [sf, setSf] = useState({});
   const [man, setMan] = useState(null);
   const [big, setBig] = useState("");
-  const load = () => { AttStore.list(BO.ym(d)).then(l => setPs(l.filter(p => p.d === d))); AttStore.selfies(d).then(setSf); };
+  const load = () => { AttStore.list(BO.ym(d)).then(l => setPs(l.filter(p => p.d === d))); if (hasFeature("att_photo")) AttStore.selfies(d).then(setSf); };
   useEffect(() => { load(); }, [d]);
   const saveManual = async () => {
     if (!man.sid || !man.time) return;
@@ -17991,7 +18267,8 @@ async function boLoadMonth(ym, bookings, rooms) {
     const dues = withC.filter(x => (x.e.status === "booked" || x.e.status === "done") && x.c.due > 0).sort((a, b) => String(a.e.date).localeCompare(String(b.e.date)));
     bq = { cfg, billed, inMonth, pays, dues };
   }
-  return { days, roomRows, rb, exp, stock, staff, bq };
+  // v5.50.0: complimentary restaurant bills are not sales
+  return { days, roomRows, rb: rb.filter(x => !x.nc), rbNc: rb.filter(x => x.nc), exp, stock, staff, bq };
 }
 function ReportsView({ user, bookings, rooms }) {
   const _h = React.createElement;
@@ -18048,7 +18325,8 @@ function ReportsView({ user, bookings, rooms }) {
   // v5.48.2: tabbed report with charts
   const C = REP_COLORS;
   const hasRest = hasFeature("restaurant") || R && R.bills > 0;
-  const tabs = R ? [["overview", "📊 Overview"], ["rooms", "🛏️ Rooms"]].concat(hasRest ? [["rest", "🍽️ Restaurant"]] : []).concat(R.bq ? [["bq", "🎉 Banquet"]] : []).concat(hasFeature("expenses") ? [["exp", "💸 Expenses"]] : []).concat(R.stock ? [["stock", "📦 Stock"]] : []).concat(r.staff ? [["staff", "👥 Staff"]] : []).concat([["days", "📅 Day by day"]]) : [];
+  const ncTab = hasFeature("nc_bill") && !!user && user.role === "Owner"; // what free bills were worth: Owner only
+  const tabs = R ? [["overview", "📊 Overview"], ["rooms", "🛏️ Rooms"]].concat(hasRest ? [["rest", "🍽️ Restaurant"]] : []).concat(R.bq ? [["bq", "🎉 Banquet"]] : []).concat(hasFeature("expenses") ? [["exp", "💸 Expenses"]] : []).concat(R.stock ? [["stock", "📦 Stock"]] : []).concat(r.staff ? [["staff", "👥 Staff"]] : []).concat(hasFeature("corporate_gst") ? [["co", "🏢 Company GST"]] : []).concat(ncTab ? [["nc", "🎁 Complimentary"]] : []).concat([["days", "📅 Day by day"]]) : [];
   const t = tabs.some(x => x[0] === tab) ? tab : "overview";
   const dayLbl = d => Number(d.slice(8)) + " " + BO.ymLabel(ym).split(" ")[0].slice(0, 3);
   const incomeSeries = [{ k: "room", label: "Rooms", color: C.room }].concat(hasRest ? [{ k: "rest", label: "Restaurant", color: C.rest }] : []).concat(R && R.bq ? [{ k: "bq", label: "Banquet", color: C.bq }] : []);
@@ -18057,7 +18335,7 @@ function ReportsView({ user, bookings, rooms }) {
     const byRoom = {}; r.roomRows.forEach(x => { const k = "Room " + (x.b.roomId || "?"); byRoom[k] = (byRoom[k] || 0) + x.total; });
     const roomAmt = sum(r.roomRows, x => x.room), food = sum(r.roomRows, x => x.food), other = sum(r.roomRows, x => x.other);
     return _h(React.Fragment, null,
-      repKpis([["Check-outs", String(R.rooms)], ["Room bills", money(R.roomTot)], ["Average bill", R.rooms ? money(R.roomTot / R.rooms) : "—"], ["GST collected", money(R.roomGst)]]),
+      repKpis([["Check-outs", String(R.rooms)], ["Room bills", money(R.roomTot)], ["Average bill", (n => n ? money(R.roomTot / n) : "—")(r.roomRows.filter(x => !isNcBill(x.b)).length)], ["GST collected", money(R.roomGst)]]),
       card("Room bills by day", _h(RepDayBars, { days: R.daily, series: [{ k: "room", label: "Rooms", color: C.room }], dayLbl, money }), "rep-rooms-daily"),
       card("What the room bills were for", _h(RepMix, { parts: [{ label: "Room rent", v: roomAmt, color: C.room }, { label: "Food on room bill", v: food, color: C.rest }, { label: "Other charges", v: other, color: C.other }, { label: "GST", v: R.roomGst, color: C.gst }], money }), "rep-rooms-mix"),
       card("Top rooms by billing", _h(RepHBars, { rows: Object.keys(byRoom).map(k => ({ k, v: byRoom[k] })).sort((a, b) => b.v - a.v).slice(0, 10), color: C.room, money, empty: "No check-outs this month." }), "rep-rooms-top"));
@@ -18108,9 +18386,66 @@ function ReportsView({ user, bookings, rooms }) {
         card("👥 Staff salary", _h(React.Fragment, null,
           _h(RepHBars, { rows: r.staff.map(s => ({ k: s.st.name, v: s.earned, note: s.paidDays + " days" + (s.due > 0 ? " · due " + money(s.due) : "") })).sort((a, b) => b.v - a.v), color: C.staff, money, empty: "No staff yet." }),
           _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 8, paddingTop: 6 } }, line("Total earned", money(sum(r.staff, s => s.earned)), true))), "rep-staff")),
+      t === "co" && _h(RepCompany, { r, ym, money, card }),
+      t === "nc" && ncTab && _h(RepNc, { r, ym, money, card }),
       t === "days" && card("📅 Day by day", _h("div", { style: { overflowX: "auto" } }, _h("table", { style: { width: "100%", fontSize: 12.5, borderCollapse: "collapse" } },
         _h("thead", null, _h("tr", null, ["Date", "Rooms"].concat(hasRest ? ["Restaurant"] : []).concat(R.bq ? ["Banquet"] : []).concat(hasFeature("expenses") ? ["Expenses"] : []).map(h => _h("th", { key: h, style: { textAlign: h === "Date" ? "left" : "right", padding: "6px 8px", borderBottom: "1.5px solid var(--border)", color: "var(--muted)", fontSize: 11.5 } }, h)))),
         _h("tbody", null, R.daily.filter(x => x.room || x.rest || x.exp || x.bq).map((x, i) => _h("tr", { key: x.d, style: { background: i % 2 ? "#f8fafc" : "transparent" } }, _h("td", { style: { padding: "5px 8px" } }, dayLbl(x.d)), _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.room ? money(x.room) : "—"), hasRest && _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.rest ? money(x.rest) : "—"), R.bq && _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.bq ? money(x.bq) : "—"), hasFeature("expenses") && _h("td", { style: { textAlign: "right", padding: "5px 8px" } }, x.exp ? money(x.exp) : "—")))))), "rep-daily"))));
+}
+
+// ── Company (B2B) and complimentary reports (v5.50.0) ──────────────────
+const repTable = (heads, rows, dt) => { const _h = React.createElement; return _h("div", { style: { overflowX: "auto" } }, _h("table", { "data-t": dt, style: { width: "100%", fontSize: 12.5, borderCollapse: "collapse" } },
+  _h("thead", null, _h("tr", null, heads.map((h, i) => _h("th", { key: i, style: { textAlign: h[1] ? "right" : "left", padding: "6px 8px", borderBottom: "1.5px solid var(--border)", color: "var(--muted)", fontSize: 11.5, whiteSpace: "nowrap" } }, h[0])))),
+  _h("tbody", null, rows.map((x, i) => _h("tr", { key: i, style: { background: i % 2 ? "#f8fafc" : "transparent" } }, x.map((c, j) => _h("td", { key: j, style: { textAlign: heads[j][1] ? "right" : "left", padding: "6px 8px", verticalAlign: "top", whiteSpace: heads[j][1] ? "nowrap" : "normal" } }, c))))))); };
+// one row per bill: { d, no, co, src, total, rates: [{ rate, taxable, gst }] }
+function companyBills(r) {
+  const out = [], grp = {};
+  const merge = (a, b) => { b.forEach(x => { const f = a.find(y => y.rate === x.rate); if (f) { f.taxable += x.taxable; f.gst += x.gst; } else a.push({ ...x }); }); return a; };
+  r.roomRows.forEach(x => {
+    if (!x.b.co || !x.b.co.gstin || isNcBill(x.b)) return;
+    const G = calcBillGST(x.b), rates = gstRateRows(G), k = x.b.groupBill && x.b.invoiceNo;
+    if (k && grp[k]) { grp[k].total += x.total; grp[k].src += ", " + x.b.roomId; merge(grp[k].rates, rates); return; }
+    const row = { d: x.d, no: x.b.invoiceNo || x.b.id, co: x.b.co, src: "Room " + x.b.roomId, total: x.total, rates }; if (k) grp[k] = row; out.push(row);
+  });
+  r.rb.forEach(b => { if (b.co && b.co.gstin) out.push({ d: b.date, no: b.id, co: b.co, src: "Restaurant", total: BO.num(b.total), rates: [{ rate: Math.round(BO.num(b.rate) * 10000) / 100, taxable: BO.num(b.taxable), gst: BO.num(b.cgst) + BO.num(b.sgst) }] }); });
+  if (r.bq) r.bq.billed.forEach(x => { const c = x.e.client || {}; if (c.gstin) out.push({ d: x.d, no: (x.e.final && x.e.final.billNo) || x.e.billNo || x.e.id, co: { name: c.name, addr: c.addr, gstin: c.gstin }, src: "Banquet", total: x.c.total, rates: [{ rate: Math.round(BO.num(x.c.rate != null ? x.c.rate : x.e.gstRate) * 10000) / 100, taxable: x.c.taxable, gst: x.c.gst }] }); });
+  return out.sort((a, b) => String(a.d).localeCompare(b.d) || String(a.no).localeCompare(b.no));
+}
+function RepCompany({ r, ym, money, card }) {
+  const _h = React.createElement, L = companyBills(r), S = (a, f) => a.reduce((t, x) => t + BO.num(f(x)), 0);
+  const tax = x => S(x.rates, y => y.taxable), gst = x => S(x.rates, y => y.gst);
+  const all = S(r.roomRows, x => x.total) + S(r.rb, x => x.total) + (r.bq ? S(r.bq.billed, x => x.c.total) : 0), b2b = S(L, x => x.total);
+  const by = {}; L.forEach(x => { by[x.co.gstin] = by[x.co.gstin] || { k: x.co.name || x.co.gstin, v: 0, n: 0 }; by[x.co.gstin].v += x.total; by[x.co.gstin].n++; });
+  const csv = () => { const mine = deriveStateFromGSTIN(invoiceHeader().gstin), pos = mine ? mine.code + "-" + mine.name : ""; const O = [["GSTIN of company", "Company", "Invoice number", "Invoice date", "Invoice value", "Place of supply", "Rate %", "Taxable value", "CGST", "SGST", "Bill type"].join(",")];
+    L.forEach(x => x.rates.forEach(y => { const c = splitCgstSgst(y.gst); O.push([x.co.gstin, x.co.name, x.no, fmtDate(x.d), x.total, pos, y.rate, y.taxable, c.cgst, c.sgst, x.src].map(BO.csvCell).join(",")); })); downloadCSV(O.join("\n"), "AtithiBook_Company_GST_" + ym + ".csv"); };
+  return _h(React.Fragment, null,
+    repKpis([["Company bills (B2B)", String(L.length), money(b2b) + " incl. GST"], ["Taxable value", money(S(L, tax))], ["GST on company bills", money(S(L, gst))], ["Other customers (B2C)", money(all - b2b), "incl. GST"]]),
+    card("By company", _h(RepHBars, { rows: Object.keys(by).map(k => ({ k: by[k].k, v: by[k].v, note: by[k].n + (by[k].n === 1 ? " bill" : " bills") })).sort((a, b) => b.v - a.v), color: REP_COLORS.room, money, empty: "No company bills this month." }), "rep-co-by"),
+    L.length > 0 && card("Bills for GSTR-1", _h(React.Fragment, null,
+      _h("button", { className: "btn-s", "data-t": "rep-co-csv", onClick: csv, style: { width: "auto", padding: "7px 12px", fontSize: 12, marginBottom: 8 } }, "⬇️ CSV for your CA"),
+      repTable([["Date"], ["Bill"], ["Company"], ["Taxable", 1], ["GST", 1], ["Total", 1]], L.map(x => [fmtDate(x.d), _h("span", null, _h("b", null, x.no), _h("br"), x.src), _h("span", null, x.co.name, _h("br"), _h("span", { style: { color: "var(--muted)" } }, x.co.gstin)), money(tax(x)), money(gst(x)), _h("b", null, money(x.total))]), "rep-co-table"),
+      _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 8 } }, "Credit notes are not deducted here.")), "rep-co-list"));
+}
+function RepNc({ r, ym, money, card }) {
+  const _h = React.createElement, L = [], S = f => L.reduce((t, x) => t + BO.num(f(x)), 0);
+  const grp = {}; // a combined group bill is one bill
+  r.roomRows.forEach(x => {
+    if (!x.b.nc) return;
+    const k = x.b.groupBill && x.b.invoiceNo, g = k && grp[k];
+    if (g) { g.where += ", " + x.b.roomId; g.nc = { ...g.nc }; ["roomValue", "foodValue", "otherValue", "value"].forEach(f => { g.nc[f] = BO.num(g.nc[f]) + BO.num(x.b.nc[f]); }); return; }
+    const row = { d: x.d, no: x.b.invoiceNo || x.b.id, who: x.b.name || "", where: "Room " + x.b.roomId, what: /^NC\//.test(x.b.invoiceNo || "") ? "Full bill" : "Part of the bill", nc: x.b.nc };
+    if (k) grp[k] = row; L.push(row);
+  });
+  (r.rbNc || []).forEach(b => L.push({ d: b.date, no: b.id, who: b.cust || "", where: b.table ? "Table " + b.table : "Restaurant", what: (b.items || []).map(i => i.qty + " × " + i.name).join(", "), nc: b.nc }));
+  L.sort((a, b) => String(a.d).localeCompare(b.d) || String(a.no).localeCompare(b.no));
+  const by = {}; L.forEach(x => { by[x.nc.reason] = by[x.nc.reason] || { v: 0, n: 0 }; by[x.nc.reason].v += BO.num(x.nc.value); by[x.nc.reason].n++; });
+  const csv = () => { const O = [["Date", "Bill", "Guest", "Where", "What", "Reason", "Note", "Approved by", "Made by", "Room value", "Food value", "Other value", "Total value"].join(",")]; L.forEach(x => O.push([fmtDate(x.d), x.no, x.who, x.where, x.what, x.nc.reason, x.nc.note, x.nc.appr, x.nc.by, x.nc.roomValue || 0, x.nc.foodValue || 0, x.nc.otherValue || 0, x.nc.value].map(BO.csvCell).join(","))); downloadCSV(O.join("\n"), "AtithiBook_Complimentary_" + ym + ".csv"); };
+  return _h(React.Fragment, null,
+    repKpis([["Complimentary bills", String(L.length)], ["Value given free", money(S(x => x.nc.value)), "at the normal rate, not in sales"], ["Rooms", money(S(x => x.nc.roomValue))], ["Food and other", money(S(x => BO.num(x.nc.foodValue) + BO.num(x.nc.otherValue)))]]),
+    card("By reason", _h(RepHBars, { rows: Object.keys(by).map(k => ({ k, v: by[k].v, note: "× " + by[k].n })).sort((a, b) => b.v - a.v), color: REP_COLORS.other, money, empty: "No complimentary bills this month." }), "rep-nc-by"),
+    L.length > 0 && card("All complimentary bills", _h(React.Fragment, null,
+      _h("button", { className: "btn-s", "data-t": "rep-nc-csv", onClick: csv, style: { width: "auto", padding: "7px 12px", fontSize: 12, marginBottom: 8 } }, "⬇️ CSV (Excel)"),
+      repTable([["Date"], ["Bill"], ["Guest"], ["Reason"], ["Approved / made by"], ["Value", 1]], L.map(x => [fmtDate(x.d), _h("span", null, _h("b", null, x.no), _h("br"), x.where), _h("span", null, x.who, _h("br"), _h("span", { style: { color: "var(--muted)" } }, x.what)), _h("span", null, x.nc.reason, x.nc.note ? _h("span", { style: { display: "block", color: "var(--muted)" } }, x.nc.note) : null), _h("span", null, x.nc.appr, _h("br"), _h("span", { style: { color: "var(--muted)" } }, x.nc.by)), _h("b", null, money(x.nc.value))]), "rep-nc-table")), "rep-nc-list"));
 }
 
 // ── Report charts (v5.48.2) — plain HTML, no chart library ─────────────
@@ -18745,7 +19080,7 @@ function App() {
     // switched off) show a neutral screen — never fall back to the
     // revenue dashboard.
     const allowed = permsFor(permissions, user.role).filter(v => !FEATURE_GATED_VIEWS[v] || hasFeature(FEATURE_GATED_VIEWS[v]));
-    const fallback = allowed.includes("dash") ? "dash" : allowed.find(v => v !== "editbill") || "none";
+    const fallback = allowed.includes("dash") ? "dash" : allowed.find(v => !RIGHT_ONLY.includes(v)) || "none";
     if (RECORD_VIEWS.includes(view) && recordTabsFor(user.role, permissions).some(t => t.id === view)) return;
     if (view === "access") { setView(fallback); return; }
     if (view !== "none" && !allowed.includes(view) && !(view === "reserve" && allowed.includes("checkin"))) { setView(fallback); return; }
@@ -19528,6 +19863,22 @@ function App() {
     if (problem) { alert(problem); return false; }
     return true;
   };
+  // Out of order on / off — one room, atomic, never over a guest
+  const setRoomOoo = async (room, o) => {
+    let problem = null;
+    const rec = o ? { ...o, by: (room.ooo && room.ooo.by) || user?.name || user?.u || "", at: (room.ooo && room.ooo.at) || new Date().toISOString() } : null;
+    const apply = arr => { problem = null; return arr.map(r => {
+      if (r.id !== room.id) return r;
+      if (r.status === "occupied") { problem = "Room " + r.id + " has a guest now. Please check out first."; return r; }
+      return { ...r, status: o ? "ooo" : "empty", bookingId: null, ooo: rec };
+    }); };
+    setSyncing(true);
+    const res = await WS.txArray("rooms", srv => apply(srv.length ? srv : rooms));
+    if (res === null) { const out = apply(rooms); if (problem) { setSyncing(false); alert(problem); return false; } await saveRooms(out); }
+    else { setRooms(res); try { localStorage.setItem("ab_rooms", JSON.stringify(res)); } catch (e) {} setSyncing(false); if (problem) { alert(problem); return false; } }
+    AuditLog.add(o ? "ROOM_OUT_OF_ORDER" : "ROOM_READY", "Room " + room.id + (o ? " · " + o.reason + (o.note ? " · " + o.note : "") + (o.until ? " · ready by " + o.until : "") : ""));
+    return true;
+  };
   const saveBk = async rawB => {
     // Auto-archive: moves any checked-out booking older than the live
     // window into its monthly archive document — see archiveOldBookings
@@ -19656,6 +20007,8 @@ function App() {
       const freshRooms = await WS.get("rooms", true);
       if (Array.isArray(freshRooms)) {
         const freshRoom = freshRooms.find(r => r.id === form.roomId);
+        const shut = [form.roomId].concat((form._extraRooms || []).map(x => x.roomId)).map(id => freshRooms.find(r => r.id === id)).find(r => r && r.status === "ooo");
+        if (shut) { alert(oooText(shut) + ". Please select another room."); return false; }
         if (freshRoom && freshRoom.status === "occupied") {
           alert("This room was just booked from another device. Please select another room.");
           return;
@@ -19809,6 +20162,7 @@ function App() {
   const handleResCheckInNow = r => {
     const room = rooms.find(x => x.id === r.roomId);
     if (room && room.status === "occupied") { alert("Room " + r.roomId + " is currently occupied — check out first or change the room."); return; }
+    if (room && room.status === "ooo") { alert(oooText(room) + ". Mark the room ready first, or book another room."); return; }
     if (r.checkIn > todayStr() && !window.confirm("This booking is for " + fmtDate(r.checkIn) + ". Check in now (early)?")) return;
     setResPrefill(r);
     setCIR({ id: r.roomId });
@@ -20087,6 +20441,7 @@ function App() {
       try { const fr = await WS.get("rooms", true); if (Array.isArray(fr)) fresh = fr; } catch (e) {}
       const fr = fresh.find(r => r.id === changes.roomId);
       if (fr && fr.status === "occupied") { alert("Room " + changes.roomId + " has a guest — please choose another room"); return false; }
+      if (fr && fr.status === "ooo") { alert(oooText(fr) + ". Please choose another room"); return false; }
     }
     if (isActive) {
       const clash = roomConflict(changes.roomId, changes.checkIn, changes.checkOut, reservations, bookings.filter(x => x.id !== bid));
@@ -20094,6 +20449,7 @@ function App() {
     }
     const nowIso = new Date().toISOString();
     let ub = { ...b, ...changes, editedAt: nowIso, editHistory: [...(Array.isArray(b.editHistory) ? b.editHistory : []).slice(-19), { at: nowIso, by: user.name || user.u || "Owner", reason: reason || "", from: { name: b.name || "", roomId: b.roomId || "", checkIn: b.checkIn || "", checkOut: b.checkOut || "", roomTotal: b.roomTotal ?? null, grandTotal: b.grandTotal ?? null } }] };
+    if (changes.co) CompanyStore.remember(changes.co).catch(() => {});
     let G2 = null;
     if (!isActive) {
       const rb = rebuildSettledBill(ub, newRoom, rooms);
@@ -20195,11 +20551,20 @@ function App() {
     AuditLog.add("TABLE_TO_ROOM", nm(t) + " → Room " + bk.roomId + " · " + fmtMoney(amt(t)) + " · at check-out");
     return false;
   };
-  const handleCheckOut = async (bid, paymentMode, coSig) => {
+  const handleSetCompany = async (bid, co) => {
+    const b = bookings.find(x => x.id === bid); if (!b) return;
+    const ids = b.groupId ? bookings.filter(x => x.groupId === b.groupId && x.status === "active").map(x => x.id) : [bid];
+    await saveBk(bookings.map(x => ids.includes(x.id) ? { ...x, co: co || null } : x));
+    if (co) CompanyStore.remember(co).catch(e => console.warn("company:", e.message));
+    AuditLog.add("COMPANY_BILL", "Room " + b.roomId + " · " + (co ? co.name + " · " + co.gstin : "removed"));
+  };
+  const handleCheckOut = async (bid, paymentMode, coSig, nc) => {
+    if (nc && !canMakeNc(user, permissions)) { alert("Complimentary bills are not enabled for your login. Please ask the Owner."); return; }
     if (!(await tablesSettled([bid]))) return;
-    const b = bookings.find(x => x.id === bid);
+    const b = ncApply(bookings.find(x => x.id === bid), nc);
     const now = new Date();
-    const invoiceNo = await generateInvoiceNumber();
+    const invoiceNo = nc && isNcBill(b) ? await generateDocumentNumber("NC") : await generateInvoiceNumber();
+    if (nc && b.nc) AuditLog.add("NC_BILL", invoiceNo + " · Room " + b.roomId + " · value " + fmtMoney(b.nc.value) + " · " + b.nc.reason + " · approved by " + b.nc.appr);
     const { ub, dcRec, room } = settleBooking(b, invoiceNo, paymentMode, now);
     await patchRoom(b.roomId, { status: "empty", bookingId: null });
     await saveBk(bookings.map(x => x.id === bid ? ub : x));
@@ -20217,12 +20582,14 @@ function App() {
   // group is settled at once under ONE invoice number. Each room keeps its
   // own frozen record (so revenue/GST reports stay per room); the invoice
   // view merges them (groupBillView).
-  const handleGroupCheckOut = async (groupId, paymentMode, coSig) => {
-    const members = bookings.filter(x => x.groupId === groupId && x.status === "active");
-    if (members.length < 2) { if (members[0]) return handleCheckOut(members[0].id, paymentMode, coSig); return; }
+  const handleGroupCheckOut = async (groupId, paymentMode, coSig, nc) => {
+    if (nc && !canMakeNc(user, permissions)) { alert("Complimentary bills are not enabled for your login. Please ask the Owner."); return; }
+    const members = bookings.filter(x => x.groupId === groupId && x.status === "active").map(x => ncApply(x, nc));
+    if (members.length < 2) { if (members[0]) return handleCheckOut(members[0].id, paymentMode, coSig, nc); return; }
     if (!(await tablesSettled(members.map(m => m.id)))) return;
     const now = new Date();
-    const invoiceNo = await generateInvoiceNumber();
+    const invoiceNo = nc && members.every(isNcBill) ? await generateDocumentNumber("NC") : await generateInvoiceNumber();
+    if (nc) AuditLog.add("NC_BILL", invoiceNo + " · Rooms " + members.map(m => m.roomId).join(",") + " · value " + fmtMoney(members.reduce((t, m) => t + (m.nc ? m.nc.value : 0), 0)) + " · " + nc.reason + " · approved by " + nc.appr);
     const roomsList = members.map(m => m.roomId);
     const done = members.map(m => settleBooking(m, invoiceNo, paymentMode, now));
     done.forEach(d => { d.ub.groupBill = true; d.ub.groupBillRooms = roomsList; });
@@ -20367,7 +20734,7 @@ function App() {
       // login (e.g. Restaurant) never renders the dashboard even briefly.
       if (u && u.role !== "Owner") {
         const ok = permsFor(permissions, u.role).filter(v => !FEATURE_GATED_VIEWS[v] || hasFeature(FEATURE_GATED_VIEWS[v]));
-        setView(ok.includes("dash") ? "dash" : ok.find(v => v !== "editbill") || "none");
+        setView(ok.includes("dash") ? "dash" : ok.find(v => !RIGHT_ONLY.includes(v)) || "none");
       }
       if (u.mustChange) setChangePwd(true);
     }
@@ -20582,6 +20949,7 @@ function App() {
   }, DASH_VIEWS.includes(view) && dashHome && React.createElement("div", { "data-t": "back-dash", style: { flexShrink: 0, padding: "8px 14px", background: "#fff", borderBottom: "1px solid var(--border)" } },
     React.createElement("button", { type: "button", onClick: goHome, style: { background: "var(--cream)", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontWeight: 700, fontSize: 13, color: "var(--navy)" } }, "← Dashboard")),
   RECORD_VIEWS.includes(view) && React.createElement(RecordTabs, { view, setView, role: user.role, permissions }),
+  hasFeature("kiosk") && user.role !== "Kiosk" && mayUseView(user.role, permissions, "checkin") && React.createElement(DeskRinger, { key: "ring-" + (user.u || user.role) }),
   view === "dash" && hasFeature("kiosk") && mayUseView(user.role, permissions, "checkin") && React.createElement(KioskQueueBar, {
     onStart: startKioskCheckIn
   }), view === "dash" && /*#__PURE__*/React.createElement(DashboardView, {
@@ -20652,6 +21020,7 @@ function App() {
     onOwnerEdit: canEditEntries(user, permissions) ? handleOwnerEdit : null,
     onOwnerDelete: user && user.role === "Owner" ? handleOwnerDelete : null
   }), view === "restaurant" && hasFeature("restaurant") && /*#__PURE__*/React.createElement(RestaurantView, {
+    canNc: canMakeNc(user, permissions),
     rooms: rooms,
     bookings: viewBookings,
     user: user,
@@ -20756,10 +21125,11 @@ function App() {
     groupMembers: liveB.groupId ? bookings.filter(x => x.groupId === liveB.groupId && x.status !== "deleted") : [],
     onExtendStay: handleExtendStay,
     onAddAdvance: handleBookingAdvance,
+    onSetCompany: handleSetCompany, canNc: canMakeNc(user, permissions),
     onOwnerEdit: canEditEntries(user, permissions) ? handleOwnerEdit : null,
     onOwnerDelete: user && user.role === "Owner" ? handleOwnerDelete : null,
     onClose: () => setModal(null)
-  }), modal?.type === "editRoom" && /*#__PURE__*/React.createElement(RoomEditModal, {
+  }), modal?.type === "ooo" && React.createElement(RoomOooModal, { room: rooms.find(r => r.id === modal.room.id) || modal.room, reservations, bookings, onSave: setRoomOoo, onClose: () => setModal(null) }), modal?.type === "editRoom" && /*#__PURE__*/React.createElement(RoomEditModal, {
     room: modal.room,
     isNew: !!modal.isNew,
     existingIds: rooms.map(r => r.id),
