@@ -1387,6 +1387,19 @@ function rackOf(b, roomObj) { return b && b._groupView ? (b._rackTotal || 0) : b
 const chargeOf = (b, n) => b && b._mixed ? b._mixed.charge : (n > 0 ? Math.round((b.roomTotal || 0) / n) : 0);
 const nightsOf = (b, n) => b && b._mixed ? b._mixed.nights : n;
 const rackSumOf = (b, roomObj, n) => b && b._mixed ? b._mixed.rack : b && b.nc && b.nc.room && !b._groupView ? 0 : rackRate(b, roomObj) * n;
+// Meal plan on the room bill (v5.55.1). "" = no plan picked for this stay.
+// Group bill with different plans: "CP (104, 105), EP (101)". short = codes only.
+function billPlan(b, short) {
+  const l = b && b._plans ? b._plans : b && b.plan ? [[b.plan, ""]] : [];
+  if (!l.length) return "";
+  if (short) return l.map(x => x[0]).join(", ");
+  return l.length === 1 && !l[0][1] ? planText(l[0][0]) || String(l[0][0]) : l.map(x => x[0] + " (" + x[1] + ")").join(", ");
+}
+function groupPlans(mem) {
+  const by = {}; mem.forEach(m => { if (m.plan) (by[m.plan] = by[m.plan] || []).push(m.roomId); });
+  const k = Object.keys(by).sort((x, y) => RATE_PLANS.findIndex(p => p[0] === x) - RATE_PLANS.findIndex(p => p[0] === y));
+  return k.map(p => [p, k.length === 1 && by[p].length === mem.length ? "" : by[p].join(", ")]);
+}
 function groupBillView(b) {
   if (!b || b._groupView || !b.groupBill || !b.groupId || !b.invoiceNo) return b;
   const mem = [];
@@ -1426,6 +1439,7 @@ function groupBillView(b) {
     roomId: mem.map(m => m.roomId).join(", "),
     roomTotal: sum("roomTotal"), rateSegments: null, _roomLines: roomLines, charges,
     _roomType: [...new Set(mem.map(m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return r ? r.type : ""; }).filter(Boolean))].join(", "),
+    _plans: groupPlans(mem),
     _rackTotal: mem.reduce((t, m) => t + rk(m), 0),
     co: (mem.find(m => m.co) || {}).co, nc: (() => { const f = mem.find(m => m.nc); return f && { ...f.nc, all: mem.every(isNcBill) }; })(),
     checkIn: minD("checkIn"), checkOut: maxD("checkOut"),
@@ -3078,6 +3092,7 @@ function roomSlipRows(b, roomObj) {
   t("Guest: " + (b.name || "") + (b.mobile ? " " + b.mobile : ""));
   billPartyLines(b).forEach(x => t(x.t));
   t((b._groupView ? "Rooms: " : "Room: ") + b.roomId + (!b._groupView && roomObj && roomObj.type ? " (" + roomObj.type + ")" : ""));
+  if (billPlan(b)) t("Plan: " + billPlan(b));
   t("In: " + fmtDateTime(b.checkIn, b.checkInTime)); t("Out: " + fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)));
   r("Nights: " + nightsOf(b, n), "Guests: " + (Number(b.adults || 1) + Number(b.children || 0)));
   if (G.placeOfSupply && G.placeOfSupplyCode) t("Place of Supply: " + G.placeOfSupplyCode);
@@ -4027,6 +4042,7 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   kv("Reg No", b.id);
   kv("Bill Date", fmtDate(b.checkOutActual || todayStr()));
   kv("Room / Type", (b.roomId || "") + (roomObj && roomObj.type ? " - " + roomObj.type : ""));
+  if (billPlan(b)) kv("Plan Type", billPlan(b, !!b._groupView));
   kv("No. of Pax", Number(b.adults || 1) + Number(b.children || 0));
   kv("Arrival", fmtDateTime(b.checkIn, b.checkInTime));
   kv("Departure", fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)));
@@ -4178,7 +4194,7 @@ function buildInvoicePDFBlob(b, roomObj) {
   L.push({ text: "", gap: 3, lh: 10 });
   const payMode = b.paymentMode || (b.status === "checkedout" ? "Cash" : "-");
   L.push({ text: "Room / Type: " + b.roomId + (roomObj?.type ? " - " + roomObj.type : ""), size: 9, lh: 0 });
-  L.push({ text: "Plan Type: EP", size: 9, align: "right", lh: 12 });
+  L.push({ text: "Plan Type: " + (billPlan(b) || "EP"), size: 9, align: "right", lh: 12 });
   L.push({ text: "No. Of Pax: " + (Number(b.adults || 1) + Number(b.children || 0)), size: 9, lh: 0 });
   L.push({ text: "Pay Mode: " + payMode, size: 9, align: "right", lh: 12 });
   L.push({ text: "Arrival: " + (b.checkIn || "") + " " + (b.checkInTime || ""), size: 9, lh: 0 });
@@ -4425,7 +4441,7 @@ function classicInvoiceData(b, roomObj) {
     billDate: fmtDate(b.checkOutActual || todayStr()),
     idLine: (b.docType || "Aadhaar Card") + ": " + ((b.docType && b.docType !== "Aadhaar Card") ? (b.aadhaar || "") : maskAadhaar(b.aadhaar)),
     hsn: AdminCfg.inv("roomSac") || G.roomSAC || "",
-    planType: AdminCfg.inv("planType"),
+    planType: billPlan(b, true) || AdminCfg.inv("planType"),
     logo: typeof CURRENT_PROFILE.hotelLogo === "string" && /^data:image\/(png|jpe?g)/i.test(CURRENT_PROFILE.hotelLogo) ? CURRENT_PROFILE.hotelLogo : ""
   };
 }
@@ -4817,7 +4833,7 @@ table.items td.center,table.items th.center{text-align:center}
   </div>
   <div class="metacol">
     <div class="metarow"><span>Room / Type</span><b>${escHtml(b.roomId)} · ${escHtml(roomObj?.type || "")}</b></div>
-    <div class="metarow"><span>Plan Type</span><b>EP</b></div>
+    <div class="metarow"><span>Plan Type</span><b>${escHtml(billPlan(b) || "EP")}</b></div>
     <div class="metarow"><span>No. Of Pax</span><b>${escHtml(Number(b.adults || 1) + Number(b.children || 0))}</b></div>
     <div class="metarow"><span>Pay Mode</span><b>${escHtml(payMode)}</b></div>
     <div class="metarow"><span>Arrival</span><b>${escHtml(fmtDateTime(b.checkIn, b.checkInTime))}</b></div>
@@ -5946,7 +5962,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.54.0";
+const APP_VERSION = "5.55.1";
 function LoginScreen({
   onLogin
 }) {
@@ -14994,9 +15010,9 @@ const canEditEntries = (user, permissions) => !!user && (user.role === "Owner" |
 //   approved → Captain/Manager prints the KOT                    → "kot"
 //   kot      → Chef: preparing → ready
 //   ready    → Captain marks it served (delivered to the room)    → "served"
-// The guest can edit/cancel while pending, and cancel until the kitchen
-// starts preparing (an approved order that is cancelled is taken off the
-// room bill again). Everyone — Owner, Manager, Captain, Chef and the guest
+// The guest can edit/cancel only while pending. Once approved (v5.55.0) the
+// guest can only ASK to cancel, with a reason; the Owner/Manager approves
+// (order cancelled, taken off the bill) or refuses, also with a reason. Everyone — Owner, Manager, Captain, Chef and the guest
 // in the room — sees each change live.
 //
 // SECURITY: exactly like the direct-booking link, the QR carries a random
@@ -15035,6 +15051,26 @@ const RO_STATUS = {
 const RO_STEPS = ["pending", "approved", "kot", "preparing", "ready", "served"];
 // Only food & beverages can be ordered from the room (no laundry etc.).
 const RO_CATS = ["☕ Beverages", "🍛 Food"];
+// ── Cancel request (v5.55.0) ──
+// The request is its own small document next to the orders: item "cxl_req"
+// pointing at the order, the guest's reason in note. pending → "served"
+// (cancel approved) | "rejected" (refused); the hotel's reason in reason.
+const RO_CX = "cxl_req";
+const RO_LIVE = ["approved", "kot", "preparing", "ready"];
+const roIsCx = o => !!(o && Array.isArray(o.items) && o.items[0] && o.items[0].id === RO_CX);
+const roCxOf = o => String((o.items[0] || {}).of || "");
+const roLastLog = o => { const l = Array.isArray(o.log) ? o.log : []; return l.length ? String((l[l.length - 1] || {}).s || "") : ""; };
+// an approved order marked cancelled without staff (an old guest page): only
+// staff can write the log, so this is treated as a request, not a cancellation
+const roForcedCx = o => !!o && o.status === "cancelled" && !!o.chargeOrderId && !o.unbilledAt && roLastLog(o) !== "cancelled";
+// requests waiting for the Owner/Manager: [{ id, order, req|null, reason, at }]
+function roAsks(all) {
+  const by = {}; (all || []).forEach(o => { if (!roIsCx(o)) by[o.id] = o; });
+  const out = {};
+  (all || []).filter(o => roIsCx(o) && o.status === "pending").forEach(r => { const o = by[roCxOf(r)]; if (o && String(o.room) === String(r.room) && RO_LIVE.indexOf(o.status) >= 0 && !out[o.id]) out[o.id] = { id: o.id, order: o, req: r, reason: String(r.note || ""), at: r.createdAt }; });
+  Object.values(by).filter(roForcedCx).forEach(o => { out[o.id] = { id: o.id, order: o, req: null, reason: "", at: o.updatedAt }; });
+  return Object.values(out).sort((a, b) => (a.at || 0) - (b.at || 0));
+}
 function roOrderRef(token, id) { return window._db.collection("room_order").doc(token).collection("orders").doc(id); }
 function roItemsTotal(items) { return (items || []).reduce((t, i) => t + (Number(i.price) || 0) * (Number(i.qty) || 0), 0); }
 // The snapshot guests read. Built only from outward-facing data.
@@ -15241,6 +15277,14 @@ const RO_CSS = `
 .rop-ord-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
 .rop-ord-foot b{font-size:17px}
 .rop-btn{height:40px;padding:0 16px;border-radius:12px;font-weight:600;font-size:14.5px;border:1.5px solid var(--sp);background:#fff;color:var(--sp)}
+.rop-btn:disabled{opacity:.5}
+.rop-cx{margin-top:12px;background:var(--sft);color:#6B4206;border-radius:14px;padding:12px 14px;font-size:14px;overflow-wrap:anywhere}
+.rop-cx>b{display:block;font-size:15px;margin-bottom:2px}
+.rop-cx.no{background:#FBE9E7;color:#8C1D18}
+.rop-cx textarea{width:100%;margin:10px 0;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);font:inherit;font-size:16px;resize:none;background:#fff;color:var(--ink)}
+.rop-cx-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.rop-cx-chips button{min-height:36px;padding:0 12px;border-radius:18px;border:1.5px solid var(--line);background:#fff;color:var(--ink);font-size:13.5px}
+.rop-cx-chips button[aria-pressed=true]{border-color:var(--sp);background:#E3EEEC;color:var(--sp)}
 .rop-btn.warn{border-color:var(--nv);color:var(--nv)}
 .rop-toast{position:fixed;left:50%;top:16px;z-index:40;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:14px;padding:12px 18px;font-weight:600;font-size:14.5px;box-shadow:0 10px 24px rgba(0,0,0,.25);animation:ropDrop .3s ease-out;max-width:calc(100% - 32px)}
 .rop-note-card{margin:18px 14px 0;background:#fff;border-radius:18px;padding:22px 18px;text-align:center;line-height:1.55}
@@ -15394,10 +15438,30 @@ function RoomOrderPage({ token, room, table, lbl }) {
     } catch (e) { alert("Could not send the request. Please check the internet, or call reception."); }
     finally { setBusy(false); }
   };
+  const [ask, setAsk] = useState(null); // { id, reason } cancel request being written
   const cancel = async o => {
     if (!confirm(roIsSvc(o) ? "Cancel this request?" : "Cancel this order?")) return;
-    try { await roOrderRef(token, o.id).update({ status: "cancelled", cancelledBy: "guest", updatedAt: Date.now() }); setToast("Order cancelled"); }
-    catch (e) { alert("This order can no longer be cancelled — the kitchen has started it. Please " + helpDesk + "."); }
+    let ok = false;
+    try {
+      // only while the hotel has not approved it, checked at this very moment
+      const ref = roOrderRef(token, o.id);
+      await window._db.runTransaction(async t => { ok = false; const sn = await t.get(ref); if (!sn.exists || sn.data().status !== "pending") return; t.update(ref, { status: "cancelled", cancelledBy: "guest", updatedAt: Date.now() }); ok = true; });
+    } catch (e) { alert("Could not cancel. Please check the internet, or " + helpDesk + "."); return; }
+    if (ok) setToast("Order cancelled");
+    else { setToast("The hotel has already confirmed it. You can ask to cancel."); setAsk({ id: o.id, reason: "" }); }
+  };
+  const sendAsk = async o => {
+    const why = String(ask.reason || "").trim().slice(0, 200);
+    if (!why || busy) return;
+    setBusy(true);
+    try {
+      const now = Date.now(), id = newRoomOrderId();
+      await roOrderRef(token, id).set({ id, room: where, items: [{ id: RO_CX, of: o.id, name: "Cancel request", price: 0, qty: 1 }], note: why, total: 0, status: "pending", createdAt: now, updatedAt: now });
+      const next = [id, ...ids].slice(0, 40);
+      try { localStorage.setItem(LS, JSON.stringify(next)); } catch (e) {}
+      setIds(next); setAsk(null); setToast("Cancel request sent to the hotel");
+    } catch (e) { alert("Could not send the request. Please check the internet, or " + helpDesk + "."); }
+    finally { setBusy(false); }
   };
   const edit = o => {
     const c = {}; (o.items || []).forEach(i => { if (items.some(m => m.id === i.id)) c[i.id] = i.qty; });
@@ -15415,13 +15479,16 @@ function RoomOrderPage({ token, room, table, lbl }) {
   const toastEl = toast && _h("div", { className: "rop-toast", role: "status", "data-t": "ro-toast" }, toast);
   if (state === "loading") return _h("div", { className: "rop" }, css, hero, _h("div", { className: "rop-wrap", style: { paddingTop: 14 }, "aria-label": "Loading menu" }, _h("div", { className: "rop-skel" }), _h("div", { className: "rop-skel" }), _h("div", { className: "rop-skel" })));
   if (state === "error") return _h("div", { className: "rop" }, css, hero, _h("div", { className: "rop-wrap" }, _h("div", { className: "rop-note-card", "data-t": "ro-error" }, _h("b", null, "This menu link is not active"), "Please " + helpDesk + " to place your order.")));
-  const myOrders = ids.map(id => orders[id]).filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const cxFor = {}; // order id → its latest cancel request
+  ids.map(id => orders[id]).filter(roIsCx).forEach(r => { const k = roCxOf(r); if (!cxFor[k] || (r.createdAt || 0) > (cxFor[k].createdAt || 0)) cxFor[k] = r; });
+  const myOrders = ids.map(id => orders[id]).filter(o => o && !roIsCx(o)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const myList = myOrders.length > 0 && _h("section", { id: "ro-my-orders", "data-t": "ro-my-orders", className: "rop-orders rop-wrap", "aria-label": "Your orders" },
     _h("h2", null, "Your orders"),
     myOrders.map(o => {
       const svc = roIsSvc(o);
       const step = svc ? -1 : RO_STEPS.indexOf(o.status);
       const live = (svc ? ["pending", "approved"].indexOf(o.status) >= 0 : step >= 0 && o.status !== "served");
+      const canAsk = RO_LIVE.indexOf(o.status) >= 0, cx = cxFor[o.id], asking = canAsk && ask && ask.id === o.id, waiting = canAsk && cx && cx.status === "pending";
       return _h("article", { key: o.id, "data-t": "ro-my-order", className: "rop-ord" },
         _h("div", { className: "rop-ord-top" }, roStatusChip(o.status, true, svc), live ? _h("span", { className: "rop-live" }, _h("i", { "aria-hidden": "true" }), "Live · " + roTimeAgo(o.createdAt)) : _h("span", { className: "rop-live" }, roTimeAgo(o.createdAt))),
         step >= 0 && _h(React.Fragment, null,
@@ -15430,11 +15497,19 @@ function RoomOrderPage({ token, room, table, lbl }) {
         _h("div", { className: "rop-ord-items" }, (o.items || []).map((i, k) => _h("div", { key: k }, _h("span", null, svc ? "🛎️ " + i.name : i.qty + " × " + i.name), !svc && _h("span", null, fmtMoney((Number(i.price) || 0) * (Number(i.qty) || 0)))))),
         o.note && _h("div", { className: "rop-ord-note" }, "Note: " + o.note),
         o.status === "rejected" && o.reason && _h("div", { className: "rop-ord-bad" }, "Reason: " + o.reason),
+        o.status === "cancelled" && o.cancelledBy !== "guest" && _h("div", { className: "rop-ord-note", "data-t": "ro-cx-ok" }, "The hotel cancelled this order. " + (svc ? "" : "It is not on your bill. ") + (o.reason ? "Reason: " + o.reason : "")),
+        waiting && _h("div", { className: "rop-cx", "data-t": "ro-cx-wait", role: "status" }, _h("b", null, "Cancel request sent"), "Waiting for the hotel's answer. Until then your order continues.", _h("div", null, "Your reason: " + cx.note)),
+        canAsk && !asking && !waiting && ((cx && cx.status === "rejected") || (!cx && o.reason)) && _h("div", { className: "rop-cx no", "data-t": "ro-cx-no", role: "status" }, _h("b", null, "The hotel could not cancel this order"), "Reason: " + ((cx && cx.reason) || o.reason || "—")),
+        asking && _h("div", { className: "rop-cx", "data-t": "ro-cx-form" }, _h("b", null, "Ask the hotel to cancel"), _h("div", null, svc ? "Your request is already accepted." : "Your order is already confirmed, so the hotel has to agree. Please tell them why."),
+          _h("div", { className: "rop-cx-chips" }, ["Ordered by mistake", "Taking too long", "Changed my mind"].map(t => _h("button", { key: t, type: "button", "aria-pressed": ask.reason === t ? "true" : "false", onClick: () => setAsk({ id: o.id, reason: t }) }, t))),
+          _h("textarea", { "data-t": "ro-cx-reason", rows: 2, maxLength: 200, "aria-label": "Reason", placeholder: "Reason (required)", value: ask.reason, onChange: e => setAsk({ id: o.id, reason: e.target.value }) }),
+          _h("div", { style: { display: "flex", gap: 8, justifyContent: "flex-end" } }, _h("button", { className: "rop-btn", onClick: () => setAsk(null) }, "Back"), _h("button", { "data-t": "ro-cx-send", className: "rop-btn warn", disabled: busy || !ask.reason.trim(), onClick: () => sendAsk(o) }, busy ? "Sending…" : "Send request"))),
         _h("div", { className: "rop-ord-foot" },
           _h("b", null, svc ? "Service request" : fmtMoney(o.total)),
           _h("div", { style: { display: "flex", gap: 8 } },
             o.status === "pending" && !svc && _h("button", { "data-t": "ro-edit", className: "rop-btn", onClick: () => edit(o) }, "Edit"),
-            ["pending", "approved", "kot"].indexOf(o.status) >= 0 && _h("button", { "data-t": "ro-cancel", className: "rop-btn warn", onClick: () => cancel(o) }, "Cancel"))));
+            o.status === "pending" && _h("button", { "data-t": "ro-cancel", className: "rop-btn warn", onClick: () => cancel(o) }, "Cancel"),
+            canAsk && !asking && !waiting && _h("button", { "data-t": "ro-cx-open", className: "rop-btn warn", onClick: () => setAsk({ id: o.id, reason: "" }) }, cx ? "Ask again" : "Request to cancel"))));
     }));
   if (state === "closed") return _h("div", { className: "rop" }, css, toastEl, hero, _h("div", { className: "rop-wrap" }, _h("div", { className: "rop-note-card", "data-t": "ro-closed" }, _h("b", null, table ? "Ordering is closed for this table" : "Ordering is closed for this room"), table ? "QR ordering is not open for this table right now. Please ask the staff." : "In-room ordering works only while the room is checked in. Please call reception.")), myList);
   const term = q.trim().toLowerCase();
@@ -17305,7 +17380,7 @@ function TableFloor({ canNc, user, profile, rooms, bookings, menu, openHtmlBill,
 function roItemsText(o) { return roIsSvc(o) ? "Request: " + (o.items || []).map(i => i.name).join(", ") : (o.items || []).map(i => i.qty + " × " + i.name).join(", "); }
 
 // ── STAFF: Room Orders screen (Owner, Manager, Captain) ─────────────
-function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onApprove, onSaveToken, onSaveTables }) {
+function RoomOrdersView({ user, orders, asks, token, profile, rooms, bookings, onApprove, onSaveToken, onSaveTables }) {
   const _h = React.createElement;
   const role = (user && user.role) || "";
   const boss = role === "Owner" || role === "Manager";
@@ -17332,6 +17407,38 @@ function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onAppro
   });
   const served = o => act(o, () => RoomOrderOps.move(token, o, "ready", { status: "served", log: RoomOrderOps.log(o, "served", user) }));
   const svcDone = o => act(o, async () => { const ok = await RoomOrderOps.move(token, o, "approved", { status: "served", log: RoomOrderOps.log(o, "served", user) }); if (ok) StockOps.consumeSvc(o.items, roWhere(o.room) + " request"); return ok; });
+  // guest's request to cancel an approved order: Owner / Manager decides
+  const [cxWhy, setCxWhy] = useState({});
+  const decide = (a, yes) => act(a.order, async () => {
+    const o = a.order, by = RoomOrderOps.by(user), why = String(cxWhy[o.id] || "").trim().slice(0, 120);
+    if (!yes && !why) { alert("Please write the reason. The guest will see it."); return; }
+    if (yes) {
+      const ok = await RoomOrderOps.move(token, o, RO_LIVE.concat(a.req ? [] : ["cancelled"]), { status: "cancelled", cancelledBy: by || "staff", reason: why || "Cancelled as you asked", log: RoomOrderOps.log(o, "cancelled", user) });
+      if (!ok) { alert("This order was changed just now (maybe already served). Please check again."); return; }
+      if (a.req) await RoomOrderOps.move(token, a.req, "pending", { status: "served", reason: why, decidedAt: Date.now(), decidedBy: by });
+    } else if (a.req) {
+      if (!await RoomOrderOps.move(token, a.req, "pending", { status: "rejected", reason: why, decidedAt: Date.now(), decidedBy: by })) { alert("This request was already answered."); return; }
+    } else {
+      const back = RO_LIVE.indexOf(roLastLog(o)) >= 0 ? roLastLog(o) : "approved";
+      if (!await RoomOrderOps.move(token, o, "cancelled", { status: back, cancelledBy: "", reason: why })) { alert("This request was already answered."); return; }
+    }
+    AuditLog.add(yes ? "QR_CANCEL_APPROVED" : "QR_CANCEL_REFUSED", (roWhere(o.room) + " · " + fmtMoney(o.total) + (a.reason ? " · guest: " + a.reason : "") + (why ? " · hotel: " + why : "")).slice(0, 300));
+    setCxWhy(x => ({ ...x, [o.id]: "" }));
+  });
+  const askCard = a => { const o = a.order, isT = roIsTable(o.room), bk = isT ? null : (bookings || []).find(b => b.status === "active" && String(b.roomId) === String(o.room)), at = a.req ? o.status : roLastLog(o) || "approved";
+    return _h("div", { key: o.id, className: "card", "data-t": "ro-ask", style: { padding: "12px 14px", marginBottom: 8, border: "1.5px solid #f59e0b", background: "#fffbeb" } },
+      _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+        _h("div", { style: { fontWeight: 700, color: "var(--navy)", fontSize: 15 } }, (isT ? "🍽️ " : "🛎️ ") + roWhere(o.room), bk ? _h("span", { style: { fontWeight: 400, color: "var(--muted)", fontSize: 12.5 } }, " · " + bk.name) : null, o.kot ? _h("span", { style: { fontWeight: 400, fontSize: 12.5 } }, " · " + o.kot) : null),
+        _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } }, roStatusChip(at, false, roIsSvc(o)), _h("span", { style: { fontSize: 11, color: "var(--muted)" } }, roTimeAgo(a.at)))),
+      _h("div", { style: { fontSize: 13.5, marginTop: 6 } }, roItemsText(o), roIsSvc(o) ? null : _h("b", null, " · " + fmtMoney(o.total))),
+      _h("div", { "data-t": "ro-ask-why", style: { fontSize: 13.5, marginTop: 6, color: "#92400e", overflowWrap: "anywhere" } }, _h("b", null, "Guest's reason: "), a.reason || "not given (cancelled from an old page)"),
+      boss ? _h("div", { style: { marginTop: 8 } },
+        _h("input", { "data-t": "ro-ask-reason", value: cxWhy[o.id] || "", maxLength: 120, "aria-label": "Your reason for the guest", placeholder: "Your reason for the guest (needed to refuse)", onChange: e => { const v = e.target.value; setCxWhy(x => ({ ...x, [o.id]: v })); }, style: { width: "100%", boxSizing: "border-box" } }),
+        _h("div", { style: { display: "flex", gap: 8, marginTop: 8 } },
+          _h("button", { className: "btn-p", "data-t": "ro-ask-yes", disabled: busy === o.id, onClick: () => decide(a, true), style: { flex: 1, minHeight: 42, background: "#b91c1c" } }, "✅ Cancel the order"),
+          _h("button", { className: "btn-s", "data-t": "ro-ask-no", disabled: busy === o.id, onClick: () => decide(a, false), style: { flex: 1, minHeight: 42 } }, "❌ Don't cancel")))
+        : _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 6 } }, "Waiting for the Manager's decision")); };
+  const askIds = (asks || []).map(a => a.id);
   const card = o => {
     const isT = roIsTable(o.room);
     const bk = isT ? null : (bookings || []).find(b => b.status === "active" && String(b.roomId) === String(o.room));
@@ -17341,8 +17448,9 @@ function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onAppro
         _h("div", { style: { display: "flex", gap: 6, alignItems: "center" } }, roStatusChip(o.status, false, roIsSvc(o)), _h("span", { style: { fontSize: 11, color: "var(--muted)" } }, roTimeAgo(o.createdAt)))),
       _h("div", { style: { fontSize: 13.5, marginTop: 6 } }, roItemsText(o)),
       o.note && _h("div", { style: { fontSize: 12, color: "#92400e", marginTop: 3 } }, "Note: " + o.note),
+      askIds.indexOf(o.id) >= 0 && _h("div", { "data-t": "ro-ask-flag", style: { fontSize: 12.5, fontWeight: 700, color: "#b45309", marginTop: 4 } }, "❗ Guest asked to cancel — " + (boss ? "answer it at the top" : "waiting for the Manager")),
       o.status === "rejected" && o.reason && _h("div", { style: { fontSize: 12, color: "#b91c1c" } }, "Reason: " + o.reason),
-      o.status === "cancelled" && _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Cancelled by " + (o.cancelledBy === "guest" ? "the guest" : (o.cancelledBy || "staff")) + (o.chargeOrderId ? (o.unbilledAt ? " · removed from the " + (isT ? "table" : "room") + " bill" : " · removing from the bill…") : "")),
+      o.status === "cancelled" && _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Cancelled by " + (o.cancelledBy === "guest" ? "the guest" : (o.cancelledBy || "staff") + (o.reason ? " · " + o.reason : "")) + (o.chargeOrderId ? (o.unbilledAt ? " · removed from the " + (isT ? "table" : "room") + " bill" : " · removing from the bill…") : "")),
       _h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 8, flexWrap: "wrap" } },
         _h("b", null, roIsSvc(o) ? "No charge" : fmtMoney(o.total)),
         _h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
@@ -17360,12 +17468,13 @@ function RoomOrdersView({ user, orders, token, profile, rooms, bookings, onAppro
   };
   const sec = (title, arr, t) => arr.length > 0 && _h("div", { "data-t": t, style: { marginBottom: 6 } }, _h("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "10px 2px 6px" } }, title + " (" + arr.length + ")"), arr.map(card));
   const open = group(["pending", "approved", "kot", "preparing", "ready"]);
-  const done = group(["served", "cancelled", "rejected"]).slice().reverse();
+  const done = group(["served", "cancelled", "rejected"]).filter(o => !roForcedCx(o)).slice().reverse();
   return _h("div", { className: "scrollable hs", "data-t": "room-orders-view", style: { height: "100%", padding: "14px 14px 30px", boxSizing: "border-box", overflowY: "auto" } },
     _h("h2", { style: { fontSize: 20, marginBottom: 2 } }, hasFeature("table_qr") ? "🛎️ QR Orders" : "🛎️ Room Orders"),
     _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 10 } }, boss ? (hasFeature("table_qr") ? "Orders guests place from the room / table QR codes. Approve to add them to the room bill or the table's running bill." : "Orders guests place from the room QR code. Approve to add them to the room bill.") : "Approved orders: print the KOT and serve when the kitchen marks them ready."),
     !token && boss ? null : !token && _h("div", { className: "card", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, "QR ordering is not set up yet — ask the Owner or Manager."),
-    token && open.length === 0 && _h("div", { className: "card", "data-t": "ro-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, "No open orders right now."),
+    token && open.length === 0 && !askIds.length && _h("div", { className: "card", "data-t": "ro-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, "No open orders right now."),
+    askIds.length > 0 && _h("div", { "data-t": "ro-sec-asks", style: { marginBottom: 6 } }, _h("div", { style: { fontSize: 12, fontWeight: 700, color: "#b45309", margin: "10px 2px 6px" } }, "❗ GUEST WANTS TO CANCEL (" + askIds.length + ")"), asks.map(askCard)),
     sec("🛎️ GUEST REQUESTS — TOWEL, WATER, CLEANING…", group(["pending", "approved"]).filter(roIsSvc), "ro-sec-svc"),
     sec("NEW — WAITING FOR APPROVAL", group(["pending"]).filter(o => !roIsSvc(o)), "ro-sec-pending"),
     sec("APPROVED — PRINT KOT", group(["approved"]).filter(o => !roIsSvc(o)), "ro-sec-approved"),
@@ -20409,12 +20518,15 @@ function App() {
   // ── QR room ordering (staff side) ──────────────────────────────────
   const roToken = profile.roomOrderToken || "";
   const roOn = !!(hasFeature("qr_any") && roToken && user && ["Owner", "Manager", "Captain", "Chef"].indexOf(user.role) >= 0);
-  const [roomOrders, setRoomOrders] = useState([]);
+  const [roomAll, setRoomAll] = useState([]); // orders + cancel requests
+  const roomOrders = useMemo(() => roomAll.filter(o => !roIsCx(o)), [roomAll]);
+  const roomAsks = useMemo(() => roAsks(roomAll), [roomAll]);
+  const roBoss = !!user && (user.role === "Owner" || user.role === "Manager");
   useEffect(() => {
-    if (!roOn || !window._db) { setRoomOrders([]); return; }
+    if (!roOn || !window._db) { setRoomAll([]); return; }
     const since = Date.now() - 36 * 3600 * 1000;
     const q = () => window._db.collection("room_order").doc(roToken).collection("orders").where("createdAt", ">=", since);
-    const take = qs => { const arr = []; qs.forEach(d => { const v = d.data(); if (v && v.id) arr.push(v); }); setRoomOrders(arr); };
+    const take = qs => { const arr = []; qs.forEach(d => { const v = d.data(); if (v && v.id) arr.push(v); }); setRoomAll(arr); };
     let un = () => {};
     try { un = q().onSnapshot(take, e => console.warn("room orders:", e && e.message)); } catch (e) {}
     // backup refresh (the live listener can be knocked out — same SDK bug as rooms/bookings)
@@ -20428,12 +20540,12 @@ function App() {
     : user.role === "Captain" ? (o.status === "approved" || o.status === "ready") : user.role === "Chef" ? o.status === "kot" : false;
   const roSeen = useRef(null);
   useEffect(() => {
-    const now = new Set(roomOrders.filter(roMine).map(o => o.id + ":" + o.status));
+    const now = new Set(roomOrders.filter(roMine).map(o => o.id + ":" + o.status).concat(roBoss ? roomAsks.map(a => "ask:" + (a.req ? a.req.id : a.id)) : []));
     if (roSeen.current && [...now].some(k => !roSeen.current.has(k))) roBeep();
     roSeen.current = now;
   }, [roomOrders]);
   const roBadges = roOn ? {
-    orders: user && user.role !== "Chef" ? roomOrders.filter(o => roMine(o)).length : 0,
+    orders: user && user.role !== "Chef" ? roomOrders.filter(o => roMine(o)).length + (roBoss ? roomAsks.length : 0) : 0,
     kitchen: roomOrders.filter(o => o.status === "kot").length
   } : null;
   // keep the guests' menu + which rooms are occupied up to date
@@ -20511,17 +20623,17 @@ function App() {
     AuditLog.add("ROOM_QR_APPROVE", "Room " + o.room + " · " + fmtMoney(total));
     return { ok: true };
   };
-  // An approved order the guest cancels comes off the room bill again
+  // An approved order cancelled by staff (on the guest's request) comes off the bill
   // (moved to voidedCharges, never silently deleted). One device does it.
   useEffect(() => {
     if (!roOn || !user || user.role === "Chef") return;
-    roomOrders.filter(o => o.status === "cancelled" && o.chargeOrderId && !o.unbilledAt).forEach(async o => {
+    roomOrders.filter(o => o.status === "cancelled" && o.chargeOrderId && !o.unbilledAt && !roForcedCx(o)).forEach(async o => {
       try {
         let claimed = false;
         const ref = roOrderRef(roToken, o.id);
         await window._db.runTransaction(async t => {
           const sn = await t.get(ref); if (!sn.exists) return;
-          const cur = sn.data(); if (cur.status !== "cancelled" || cur.unbilledAt) return;
+          const cur = sn.data(); if (cur.status !== "cancelled" || cur.unbilledAt || roForcedCx(cur)) return;
           t.set(ref, { ...cur, unbilledAt: Date.now(), updatedAt: Date.now() }); claimed = true;
         });
         if (!claimed) return;
@@ -20535,7 +20647,7 @@ function App() {
         const gone = (b.charges || []).filter(c => c && c.orderId === o.chargeOrderId);
         if (!gone.length) return;
         const at = new Date().toISOString();
-        await saveBk(bookings.map(x => x.id === b.id ? { ...x, charges: (x.charges || []).filter(c => !(c && c.orderId === o.chargeOrderId)), voidedCharges: [...(x.voidedCharges || []), ...gone.map(c => ({ ...c, voidBy: o.cancelledBy === "guest" ? "Guest (room QR)" : RoomOrderOps.by(user), voidAt: at, voidReason: "Room QR order cancelled" }))] } : x));
+        await saveBk(bookings.map(x => x.id === b.id ? { ...x, charges: (x.charges || []).filter(c => !(c && c.orderId === o.chargeOrderId)), voidedCharges: [...(x.voidedCharges || []), ...gone.map(c => ({ ...c, voidBy: o.cancelledBy === "guest" ? "Guest (room QR)" : o.cancelledBy || RoomOrderOps.by(user), voidAt: at, voidReason: ("Room QR order cancelled" + (o.reason ? ": " + o.reason : "")).slice(0, 120) }))] } : x));
         AuditLog.add("ROOM_QR_CANCEL_UNBILL", "Room " + o.room + " · " + fmtMoney(o.total));
       } catch (e) { console.warn("unbill:", e && e.message); }
     });
@@ -21220,7 +21332,7 @@ function App() {
   }), view === "drivers" && hasFeature("driver_commission") && /*#__PURE__*/React.createElement(DriversView, {
     user: user
   }), view === "orders" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(RoomOrdersView, {
-    user: user, orders: roomOrders, token: profile.roomOrderToken || "", profile: profile, rooms: rooms, bookings: viewBookings,
+    user: user, orders: roomOrders, asks: roomAsks, token: profile.roomOrderToken || "", profile: profile, rooms: rooms, bookings: viewBookings,
     onApprove: handleRoomOrderApprove,
     onSaveToken: t => saveProfile({ ...profile, roomOrderToken: t }),
     onSaveTables: (list, tok, meta) => saveProfile({ ...profile, restaurantTables: list, tableMeta: meta, ...(tok ? { roomOrderToken: tok } : {}) })
