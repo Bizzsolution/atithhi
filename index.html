@@ -1065,7 +1065,7 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
   // the GST Rule Master gains a new rate. Use exactly what was calculated
   // and frozen at the moment of checkout, citing the SAME rule ids that
   // were resolved back then.
-  if (booking.status === "checkedout" && booking.gstBreakdown && booking.grandTotal !== undefined) {
+  if ((booking.status === "checkedout" || booking._preview) && booking.gstBreakdown && booking.grandTotal !== undefined) {
     const gb = booking.gstBreakdown;
     const roomSplit2 = splitCgstSgst(gb.roomGST || 0);
     const foodSplit2 = splitCgstSgst(gb.foodGST || 0);
@@ -1090,7 +1090,7 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
       extraBedCGST: gb.extraBedCGST || 0, extraBedSGST: gb.extraBedSGST || 0, extraBedSAC: gb.extraBedSAC || "9963", extraBedRuleId: gb.extraBedRuleId || null,
       otherAmt: gb.otherAmt || 0, otherGST: gb.otherGST || 0, otherGSTRate: gb.otherGSTRate ?? OTHER_SERVICES_GST_RATE,
       otherCGST: gb.otherCGST ?? otherSplit2.cgst, otherSGST: gb.otherSGST ?? otherSplit2.sgst, otherRuleId: gb.otherRuleId || null,
-      otherMiscAmt: gb.otherMiscAmt ?? gb.otherAmt ?? 0, otherMiscGST: gb.otherMiscGST ?? gb.otherGST ?? 0, otherMiscSAC: gb.otherMiscSAC || "9997",
+      otherMiscAmt: gb.otherMiscAmt ?? gb.otherAmt ?? 0, otherMiscGST: gb.otherMiscGST ?? gb.otherGST ?? 0, otherMiscSAC: gb.otherMiscSAC || "9997", noTaxAmt: gb.noTaxAmt || 0,
       subtotal: booking.subTotal ?? 0, totalGST: booking.gstAmt ?? 0,
       totalCGST: gb.totalCGST ?? (roomSplit2.cgst + foodSplit2.cgst + otherSplit2.cgst),
       totalSGST: gb.totalSGST ?? (roomSplit2.sgst + foodSplit2.sgst + otherSplit2.sgst),
@@ -1124,9 +1124,10 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
   const extraBedRule = ruleOf("extra_bed", ruleCtx, supplyDate, overrides);
   const otherRule = ruleOf("other_services", ruleCtx, supplyDate, overrides);
 
-  let foodAmtRaw = 0, laundryAmtRaw = 0, transportAmtRaw = 0, extraBedAmtRaw = 0, otherAmtRaw = 0;
+  let foodAmtRaw = 0, laundryAmtRaw = 0, transportAmtRaw = 0, extraBedAmtRaw = 0, otherAmtRaw = 0, noTaxAmt = 0;
   (booking.charges || []).forEach(c => {
     const lineTotal = (c.price || 0) * (c.qty || 0);
+    if (c.sub === "no_gst") { noTaxAmt += lineTotal; return; } // v5.57.0: damage, lost key
     // Charges saved by older builds (and any future path that forgets to
     // copy the category) carry no `cat`. Without a fallback those lines
     // silently fell into "other services" and were taxed at 18% instead of
@@ -1188,7 +1189,7 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
   // what older UI (and any future code) reading G.otherAmt still sees, so
   // nothing that summed "food + other" for a total breaks. The granular
   // per-service fields below are what the itemised GST summary uses.
-  const otherAmtAgg = laundrySplit.base + transportSplit.base + extraBedSplit.base + otherSplit.base;
+  const otherAmtAgg = laundrySplit.base + transportSplit.base + extraBedSplit.base + otherSplit.base + noTaxAmt;
   const otherGSTAgg = laundrySplit.gst + transportSplit.gst + extraBedSplit.gst + otherSplit.gst;
   const otherCgstAgg = laundryCgstSgst.cgst + transportCgstSgst.cgst + extraBedCgstSgst.cgst + otherCgstSgst.cgst;
   const otherSgstAgg = laundryCgstSgst.sgst + transportCgstSgst.sgst + extraBedCgstSgst.sgst + otherCgstSgst.sgst;
@@ -1212,7 +1213,7 @@ function calcBillGST(booking, roomObj, allRooms, gstMode) {
     extraBedCGST: extraBedCgstSgst.cgst, extraBedSGST: extraBedCgstSgst.sgst, extraBedSAC: extraBedRule.sac, extraBedRuleId: extraBedRule.id,
     otherAmt: otherAmtAgg, otherGST: otherGSTAgg, otherGSTRate: otherRule.rate,
     otherCGST: otherCgstAgg, otherSGST: otherSgstAgg, otherRuleId: otherRule.id,
-    otherMiscAmt: otherSplit.base, otherMiscGST: otherSplit.gst, otherMiscSAC: otherRule.sac,
+    otherMiscAmt: otherSplit.base, otherMiscGST: otherSplit.gst, otherMiscSAC: otherRule.sac, noTaxAmt,
     subtotal, totalGST,
     totalCGST: roomCgstSgst.cgst + foodCgstSgst.cgst + otherCgstAgg,
     totalSGST: roomCgstSgst.sgst + foodCgstSgst.sgst + otherSgstAgg,
@@ -1262,19 +1263,19 @@ function buildTaxedLineItems(booking, roomObj, allRooms) {
   } else if (Array.isArray(G.roomSegs) && G.roomSegs.length > 1) {
     G.roomSegs.forEach(x => {
       const cs = splitCgstSgst(x.gst);
-      lines.push({
+      lines.push({ rid: booking.roomId,
         date: x.from || "", desc: "Room " + (booking.roomId || "") + (roomObj?.type ? " — " + roomObj.type : "") + " (" + x.nights + "N @ " + inrAmt(x.rate) + ")",
         sac: AdminCfg.inv("roomSac") || x.sac || G.roomSAC, rate: x.gstRate, taxable: x.taxable, cgst: cs.cgst, sgst: cs.sgst, total: x.taxable + x.gst
       });
     });
   } else if (booking.nc && booking.nc.room) {
-    lines.push({ date: booking.checkIn || "", desc: "Room " + (booking.roomId || "") + (roomObj?.type ? " — " + roomObj.type : "") + " (" + nts(booking.checkIn, booking.checkOut) + "N) — Complimentary",
+    lines.push({ rid: booking.roomId, date: booking.checkIn || "", desc: "Room " + (booking.roomId || "") + (roomObj?.type ? " — " + roomObj.type : "") + " (" + nts(booking.checkIn, booking.checkOut) + "N) — Complimentary",
       sac: AdminCfg.inv("roomSac") || G.roomSAC, rate: 0, taxable: 0, cgst: 0, sgst: 0, total: 0 });
   } else if (roomLineTotal > 0) {
     const s = split(roomLineTotal, G.roomGSTRate);
     const cs = splitCgstSgst(s.gst);
     const nights = booking.checkIn && booking.checkOut ? nts(booking.checkIn, booking.checkOut) : 1;
-    lines.push({
+    lines.push({ rid: booking.roomId,
       date: booking.checkIn || "", desc: "Room " + (booking.roomId || "") + (roomObj?.type ? " — " + roomObj.type : "") + " (" + nights + "N)",
       // "total" is what the guest actually pays for this line — that is
       // ALWAYS base+tax (s.base + s.gst), not the raw input amount. In
@@ -1293,7 +1294,8 @@ function buildTaxedLineItems(booking, roomObj, allRooms) {
     if (lineTotal <= 0) return;
     const cat = chargeCat(c);
     let rate, sac;
-    if (cat === "🍛 Food" || cat === "☕ Beverages") { rate = G.foodGSTRate; sac = AdminCfg.inv("foodSac") || G.foodSAC; }
+    if (c.sub === "no_gst") { rate = 0; sac = ""; }
+    else if (cat === "🍛 Food" || cat === "☕ Beverages") { rate = G.foodGSTRate; sac = AdminCfg.inv("foodSac") || G.foodSAC; }
     else {
       const sub = chargeSub(c);
       if (sub === "laundry") { rate = G.laundryGSTRate; sac = G.laundrySAC; }
@@ -1370,7 +1372,7 @@ function ncApply(b, spec) {
 function gstRateRows(G) {
   const m = {}, add = (rate, t, g) => { t = Number(t) || 0; g = Number(g) || 0; if (!t && !g) return; const k = Math.round((Number(rate) || 0) * 10000) / 100; m[k] = m[k] || { rate: k, taxable: 0, gst: 0 }; m[k].taxable += t; m[k].gst += g; };
   if (Array.isArray(G.roomSegs) && G.roomSegs.length > 1) G.roomSegs.forEach(x => add(x.gstRate, x.taxable, x.gst)); else add(G.roomGSTRate, G.roomAmt, G.roomGST);
-  add(G.foodGSTRate, G.foodAmt, G.foodGST); add(G.laundryGSTRate, G.laundryAmt, G.laundryGST); add(G.transportGSTRate, G.transportAmt, G.transportGST); add(G.extraBedGSTRate, G.extraBedAmt, G.extraBedGST); add(G.otherGSTRate, G.otherMiscAmt, G.otherMiscGST);
+  add(G.foodGSTRate, G.foodAmt, G.foodGST); add(G.laundryGSTRate, G.laundryAmt, G.laundryGST); add(G.transportGSTRate, G.transportAmt, G.transportGST); add(G.extraBedGSTRate, G.extraBedAmt, G.extraBedGST); add(G.otherGSTRate, G.otherMiscAmt, G.otherMiscGST); add(0, G.noTaxAmt, 0);
   return Object.keys(m).map(Number).sort((a, b) => a - b).map(k => m[k]);
 }
 
@@ -1387,6 +1389,31 @@ function rackOf(b, roomObj) { return b && b._groupView ? (b._rackTotal || 0) : b
 const chargeOf = (b, n) => b && b._mixed ? b._mixed.charge : (n > 0 ? Math.round((b.roomTotal || 0) / n) : 0);
 const nightsOf = (b, n) => b && b._mixed ? b._mixed.nights : n;
 const rackSumOf = (b, roomObj, n) => b && b._mixed ? b._mixed.rack : b && b.nc && b.nc.room && !b._groupView ? 0 : rackRate(b, roomObj) * n;
+// ── DUE / UDHAR (v5.56.0) ─────────────────────────────────────────────
+// A bill checked out without full payment. The ledger is ONE document, "dues"
+// (bookings move to monthly archives, dues must not get lost there):
+// { id, bid, inv, rooms, name, mobile, co, d, total, adv, recv, mode, amt,
+//   by, at, promise, note, pays: [{ id, rid, amt, mode, date, at, by, note }], void }
+// amt = left unpaid at check-out. The booking keeps a small copy in b.due.
+let CURRENT_DUES = {}; // invoice number → ledger entry
+const duePaid = e => (e.pays || []).reduce((t, p) => t + (Number(p.amt) || 0), 0);
+const dueBal = e => e.void ? 0 : Math.max(0, Math.round(((Number(e.amt) || 0) - duePaid(e)) * 100) / 100);
+const dueKey = e => { const m = String(e.mobile || "").replace(/\D/g, "").slice(-10); return m.length === 10 ? m : "n:" + String(e.name || "").trim().toLowerCase(); };
+function dueInfo(b) {
+  if (!b || b.status !== "checkedout" || !b.invoiceNo) return null;
+  if (b._part) return b._du || null;
+  const e = CURRENT_DUES[b.invoiceNo] || b.due || (b.groupBill ? groupBillView(b).due : null);
+  if (!e || e.void) return null;
+  return { amt: Number(e.amt) || 0, recv: Number(e.recv) || 0, mode: e.mode || "", pays: e.pays || [], bal: dueBal(e) };
+}
+// Payment lines of a bill with a due: [label, amount, strong]
+function dueRows(du) {
+  const p = du.pays, many = p.length > 4;
+  return (du.recv > 0 ? [["Received by " + du.mode, du.recv]] : [])
+    .concat(many ? [["Received later (" + p.length + " payments)", duePaid(du)]] : p.map(x => ["Received " + fmtDate(x.date) + " by " + x.mode, Number(x.amt) || 0]))
+    .concat([["Balance due", du.bal, 1]]);
+}
+const duePayMode = (du, was) => du.bal > 0 ? (du.recv > 0 ? du.mode + " + due" : "Due") : du.recv > 0 ? du.mode : du.pays.length ? du.pays[du.pays.length - 1].mode : was;
 // Meal plan on the room bill (v5.55.1). "" = no plan picked for this stay.
 // Group bill with different plans: "CP (104, 105), EP (101)". short = codes only.
 function billPlan(b, short) {
@@ -1400,10 +1427,10 @@ function groupPlans(mem) {
   const k = Object.keys(by).sort((x, y) => RATE_PLANS.findIndex(p => p[0] === x) - RATE_PLANS.findIndex(p => p[0] === y));
   return k.map(p => [p, k.length === 1 && by[p].length === mem.length ? "" : by[p].join(", ")]);
 }
-function groupBillView(b) {
-  if (!b || b._groupView || !b.groupBill || !b.groupId || !b.invoiceNo) return b;
+function groupBillView(b, from) {
+  if (!b || b._part || b._preview || b._groupView || !b.groupBill || !b.groupId || !b.invoiceNo) return b;
   const mem = [];
-  BOOKING_POOL.forEach(x => { if (x && x.groupBill && x.groupId === b.groupId && x.invoiceNo === b.invoiceNo && x.status === "checkedout") mem.push(x); });
+  (from || BOOKING_POOL).forEach(x => { if (x && x.groupBill && x.groupId === b.groupId && x.invoiceNo === b.invoiceNo && x.status === "checkedout") mem.push(x); });
   if (!mem.some(x => x.id === b.id)) mem.push(b);
   if (mem.length < 2) return b;
   mem.sort((x, y) => (x.id === x.groupId ? -1 : 0) - (y.id === y.groupId ? -1 : 0) || String(x.roomId).localeCompare(String(y.roomId), undefined, { numeric: true }));
@@ -1439,9 +1466,10 @@ function groupBillView(b) {
     roomId: mem.map(m => m.roomId).join(", "),
     roomTotal: sum("roomTotal"), rateSegments: null, _roomLines: roomLines, charges,
     _roomType: [...new Set(mem.map(m => { const r = (CURRENT_ROOMS || []).find(z => z.id === m.roomId); return r ? r.type : ""; }).filter(Boolean))].join(", "),
-    _plans: groupPlans(mem),
+    _plans: groupPlans(mem), split: (mem.find(m => m.split) || {}).split, billOut: (mem.find(m => m.billOut) || {}).billOut, outAt: (mem.find(m => m.outAt) || {}).outAt,
+    _mem: mem.map((m, i) => ({ roomId: m.roomId, plan: m.plan, type: ((CURRENT_ROOMS || []).find(z => z.id === m.roomId) || {}).type || "", rack: rk(m), adults: Number(m.adults || 1), children: Number(m.children || 0), nights: nn[i], roomTotal: Number(m.roomTotal) || 0 })),
     _rackTotal: mem.reduce((t, m) => t + rk(m), 0),
-    co: (mem.find(m => m.co) || {}).co, nc: (() => { const f = mem.find(m => m.nc); return f && { ...f.nc, all: mem.every(isNcBill) }; })(),
+    due: (mem.find(m => m.due) || {}).due, co: (mem.find(m => m.co) || {}).co, nc: (() => { const f = mem.find(m => m.nc); return f && { ...f.nc, all: mem.every(isNcBill) }; })(),
     checkIn: minD("checkIn"), checkOut: maxD("checkOut"),
     adults: String(sum("adults")), children: String(sum("children")),
     grandTotal: grand, subTotal: sum("subTotal"), gstAmt: sum("gstAmt"),
@@ -1449,6 +1477,113 @@ function groupBillView(b) {
     balanceReceived: Math.max(0, grand - adv), refundDue: Math.max(0, adv - grand),
     gstBreakdown: gb, driverCommission: undefined
   };
+}
+
+// ── TWO BILLS FOR ONE STAY (v5.58.0) ──────────────────────────────────
+// The guest wants only some items on the bill (e.g. only the room, for the
+// office). Those stay on the bill's own number; everything else goes on a second
+// bill with its own number. Together they are always exactly the full bill, so
+// sales, GST and cash do not change.
+// b.split = { no2, keys: [items on bill 2], co2, off, at, by }   key: "R:<room>" or charge id
+const splitOn = b => !!(b && b.split && !b.split.off && b.split.no2 && (b.split.keys || []).length);
+const SPLIT_CATS = ["room", "food", "laundry", "transport", "extraBed", "otherMisc", "noTax"];
+function splitItems(V, roomObj) {
+  const rl = V._roomLines || buildTaxedLineItems({ ...V, charges: [] }, roomObj, CURRENT_ROOMS).lines, out = [];
+  const sum = (l, k) => r2(l.reduce((t, x) => t + (Number(x[k]) || 0), 0));
+  const put = (key, cat, name, lines, c) => out.push({ key, cat, name, lines, c, taxable: sum(lines, "taxable"), cgst: sum(lines, "cgst"), sgst: sum(lines, "sgst"), total: sum(lines, "total") });
+  [...new Set(rl.map(l => l.rid))].forEach(rid => { const l = rl.filter(x => x.rid === rid); put("R:" + rid, "room", l.length > 1 ? "Room " + rid : l[0].desc, l); });
+  (V.charges || []).forEach((c, i) => {
+    const l = buildTaxedLineItems({ ...V, _roomLines: [], charges: [c] }, roomObj, CURRENT_ROOMS).lines, cat = chargeCat(c), sub = chargeSub(c);
+    put(c.id || "i" + i, c.sub === "no_gst" ? "noTax" : cat === "🍛 Food" || cat === "☕ Beverages" ? "food" : sub === "laundry" ? "laundry" : sub === "transport" ? "transport" : sub === "extra_bed" ? "extraBed" : "otherMisc", l[0] ? l[0].desc : c.name, l, c);
+  });
+  return out;
+}
+// Bill 1 or 2 of a settled bill, in the shape every bill format can print
+function partView(V, split, part, roomObj) {
+  const items = splitItems(V, roomObj), K = new Set(split.keys), in2 = items.filter(x => K.has(x.key)), in1 = items.filter(x => !K.has(x.key)), mine = part === 2 ? in2 : in1;
+  const G = calcBillGST(V, roomObj, CURRENT_ROOMS), F = { Amt: "taxable", CGST: "cgst", SGST: "sgst" }, gb = { ...(V.gstBreakdown || {}), roomSegs: null }, g2 = {};
+  // whole category on one bill = its exact figure; shared category: bill 2 = its lines, bill 1 = the rest
+  SPLIT_CATS.forEach(c => {
+    const a = in1.some(x => x.cat === c && x.total), b = in2.filter(x => x.cat === c && x.total);
+    const full = { Amt: Number(G[c + "Amt"]) || 0, GST: Number(G[c + "GST"]) || 0 }; let cs = splitCgstSgst(full.GST); full.CGST = cs.cgst; full.SGST = cs.sgst;
+    const two = !b.length ? { Amt: 0, GST: 0, CGST: 0, SGST: 0 } : !a ? full : (() => { const o = {}; Object.keys(F).forEach(k => { o[k] = r2(b.reduce((t, x) => t + x[F[k]], 0)); }); o.GST = r2(o.CGST + o.SGST); return o; })();
+    g2[c] = part === 2 ? two : { Amt: r2(full.Amt - two.Amt), GST: r2(full.GST - two.GST), CGST: r2(full.CGST - two.CGST), SGST: r2(full.SGST - two.SGST) };
+    ["Amt", "GST", "CGST", "SGST"].forEach(k => { gb[c + k] = g2[c][k]; });
+  });
+  const S = (cs, k) => r2(cs.reduce((t, c) => t + g2[c][k], 0)), oth = SPLIT_CATS.slice(2);
+  ["Amt", "GST", "CGST", "SGST"].forEach(k => { gb["other" + k] = S(oth, k); });
+  // the full bill's own CGST/SGST stay exact: bill 1 takes what bill 2 leaves
+  gb.totalCGST = S(SPLIT_CATS, "CGST"); gb.totalSGST = S(SPLIT_CATS, "SGST");
+  if (part === 1) { const o = partView(V, split, 2, roomObj); gb.totalCGST = r2(G.totalCGST - o.gstBreakdown.totalCGST); gb.totalSGST = r2(G.totalSGST - o.gstBreakdown.totalSGST); }
+  const sub = S(SPLIT_CATS, "Amt"), gst = S(SPLIT_CATS, "GST"), grand = r2(sub + gst), full = G.grandTotal, g1 = part === 1 ? grand : r2(full - grand);
+  // money already paid clears bill 1 first
+  let room1 = g1; const take = v => { const a = r2(Math.min(room1, v)); room1 = r2(room1 - a); return part === 1 ? a : r2(v - a); };
+  const adv = bkAdvance(V), over = Math.max(0, r2(adv - full)), myAdv = r2(take(r2(adv - over)) + (part === 1 ? over : 0)), du = dueInfo(V);
+  let _du = null, mode = V.paymentMode;
+  if (du) {
+    const recv = take(du.recv), pays = du.pays.map(p => ({ ...p, amt: take(Number(p.amt) || 0) })).filter(p => p.amt > 0), amt = r2(Math.max(0, grand - myAdv - recv)), bal = r2(Math.max(0, amt - pays.reduce((t, p) => t + p.amt, 0)));
+    if (bal > 0 || pays.length) _du = { amt, recv, mode: du.mode, pays, bal }; else if (!recv) mode = ((V.advances || [])[0] || {}).mode || V.advanceMode || "Advance";
+  }
+  const rooms = mine.filter(x => x.cat === "room").map(x => x.key.slice(2)), mem = V._mem && V._mem.filter(m => rooms.includes(String(m.roomId))), n = nts(V.checkIn, V.checkOut);
+  const view = { ...V, _part: part, _groupView: V._groupView, invoiceNo: V._preview ? undefined : part === 2 ? split.no2 : V.invoiceNo, co: part === 2 && !split.co2 ? undefined : V.co, nc: part === 2 ? undefined : V.nc, due: undefined, _du, paymentMode: mode,
+    _roomLines: [].concat(...mine.filter(x => x.cat === "room").map(x => x.lines)), charges: mine.filter(x => x.c).map(x => x.c), rateSegments: null,
+    gstBreakdown: gb, subTotal: sub, gstAmt: gst, grandTotal: grand, advances: myAdv > 0 ? [{ amount: myAdv, mode: ((V.advances || [])[0] || {}).mode || V.advanceMode || "", date: V.checkIn }] : [], advance: myAdv, advancePaid: myAdv, balanceReceived: Math.max(0, r2(grand - myAdv)), refundDue: Math.max(0, r2(myAdv - grand)) };
+  if (!rooms.length) Object.assign(view, { _noRoom: true, roomTotal: 0, _rackTotal: 0, plan: "", _plans: null, _mixed: { charge: 0, rack: 0, nights: nightsOf(V, n) } });
+  else if (mem && mem.length < V._mem.length) {
+    const nn = mem.map(m => m.nights), T = f => mem.reduce((t, m) => t + f(m), 0);
+    Object.assign(view, { roomId: mem.map(m => m.roomId).join(", "), adults: String(T(m => m.adults)), children: String(T(m => m.children)), roomTotal: T(m => m.roomTotal), _rackTotal: T(m => m.rack), _groupCount: mem.length, _roomType: [...new Set(mem.map(m => m.type).filter(Boolean))].join(", "), _plans: groupPlans(mem), plan: "",
+      _mixed: { charge: Math.round(T(m => m.roomTotal / m.nights)), rack: T(m => m.rack * m.nights), nights: Math.min(...nn) === Math.max(...nn) ? nn[0] : Math.min(...nn) + " to " + Math.max(...nn) } });
+  }
+  return view;
+}
+// v5.59.0: items are chosen at check-out, before any bill number exists (split folio).
+// After check-out they can only be changed until the bill is printed or shared
+// (b.billOut); from then on a correction is a credit note.
+const canResplit = V => !!V && V.status === "checkedout" && !!V.bt && !V.billOut && !isNcBill(V);
+// v5.60.0: a printed bill is never reopened. On the check-out day the Owner can cancel
+// it: the old number stays in the cancelled list (b.voided) and the bill gets a new one.
+const canRebill = V => !!V && V.status === "checkedout" && !!V.billOut && !!V.outAt && !isNcBill(V) && localDateStr(new Date(V.outAt)) === localDateStr();
+function RebillBox({ V, onDo, onClose }) {
+  const _h = React.createElement, [why, setWhy] = useState(""), [busy, setBusy] = useState(false), nos = [V.invoiceNo].concat(splitOn(V) ? [V.split.no2] : []);
+  const go = async () => { if (busy) return; const r = why.trim(); if (r.length < 3) { alert("Write the reason. It stays in the records."); return; } setBusy(true); try { await onDo(r); } catch (e) { alert(e.message); setBusy(false); } };
+  return _h("div", { role: "dialog", "aria-label": "Cancel and make a new bill", "data-t": "rebill", style: { position: "fixed", inset: 0, zIndex: 4100, background: "rgba(15,23,42,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 } },
+    _h("div", { style: { background: "#fff", borderRadius: 16, width: "100%", maxWidth: 440, padding: 16, display: "grid", gap: 10 } },
+      _h("div", { style: { fontWeight: 700, fontSize: 17, color: "var(--navy)" } }, "Cancel and make a new bill"),
+      _h("div", { style: { fontSize: 13, lineHeight: 1.55 } }, _h("b", null, nos.join(" and ")), nos.length > 1 ? " will be cancelled. The numbers are not used again." : " will be cancelled. The number is not used again.", " You get a new bill number for the same stay and can choose the items again. The sale and payment stay the same."),
+      _h("div", { style: { fontSize: 13, color: "#92400e", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10, padding: "9px 12px" } }, "If the guest has the old bill, take it back first."),
+      _h("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)" } }, "Reason *", _h("input", { "data-t": "rebill-why", maxLength: 120, value: why, onChange: e => setWhy(e.target.value), placeholder: "e.g. printed by mistake", style: { marginTop: 4 } })),
+      _h("div", { style: { display: "flex", gap: 8 } }, _h("button", { type: "button", className: "btn-o", onClick: onClose, style: { flex: 1 } }, "Keep the bill"), _h("button", { type: "button", className: "btn-p", "data-t": "rebill-go", disabled: busy, onClick: go, style: { flex: 1.6 } }, busy ? "Saving…" : "Cancel and make new bill"))));
+}
+// the bill as it will be after check-out, to choose items from
+function preBill(list) {
+  const L = list.map(m => { const G = calcBillGST(m, (CURRENT_ROOMS || []).find(z => z.id === m.roomId), CURRENT_ROOMS); return { ...m, status: "checkedout", invoiceNo: "-", due: undefined, split: undefined, grandTotal: G.grandTotal, subTotal: G.subtotal, gstAmt: G.totalGST, gstBreakdown: G, groupBill: list.length > 1 }; });
+  return L.length > 1 ? groupBillView(L[0], L) : L[0];
+}
+// what the guest can check before check-out: same figures, no bill number
+const previewBill = (V, split) => ({ ...V, _preview: true, status: "active", invoiceNo: undefined, split: split ? { ...split, no2: "-", off: false } : undefined });
+// Which items go on this bill (pre: at check-out, before the bill is made)
+function SplitBillBox({ V, room, onSave, onJoin, onClose, pre }) {
+  const _h = React.createElement, items = splitItems(V, room), was = splitOn(V);
+  const [off, setOff] = useState(() => new Set(was ? V.split.keys : [])), [co2, setCo2] = useState(!!(was && V.split.co2)), [busy, setBusy] = useState(false);
+  const pay = items.filter(x => x.total > 0), k2 = items.filter(x => off.has(x.key)).map(x => x.key), n2 = pay.filter(x => off.has(x.key)).length, ok = n2 > 0 && n2 < pay.length;
+  const full = calcBillGST(V, room, CURRENT_ROOMS).grandTotal, t2 = ok ? partView(V, { keys: k2, no2: "-" }, 2, room).grandTotal : n2 ? full : 0, t1 = r2(full - t2);
+  const flip = k => setOff(o => { const s = new Set(o); if (s.has(k)) s.delete(k); else s.add(k); return s; });
+  const only = f => setOff(new Set(items.filter(x => !f(x)).map(x => x.key)));
+  const run = async f => { if (busy) return; setBusy(true); try { await f(); } catch (e) { alert("Could not save: " + e.message); setBusy(false); } };
+  const quick = (l, f, dt) => _h("button", { type: "button", className: "btn-s", "data-t": dt, onClick: f, style: { width: "auto", padding: "8px 13px", fontSize: 12.5 } }, l);
+  return _h("div", { role: "dialog", "aria-label": "Choose items for the bill", "data-t": "split", style: { position: "fixed", inset: 0, zIndex: 4100, background: "rgba(15,23,42,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 } },
+    _h("div", { style: { background: "#fff", borderRadius: 16, width: "100%", maxWidth: 480, maxHeight: "94vh", display: "flex", flexDirection: "column", overflow: "hidden" } },
+      _h("div", { style: { padding: "14px 16px 8px" } }, _h("div", { style: { fontWeight: 700, fontSize: 17, color: "var(--navy)" } }, "Choose items for this bill"),
+        _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginTop: 3, lineHeight: 1.45 } }, "Ticked items stay on this bill. The rest go on a second bill with its own number."),
+        _h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 } }, quick("All items", () => setOff(new Set()), "split-all"), items.some(x => x.cat === "room") && items.some(x => x.cat !== "room") && quick("Only room", () => only(x => x.cat === "room"), "split-room"), items.some(x => x.cat === "food") && items.some(x => x.cat !== "food") && quick("Without food", () => only(x => x.cat !== "food"), "split-nofood"))),
+      _h("div", { style: { overflowY: "auto", padding: "0 16px", flex: 1 } }, items.map(x => _h("label", { key: x.key, "data-t": "split-i", style: { display: "flex", gap: 10, alignItems: "center", padding: "11px 0", borderTop: "1px solid var(--border)", fontSize: 13.5, cursor: "pointer" } },
+        _h("input", { type: "checkbox", checked: !off.has(x.key), onChange: () => flip(x.key), style: { width: 19, height: 19, margin: 0, flex: "none" } }), _h("span", { style: { flex: 1, minWidth: 0, color: off.has(x.key) ? "var(--muted)" : "inherit" } }, x.name, off.has(x.key) && _h("span", { style: { display: "block", fontSize: 11.5 } }, "goes on bill 2")), _h("b", { style: { whiteSpace: "nowrap" } }, fmtMoney(x.total))))),
+      _h("div", { style: { padding: "12px 16px 16px", borderTop: "1px solid var(--border)", background: "#f8fafc" } },
+        _h("div", { "data-t": "split-tot", style: { display: "flex", justifyContent: "space-between", fontSize: 14, fontWeight: 700 } }, _h("span", null, "Bill 1: " + fmtMoney(t1)), _h("span", { style: { color: "var(--muted)" } }, "Bill 2: " + fmtMoney(t2))),
+        V.co && ok && _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, marginTop: 8 } }, _h("input", { type: "checkbox", "data-t": "split-co", checked: co2, onChange: e => setCo2(e.target.checked), style: { width: 17, height: 17, margin: 0 } }), "Put the company name and GSTIN on bill 2 as well"),
+        _h("div", { style: { display: "flex", gap: 8, marginTop: 10 } }, _h("button", { type: "button", className: "btn-o", onClick: onClose, style: { flex: 1 } }, "Cancel"),
+          was && !n2 ? _h("button", { type: "button", className: "btn-p", "data-t": "split-join", disabled: busy, onClick: () => run(onJoin), style: { flex: 1.6 } }, busy ? "Saving…" : "Back to one bill")
+            : _h("button", { type: "button", className: "btn-p", "data-t": "split-save", disabled: busy || !ok, onClick: () => run(() => onSave(k2, co2)), style: { flex: 1.6, opacity: ok ? 1 : .5 } }, busy ? "Saving…" : pre ? "Use these 2 bills" : was ? "Save the 2 bills" : "Make 2 bills")))));
 }
 
 // ── GST INVOICE NUMBERING ────────────────────────────────────────
@@ -2663,6 +2798,7 @@ function chargeCat(c) {
   return m ? m.cat : c && c.cat;
 }
 function chargeSub(c) {
+  if (c && c.sub === "other") return ""; // extra charge set to "Service 18%"
   if (c && c.sub && MENU_SUBS.indexOf(c.sub) > 0) return c.sub;
   const name = c && c.name;
   const m = MenuStore.get().find(x => x.name === name);
@@ -3086,7 +3222,7 @@ function roomSlipRows(b, roomObj) {
   const rows = [{ c: H.name || "", big: 1 }];
   const c = t => t && rows.push({ c: t }), hr = () => rows.push({ hr: 1 }), t = x => x && rows.push({ t: x }), r = (l, v, o) => rows.push({ l, r: v, ...(o || {}) });
   c(String(H.addr || "").replace(/\n/g, ", ")); c(H.gstin && "GSTIN: " + H.gstin); c(H.phone && "Ph: " + H.phone);
-  hr(); rows.push({ c: out ? H.title : "BILL (NOT PAID YET)", b: 1 });
+  hr(); rows.push({ c: out ? H.title : "BILL PREVIEW", b: 1 }); if (!out) c("Not paid, not a tax invoice");
   if (out && b.invoiceNo) t("Bill No: " + b.invoiceNo);
   t("Reg No: " + b.id); t("Date: " + fmtDate(b.checkOutActual || todayStr()));
   t("Guest: " + (b.name || "") + (b.mobile ? " " + b.mobile : ""));
@@ -3094,7 +3230,7 @@ function roomSlipRows(b, roomObj) {
   t((b._groupView ? "Rooms: " : "Room: ") + b.roomId + (!b._groupView && roomObj && roomObj.type ? " (" + roomObj.type + ")" : ""));
   if (billPlan(b)) t("Plan: " + billPlan(b));
   t("In: " + fmtDateTime(b.checkIn, b.checkInTime)); t("Out: " + fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)));
-  r("Nights: " + nightsOf(b, n), "Guests: " + (Number(b.adults || 1) + Number(b.children || 0)));
+  r("Nights: " + nightsOf(b, n), b._noRoom ? "" : "Guests: " + (Number(b.adults || 1) + Number(b.children || 0)));
   if (G.placeOfSupply && G.placeOfSupplyCode) t("Place of Supply: " + G.placeOfSupplyCode);
   hr(); lines.forEach(l => r(l.desc, l.taxable, { amt: 1 })); hr();
   const nog = G.gstMode === "none";
@@ -3102,8 +3238,10 @@ function roomSlipRows(b, roomObj) {
   if (nog) {} else if (G.totalIGST > 0) r("IGST", G.totalIGST, { amt: 1 });
   else { r("CGST", G.totalCGST || 0, { amt: 1 }); r("SGST", G.totalSGST || 0, { amt: 1 }); }
   r("TOTAL", grand, { amt: 1, big: 1 });
-  if (adv > 0) { r("Advance received", adv, { amt: 1 }); r(adv > grand ? "Refund due" : out ? "Balance received" : "Balance to pay", Math.abs(grand - adv), { amt: 1, b: 1 }); }
-  if (out && pay && !isNcBill(b)) r("Paid by", pay);
+  const du = dueInfo(b);
+  if (du) { if (adv > 0) r("Advance received", adv, { amt: 1 }); dueRows(du).forEach(x => r(x[0], x[1], { amt: 1, ...(x[2] ? { b: 1 } : {}) })); }
+  else if (adv > 0) { r("Advance received", adv, { amt: 1 }); r(adv > grand ? "Refund due" : out ? "Balance received" : "Balance to pay", Math.abs(grand - adv), { amt: 1, b: 1 }); }
+  if (out && pay && !isNcBill(b) && !du) r("Paid by", pay);
   hr(); if (out) { rows.push({ gap: 1 }); t("Guest sign: ____________________"); }
   c("Thank you for staying with " + (H.footerName || H.name || "us") + "!");
   return rows;
@@ -3990,7 +4128,8 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   const { lines: taxedLines, G } = buildTaxedLineItems(b, roomObj, CURRENT_ROOMS);
   const RH = invoiceHeader(b);
   const grand = G.grandTotal, sub = G.subtotal, gst = G.totalGST, igstTotal = G.totalIGST || 0;
-  const payMode = b.paymentMode || (b.status === "checkedout" ? "Cash" : "-");
+  const du = dueInfo(b);
+  const payMode = du ? duePayMode(du, b.paymentMode) : b.paymentMode || (b.status === "checkedout" ? "Cash" : "-");
   const advV = bkAdvance(b);
   const money = v => "Rs. " + (Number(v) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const idVal = (b.docType && b.docType !== "Aadhaar Card") ? (b.aadhaar || "") : maskAadhaar(b.aadhaar);
@@ -4043,15 +4182,15 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   kv("Bill Date", fmtDate(b.checkOutActual || todayStr()));
   kv("Room / Type", (b.roomId || "") + (roomObj && roomObj.type ? " - " + roomObj.type : ""));
   if (billPlan(b)) kv("Plan Type", billPlan(b, !!b._groupView));
-  kv("No. of Pax", Number(b.adults || 1) + Number(b.children || 0));
+  if (!b._noRoom) kv("No. of Pax", Number(b.adults || 1) + Number(b.children || 0));
   kv("Arrival", fmtDateTime(b.checkIn, b.checkInTime));
   kv("Departure", fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)));
-  kv(b._groupView ? "Rack Rate (" + b._groupCount + " rooms)" : "Rack Rate", money(rackOf(b, roomObj)) + "/night");
-  kv(b._groupView ? "Charge Rate (" + b._groupCount + " rooms)" : "Charge Rate", money(chargeOf(b, n)) + "/night");
+  if (!b._noRoom) kv(b._groupView ? "Rack Rate (" + b._groupCount + " rooms)" : "Rack Rate", money(rackOf(b, roomObj)) + "/night");
+  if (!b._noRoom) kv(b._groupView ? "Charge Rate (" + b._groupCount + " rooms)" : "Charge Rate", money(chargeOf(b, n)) + "/night");
   kv("Nights", nightsOf(b, n));
   kv("Pay Mode", payMode);
   if (G.placeOfSupply) kv("Place of Supply", G.placeOfSupplyCode || "");
-  kv("Status", b.status === "checkedout" ? "Settled" : "In-House");
+  kv("Status", b.status === "checkedout" ? (du && du.bal > 0 ? "Payment due" : "Settled") : "In-House");
   y = Math.max(ly, ry) + 2;
   doc.setLineWidth(1.2); doc.rect(M, infoTop, W, y - infoTop); doc.setLineWidth(0.8); doc.line(M + colW, infoTop, M + colW, y);
 
@@ -4104,10 +4243,13 @@ async function buildInvoiceVectorPDF(b, roomObj) {
   let py = boxTop + 14;
   font("bold", 9.5); doc.text("Payment", M + pad, py); py += 13;
   font("normal", 9);
-  if (advV > 0) {
+  if (du) {
+    if (advV > 0) { doc.text("Advance received (earlier): " + money(advV), M + pad, py); py += 12; }
+    dueRows(du).forEach(x => { if (x[2]) font("bold", 9.5); doc.text(pdfSafe(x[0]) + ": " + money(x[1]), M + pad, py); py += 12; }); font("normal", 9);
+  } else if (advV > 0) {
     doc.text("Advance received (earlier): " + money(advV), M + pad, py); py += 12;
-    doc.text((advV > grand ? "Refund due to guest: " : "Balance received by " + pdfSafe(payMode) + ": ") + money(Math.abs(grand - advV)), M + pad, py); py += 12;
-  } else { doc.text(isNcBill(b) ? "Complimentary - nothing to pay" : "Received by " + pdfSafe(payMode) + ": " + money(grand), M + pad, py); py += 12; }
+    doc.text((advV > grand ? "Refund due to guest: " : b.status !== "checkedout" ? "Balance to pay: " : "Balance received by " + pdfSafe(payMode) + ": ") + money(Math.abs(grand - advV)), M + pad, py); py += 12;
+  } else { doc.text(isNcBill(b) ? "Complimentary - nothing to pay" : (b.status !== "checkedout" ? "To pay: " : "Received by " + pdfSafe(payMode) + ": ") + money(grand), M + pad, py); py += 12; }
   let ty = boxTop + 14;
   const tl = (k, v, bold) => { font(bold ? "bold" : "normal", bold ? 11 : 9.5, bold ? NAVY : [0, 0, 0]); doc.text(k, M + lw + pad, ty); doc.text(v, M + W - pad, ty, { align: "right" }); ty += bold ? 16 : 13; };
   tl("Subtotal", money(sub)); if (!nog) tl("Total GST", money(gst)); tl("Round Off", money(0));
@@ -4170,7 +4312,7 @@ function buildInvoicePDFBlob(b, roomObj) {
   L.push({ text: RH.title || "TAX INVOICE", size: 15, bold: true, lh: 0 });
   L.push({ text: (b.invoiceNo ? "Bill No: " + b.invoiceNo : "Reg No: " + b.id), size: 9, align: "right", lh: 12 });
   L.push({ text: "Reg No: " + b.id, size: 8, lh: 0 });
-  L.push({ text: (b.status === "checkedout" ? "Settled" : "In-House") + "  ·  " + (b.checkOutActual || todayStr()), size: 8, align: "right", lh: 16 });
+  L.push({ text: (b.status === "checkedout" ? ((dueInfo(b) || {}).bal > 0 ? "Payment due" : "Settled") : "In-House") + "  ·  " + (b.checkOutActual || todayStr()), size: 8, align: "right", lh: 16 });
 
   // ── Guest / Room / Billing meta (3-column feel via left/right pairs) ──
   L.push({ text: "GUEST DETAILS", size: 9.5, bold: true, lh: 12 });
@@ -4192,10 +4334,11 @@ function buildInvoicePDFBlob(b, roomObj) {
   }
 
   L.push({ text: "", gap: 3, lh: 10 });
-  const payMode = b.paymentMode || (b.status === "checkedout" ? "Cash" : "-");
+  const du = dueInfo(b);
+  const payMode = du ? duePayMode(du, b.paymentMode) : b.paymentMode || (b.status === "checkedout" ? "Cash" : "-");
   L.push({ text: "Room / Type: " + b.roomId + (roomObj?.type ? " - " + roomObj.type : ""), size: 9, lh: 0 });
   L.push({ text: "Plan Type: " + (billPlan(b) || "EP"), size: 9, align: "right", lh: 12 });
-  L.push({ text: "No. Of Pax: " + (Number(b.adults || 1) + Number(b.children || 0)), size: 9, lh: 0 });
+  L.push({ text: b._noRoom ? "" : "No. Of Pax: " + (Number(b.adults || 1) + Number(b.children || 0)), size: 9, lh: 0 });
   L.push({ text: "Pay Mode: " + payMode, size: 9, align: "right", lh: 12 });
   L.push({ text: "Arrival: " + (b.checkIn || "") + " " + (b.checkInTime || ""), size: 9, lh: 0 });
   L.push({ text: "Departure: " + (b.checkOutActual || b.checkOut || "") + " " + (b.checkOutActualTime || b.checkOutTime || ""), size: 9, align: "right", lh: 12 });
@@ -4263,15 +4406,17 @@ function buildInvoicePDFBlob(b, roomObj) {
   }
   // ── Payment / totals ──
   const advP = bkAdvance(b);
-  if (advP > 0) {
+  if (du) {
+    (advP > 0 ? [["Advance received (earlier)", advP]] : []).concat(dueRows(du)).forEach(x => { L.push({ text: x[0], size: 9, bold: !!x[2], lh: 0 }); L.push({ text: "Rs. " + x[1], size: 9, bold: !!x[2], align: "right", lh: 12 }); });
+  } else if (advP > 0) {
     L.push({ text: "Advance received (earlier)", size: 9, lh: 0 });
     L.push({ text: "Rs. " + advP, size: 9, align: "right", lh: 12 });
-    L.push({ text: (advP > G.grandTotal ? "Refund due to guest" : "Balance received by " + payMode), size: 9, lh: 0 });
+    L.push({ text: (advP > G.grandTotal ? "Refund due to guest" : b.status !== "checkedout" ? "Balance to pay" : "Balance received by " + payMode), size: 9, lh: 0 });
     L.push({ text: "Rs. " + Math.abs(G.grandTotal - advP), size: 9, align: "right", lh: 12 });
     L.push({ text: "Invoice total", size: 9, lh: 0 });
     L.push({ text: "Rs. " + G.grandTotal, size: 9, align: "right", lh: 12 });
   } else {
-    L.push({ text: isNcBill(b) ? "Complimentary - nothing to pay" : "Received by " + payMode, size: 9, lh: 0 });
+    L.push({ text: isNcBill(b) ? "Complimentary - nothing to pay" : b.status !== "checkedout" ? "To pay: Rs. " + G.grandTotal : "Received by " + payMode, size: 9, lh: 0 });
     L.push({ text: "Rs. " + G.grandTotal, size: 9, align: "right", lh: 12 });
   }
   L.push({ text: "Subtotal", size: 8, lh: 0 });
@@ -4320,7 +4465,7 @@ function invoiceHeader(b) {
     website: A("website"),
     gstin: A("gstin") || CURRENT_PROFILE.hotelGstin || "", // never the demo GSTIN — blank if hotel has none
     footerName: A("thanksName") || CURRENT_PROFILE.invoiceFooterName || A("hotelName") || CURRENT_PROFILE.hotelName || HOTEL.name,
-    title: isNcBill(b) ? "COMPLIMENTARY BILL" : b && noGstBill(b) ? (A("title") && !/tax/i.test(A("title")) ? A("title") : A("gstin") || CURRENT_PROFILE.hotelGstin ? "BILL OF SUPPLY" : "INVOICE") : (A("title") || "TAX INVOICE"),
+    title: b && b.status === "active" ? "BILL PREVIEW - NOT A TAX INVOICE" : isNcBill(b) ? "COMPLIMENTARY BILL" : b && noGstBill(b) ? (A("title") && !/tax/i.test(A("title")) ? A("title") : A("gstin") || CURRENT_PROFILE.hotelGstin ? "BILL OF SUPPLY" : "INVOICE") : (A("title") || "TAX INVOICE"),
     footerNote: A("footerNote"),
     checkoutNote: A("checkoutNote"),
     jurisdiction: A("jurisdiction"),
@@ -4426,13 +4571,14 @@ function classicInvoiceData(b, roomObj) {
   const grand = G.grandTotal;
   const adv = bkAdvance(b);
   const settled = b.status === "checkedout";
-  const payMode = b.paymentMode || (settled ? "Cash" : "");
-  const received = settled ? Math.max(0, grand - adv) : 0;
+  const du = dueInfo(b);
+  const payMode = du ? duePayMode(du, b.paymentMode) : b.paymentMode || (settled ? "Cash" : "");
+  const received = du ? du.recv + duePaid(du) : settled ? Math.max(0, grand - adv) : 0;
   return {
-    RH, G, rows, n, igst, nog: G.gstMode === "none",
+    RH, G, rows, n, igst, nog: G.gstMode === "none", du, unpaid: !!du && du.bal > 0,
     tot: { roomAmt: sum("roomAmt"), extraBed: sum("extraBed"), cgst: G.totalCGST || sum("cgst"), sgst: G.totalSGST || sum("sgst"), igst: G.totalIGST || sum("igstAmt"), total: lineTotal },
     total: lineTotal, roundOff: Math.round((grand - lineTotal) * 100) / 100, discount: 0,
-    advance: adv, received, due: settled ? Math.max(0, adv > grand ? 0 : grand - adv - received) : Math.max(0, grand - adv),
+    advance: adv, received, due: du ? du.bal : settled ? Math.max(0, adv > grand ? 0 : grand - adv - received) : Math.max(0, grand - adv),
     refund: Math.max(0, adv - grand), grand, payMode, settled,
     rack: rackOf(b, roomObj), charge: chargeOf(b, n),
     pax: Number(b.adults || 1) + Number(b.children || 0),
@@ -4452,8 +4598,8 @@ function buildClassicInvoiceHTML(b, roomObj) {
   const e = escHtml;
   const STAMP = invoiceStamp();
   const blankRows = Math.max(0, 9 - D.rows.length);
-  const shareText = "🏨 *" + (RH.name || "") + "*\n" + (isNcBill(b) ? "Complimentary Bill: " : noGstBill(b) ? "Bill: " : "Tax Invoice: ") + (b.invoiceNo || b.id) + "\n\nGuest: " + b.name +
-    "\nRoom: " + b.roomId + " (" + (roomObj?.type || "") + ")\nCheck-In: " + D.arrival + "\nCheck-Out: " + D.departure + "\nTotal: ₹" + D.grand;
+  const shareText = "🏨 *" + (RH.name || "") + "*\n" + (isNcBill(b) ? "Complimentary Bill: " : b.status === "active" ? "Bill preview: " : noGstBill(b) ? "Bill: " : "Tax Invoice: ") + (b.invoiceNo || b.id) + "\n\nGuest: " + b.name +
+    "\nRoom: " + b.roomId + " (" + (roomObj?.type || "") + ")\nCheck-In: " + D.arrival + "\nCheck-Out: " + D.departure + "\nTotal: ₹" + D.grand + (D.unpaid ? "\nBalance due: ₹" + D.due : "");
   const kv = (k, v) => `<tr><td class="k">${e(k)}</td><td class="v">${e(v)}</td></tr>`;
   const num = (v, show) => show === false || !v ? "" : n2(v);
   return `<!DOCTYPE html><html><head><meta charset=utf-8><title>Invoice ${e(b.invoiceNo || b.id)}</title>
@@ -4530,12 +4676,12 @@ table.it th:last-child,table.it td:last-child{border-right:none}
     </div>
     <div><table>
       ${kv("Reg. No.", b.id)}${kv("Room Type", roomObj?.type || "")}${kv("Room No", b.roomId || "")}
-      ${D.planType ? kv("Plan Type", D.planType) : ""}${kv("No Of Pax", D.pax)}
-      ${kv("Pay Mode", D.payMode ? (D.settled ? "Received by " + D.payMode.toLowerCase() : D.payMode) : "")}${kv("Status", D.settled ? "Settled" : "In-House")}
+      ${D.planType ? kv("Plan Type", D.planType) : ""}${b._noRoom ? "" : kv("No Of Pax", D.pax)}
+      ${kv("Pay Mode", D.payMode ? (D.settled && !D.unpaid ? "Received by " + D.payMode.toLowerCase() : D.payMode) : "")}${kv("Status", D.unpaid ? "Payment due" : D.settled ? "Settled" : "In-House")}
     </table></div>
     <div><table>
       ${kv("Bill No.", b.invoiceNo || "")}${kv("Arrival Date", D.arrival)}${kv("Departure Date", D.departure)}
-      ${kv("Bill Date", D.billDate)}${kv("Rack Rate", n2(D.rack))}${kv("Charge Rate", n2(D.charge))}${kv("HSN Code", D.hsn)}
+      ${kv("Bill Date", D.billDate)}${kv("Rack Rate", b._noRoom ? "" : n2(D.rack))}${kv("Charge Rate", b._noRoom ? "" : n2(D.charge))}${kv("HSN Code", D.hsn)}
     </table></div>
   </div>
   <table class="it">
@@ -4554,7 +4700,7 @@ table.it th:last-child,table.it td:last-child{border-right:none}
   </table>
   <div class="bot">
     <div>
-      ${isNcBill(b) ? `<div>Complimentary bill — nothing to pay. This is not a tax invoice.${D.refund ? " Refund due " + n2(D.refund) : ""}</div>` : D.settled ? `<div>Received by ${e(D.payMode.toLowerCase())} ${n2(D.received)}${D.refund ? " · Refund due " + n2(D.refund) : ""}</div>` : `<div>Guest in-house — bill not yet settled</div>`}
+      ${isNcBill(b) ? `<div>Complimentary bill — nothing to pay. This is not a tax invoice.${D.refund ? " Refund due " + n2(D.refund) : ""}</div>` : D.du ? `<div>${dueRows(D.du).map(x => e(x[0]) + " " + n2(x[1])).join("<br>")}</div>` : D.settled ? `<div>Received by ${e(D.payMode.toLowerCase())} ${n2(D.received)}${D.refund ? " · Refund due " + n2(D.refund) : ""}</div>` : `<div>Guest in-house — bill not yet settled</div>`}
       ${RH.footerNote ? `<div style="margin-top:10px;text-align:center">${e(RH.footerNote).replace(/\n/g, "<br>")}</div>` : ""}
     </div>
     <div>
@@ -4629,10 +4775,10 @@ async function buildClassicInvoicePDF(b, roomObj) {
   const kv = (x, w, yy, k, v) => { font("bold", 8.4); doc.text(k, x + 6, yy); font("normal", 8.4); doc.text(wrap(S(v), w * 0.5)[0] || "", x + w * 0.47, yy); return yy + 11; };
   my = kv(x2, c2, my, "Reg. No.", b.id); my = kv(x2, c2, my, "Room Type", roomObj?.type || ""); my = kv(x2, c2, my, "Room No", b.roomId || "");
   if (D.planType) my = kv(x2, c2, my, "Plan Type", D.planType);
-  my = kv(x2, c2, my, "No Of Pax", String(D.pax)); my = kv(x2, c2, my, "Pay Mode", D.payMode ? (D.settled ? "Received by " + D.payMode.toLowerCase() : D.payMode) : "");
-  my = kv(x2, c2, my, "Status", D.settled ? "Settled" : "In-House");
+  if (!b._noRoom) my = kv(x2, c2, my, "No Of Pax", String(D.pax)); my = kv(x2, c2, my, "Pay Mode", D.payMode ? (D.settled && !D.unpaid ? "Received by " + D.payMode.toLowerCase() : D.payMode) : "");
+  my = kv(x2, c2, my, "Status", D.unpaid ? "Payment due" : D.settled ? "Settled" : "In-House");
   ry = kv(x3, c3, ry, "Bill No.", b.invoiceNo || ""); ry = kv(x3, c3, ry, "Arrival Date", D.arrival); ry = kv(x3, c3, ry, "Departure Date", D.departure);
-  ry = kv(x3, c3, ry, "Bill Date", D.billDate); ry = kv(x3, c3, ry, "Rack Rate", n2(D.rack)); ry = kv(x3, c3, ry, "Charge Rate", n2(D.charge)); ry = kv(x3, c3, ry, "HSN Code", D.hsn);
+  ry = kv(x3, c3, ry, "Bill Date", D.billDate); ry = kv(x3, c3, ry, "Rack Rate", b._noRoom ? "" : n2(D.rack)); ry = kv(x3, c3, ry, "Charge Rate", b._noRoom ? "" : n2(D.charge)); ry = kv(x3, c3, ry, "HSN Code", D.hsn);
   const infoBot = Math.max(ly, my, ry) + 2;
   doc.setLineWidth(1.1); doc.line(x2, y, x2, infoBot); doc.line(x3, y, x3, infoBot); doc.line(M, infoBot, M + W, infoBot);
   y = infoBot;
@@ -4678,7 +4824,7 @@ async function buildClassicInvoicePDF(b, roomObj) {
   const bTop = y, lw = W * 0.6;
   let py = y + 14;
   font("normal", 8.8);
-  doc.text(isNcBill(b) ? "Complimentary bill - nothing to pay. This is not a tax invoice." + (D.refund ? "  Refund due " + n2(D.refund) : "") : D.settled ? "Received by " + S(D.payMode.toLowerCase()) + " " + n2(D.received) + (D.refund ? "  |  Refund due " + n2(D.refund) : "") : "Guest in-house - bill not yet settled", M + 8, py); py += 14;
+  if (D.du) dueRows(D.du).forEach((x, i) => { if (i) py += 11; doc.text(S(x[0]) + " " + n2(x[1]), M + 8, py); }); else doc.text(isNcBill(b) ? "Complimentary bill - nothing to pay. This is not a tax invoice." + (D.refund ? "  Refund due " + n2(D.refund) : "") : D.settled ? "Received by " + S(D.payMode.toLowerCase()) + " " + n2(D.received) + (D.refund ? "  |  Refund due " + n2(D.refund) : "") : "Guest in-house - bill not yet settled", M + 8, py); py += 14;
   if (RH.footerNote) { String(RH.footerNote).split("\n").map(S).forEach(p => wrap(p, lw - 16).forEach(l => { doc.text(l, M + lw / 2, py, { align: "center" }); py += 10.5; })); }
   let ty = y + 13;
   const tl = (k, v) => { font("bold", 8.8); doc.text(k, M + lw + 8, ty); doc.text(v, M + W - 8, ty, { align: "right" }); ty += 12.5; };
@@ -4725,14 +4871,15 @@ const buildInvoiceHTML = (b, roomObj) => {
   const RH = invoiceHeader(b);
   const LOGO = invoiceLogo();
   const STAMP = invoiceStamp();
-  const shareText = "🏨 *" + (RH.name || "") + "*\n" + (isNcBill(b) ? "Complimentary Bill: " : noGstBill(b) ? "Bill: " : "Tax Invoice: ") + (b.invoiceNo || b.id) +
+  const du = dueInfo(b);
+  const shareText = "🏨 *" + (RH.name || "") + "*\n" + (isNcBill(b) ? "Complimentary Bill: " : b.status === "active" ? "Bill preview: " : noGstBill(b) ? "Bill: " : "Tax Invoice: ") + (b.invoiceNo || b.id) +
     "\n\nGuest: " + b.name +
     "\nRoom: " + b.roomId + " (" + (roomObj?.type || "") + ")" +
     "\nCheck-In: " + fmtDateTime(b.checkIn, b.checkInTime) +
     "\nCheck-Out: " + fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)) +
-    "\nTotal: " + inrAmt(grand) +
+    "\nTotal: " + inrAmt(grand) + (du && du.bal > 0 ? "\nBalance due: " + inrAmt(du.bal) : "") +
     "\n\n_Print/Save as PDF from the Print button and attach here._";
-  const payMode = b.paymentMode || (b.status === "checkedout" ? "Cash" : "—");
+  const payMode = du ? duePayMode(du, b.paymentMode) : b.paymentMode || (b.status === "checkedout" ? "Cash" : "—");
   const advV = bkAdvance(b);
   const rackTotal = rackSumOf(b, roomObj, n);
   const discAmt = rackTotal - (b.roomTotal || 0);
@@ -4820,7 +4967,7 @@ table.items td.center,table.items th.center{text-align:center}
   <div class="invmeta">
     ${b.invoiceNo ? `Bill No: <b>${escHtml(b.invoiceNo)}</b><br>` : ""}Reg No: ${escHtml(b.id)}<br>
     ${escHtml(b.checkOutActual || todayStr())}
-    <div class="statuspill ${b.status === "checkedout" ? "pill-settled" : "pill-inhouse"}">${b.status === "checkedout" ? "✓ Settled" : "In-House"}</div>
+    <div class="statuspill ${b.status === "checkedout" && !(du && du.bal > 0) ? "pill-settled" : "pill-inhouse"}">${du && du.bal > 0 ? "Payment due" : b.status === "checkedout" ? "✓ Settled" : "In-House"}</div>
   </div>
 </div>
 <div class="metagrid">
@@ -4834,14 +4981,14 @@ table.items td.center,table.items th.center{text-align:center}
   <div class="metacol">
     <div class="metarow"><span>Room / Type</span><b>${escHtml(b.roomId)} · ${escHtml(roomObj?.type || "")}</b></div>
     <div class="metarow"><span>Plan Type</span><b>${escHtml(billPlan(b) || "EP")}</b></div>
-    <div class="metarow"><span>No. Of Pax</span><b>${escHtml(Number(b.adults || 1) + Number(b.children || 0))}</b></div>
+    ${b._noRoom ? "" : `<div class="metarow"><span>No. Of Pax</span><b>${escHtml(Number(b.adults || 1) + Number(b.children || 0))}</b></div>`}
     <div class="metarow"><span>Pay Mode</span><b>${escHtml(payMode)}</b></div>
     <div class="metarow"><span>Arrival</span><b>${escHtml(fmtDateTime(b.checkIn, b.checkInTime))}</b></div>
     <div class="metarow"><span>Departure</span><b>${escHtml(fmtDateTime(b.checkOutActual || b.checkOut, departureTime(b)))}</b></div>
   </div>
   <div class="metacol">
-    <div class="metarow"><span>Rack Rate${b._groupView ? " (" + b._groupCount + " rooms)" : ""}</span><b>${inrAmt(rackOf(b, roomObj))}/night</b></div>
-    <div class="metarow"><span>Charge Rate${b._groupView ? " (" + b._groupCount + " rooms)" : ""}</span><b>${inrAmt(chargeOf(b, n))}/night</b></div>
+    ${b._noRoom ? "" : `<div class="metarow"><span>Rack Rate${b._groupView ? " (" + b._groupCount + " rooms)" : ""}</span><b>${inrAmt(rackOf(b, roomObj))}/night</b></div>
+    <div class="metarow"><span>Charge Rate${b._groupView ? " (" + b._groupCount + " rooms)" : ""}</span><b>${inrAmt(chargeOf(b, n))}/night</b></div>`}
     ${discAmt > 0 ? `<div class="metarow"><span>Discount</span><b>${inrAmt(discAmt)} (${discPct.toFixed(1)}%)</b></div>` : ""}
     <div class="metarow"><span>Nights</span><b>${nightsOf(b, n)}</b></div>
     ${G.placeOfSupply ? `<div class="metarow"><span>Place of Supply</span><b>${escHtml(G.placeOfSupplyCode || "")}</b></div>` : ""}
@@ -4869,9 +5016,9 @@ ${itemRows}
 <div class="bottomgrid">
   <div class="bcol">
     <div class="metatitle">Payment</div>
-    ${advV > 0 ? `<div class="totline"><span>Advance received (earlier)</span><b>${inrAmt(advV)}</b></div>
-    <div class="totline"><span>${advV > grand ? "Refund due to guest" : "Balance received by " + escHtml(payMode)}</span><b>${inrAmt(Math.abs(grand - advV))}</b></div>
-    <div class="totline"><span>Invoice total</span><b>${inrAmt(grand)}</b></div>` : `<div class="totline"><span>${isNcBill(b) ? "Complimentary — nothing to pay" : "Received by " + escHtml(payMode)}</span></div>
+    ${du ? (advV > 0 ? [["Advance received (earlier)", advV]] : []).concat(dueRows(du)).map(x => `<div class="totline"><span>${x[2] ? "<b>" + escHtml(x[0]) + "</b>" : escHtml(x[0])}</span><b>${inrAmt(x[1])}</b></div>`).join("") : advV > 0 ? `<div class="totline"><span>Advance received (earlier)</span><b>${inrAmt(advV)}</b></div>
+    <div class="totline"><span>${advV > grand ? "Refund due to guest" : b.status !== "checkedout" ? "Balance to pay" : "Balance received by " + escHtml(payMode)}</span><b>${inrAmt(Math.abs(grand - advV))}</b></div>
+    <div class="totline"><span>Invoice total</span><b>${inrAmt(grand)}</b></div>` : `<div class="totline"><span>${isNcBill(b) ? "Complimentary — nothing to pay" : b.status !== "checkedout" ? "To pay" : "Received by " + escHtml(payMode)}</span></div>
     <div class="totline"><b>${inrAmt(grand)}</b></div>`}
   </div>
   <div class="bcol">
@@ -5962,7 +6109,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.55.1";
+const APP_VERSION = "5.61.0";
 function LoginScreen({
   onLogin
 }) {
@@ -10130,7 +10277,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
     value: form.mobile,
     onChange: e => fld("mobile", e.target.value),
     placeholder: "+91 XXXXX XXXXX"
-  })))), /*#__PURE__*/React.createElement("div", {
+  }))), React.createElement(GuestDueNote, { mobile: form.mobile })), /*#__PURE__*/React.createElement("div", {
     className: "card",
     style: {
       padding: "14px 16px"
@@ -11419,9 +11566,14 @@ function BookingModal({
   onSetCompany,
   onSetPlan,
   onSetRate,
+  onStayCharge,
   canNc,
   onClose
 }) {
+  // guest pays later: { recv, mobile, promise, note } (null = full payment now)
+  const [dueF, setDueF] = useState(null);
+  // two bills: { keys: items on bill 2, co2 } (null = one bill)
+  const [splitF, setSplitF] = useState(null), [splitBox, setSplitBox] = useState(false);
   const [ncOn, setNcOn] = useState(false), [ncV, setNcV] = useState({}), [ncOff, setNcOff] = useState({});
   const [showC, setSC] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
@@ -11487,6 +11639,11 @@ function BookingModal({
   const ncFull = !!ncRes && ncRes.every(isNcBill);
   const payGrand = ncRes ? ncRes.reduce((t, m) => t + calcBillGST(m, (CURRENT_ROOMS || []).find(z => z.id === m.roomId), CURRENT_ROOMS).grandTotal, 0) : canCombine && billScope === "all" ? grpGrand : grand;
   const payAdv = canCombine && billScope === "all" ? grpAdv : adv;
+  const payLeft = r2(payGrand - payAdv), dueNow = dueF ? r2(dueF.recv) : 0;
+  const preV = showPayMode && b.status === "active" && !ncFull ? preBill(ncRes || payFor) : null, preRoom = roomOf(payFor[0]);
+  const preItems = preV ? splitItems(preV, preRoom).filter(x => x.total > 0) : [];
+  const preOn = !!splitF && preItems.some(x => splitF.keys.includes(x.key)) && preItems.some(x => !splitF.keys.includes(x.key));
+  const pre2 = preOn ? partView(preV, { keys: splitF.keys, no2: "-" }, 2, preRoom).grandTotal : 0;
   const advRows = adv > 0 ? /*#__PURE__*/React.createElement("div", { "data-t": "bm-adv" }, /*#__PURE__*/React.createElement("div", {
     style: { display: "flex", justifyContent: "space-between", fontSize: 13, color: "#166534", marginTop: 6 }
   }, /*#__PURE__*/React.createElement("span", null, "💵 Advance received"), /*#__PURE__*/React.createElement("span", null, "− ", fmtMoney(adv))), /*#__PURE__*/React.createElement("div", {
@@ -11746,10 +11903,10 @@ function BookingModal({
       justifyContent: "center",
       gap: 8
     }
-  }, "➕ Add Food / Services"), b.status === "active" && onSetCompany && hasFeature("corporate_gst") && !noGstNow() && React.createElement(CompanyBox, { b, onSave: onSetCompany }), b.status === "active" && onAddAdvance && advUI, /*#__PURE__*/React.createElement("button", {
+  }, "➕ Add Food / Services"), b.status === "active" && onStayCharge && React.createElement(ExtraChargeBox, { key: "sc" + b.id, list: [b], onAdd: onStayCharge, t: "sc" }), b.status === "active" && onSetCompany && hasFeature("corporate_gst") && !noGstNow() && React.createElement(CompanyBox, { b, onSave: onSetCompany }), b.status === "active" && onAddAdvance && advUI, /*#__PURE__*/React.createElement("button", {
     className: "btn-p",
     onClick: () => openInvoice(b, room)
-  }, "🖨️ Print / Share Invoice"), onOwnerEdit && user && /*#__PURE__*/React.createElement(BookingOwnerActions, {
+  }, b.status === "active" ? "👁️ Bill preview (not final)" : "🖨️ Print / Share Invoice"), onOwnerEdit && user && /*#__PURE__*/React.createElement(BookingOwnerActions, {
     b: b, rooms: CURRENT_ROOMS, onEdit: onOwnerEdit, onDelete: onOwnerDelete
   }), !showPayMode ? /*#__PURE__*/React.createElement("button", {
     className: "btn-d",
@@ -11760,7 +11917,7 @@ function BookingModal({
     style: { fontSize: 12, fontWeight: 700, color: "#991b1b", marginBottom: 8 }
   }, "💳 Payment — " + (payAdv > 0 ? "Total " + fmtMoney(payGrand) + " − Advance " + fmtMoney(payAdv) + " = " + (payAdv > payGrand ? "Refund " : "Balance ") + fmtMoney(Math.abs(payGrand - payAdv)) : "Total: " + fmtMoney(payGrand))), canCombine && /*#__PURE__*/React.createElement("div", { "data-t": "bill-scope", style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 } },
     [["one", "Only Room " + b.roomId, "Separate bill · " + fmtMoney(grand)], ["all", "All " + grpActive.length + " rooms", "One combined bill · " + fmtMoney(grpGrand)]].map(([v, l, d]) => /*#__PURE__*/React.createElement("button", {
-      key: v, type: "button", "data-t": "bill-scope-" + v, "aria-pressed": billScope === v, onClick: () => setBillScope(v),
+      key: v, type: "button", "data-t": "bill-scope-" + v, "aria-pressed": billScope === v, onClick: () => { setBillScope(v); setSplitF(null); },
       style: { padding: "8px 6px", borderRadius: 10, cursor: "pointer", textAlign: "left", border: "1.5px solid " + (billScope === v ? "#dc2626" : "var(--border)"), background: billScope === v ? "#fef2f2" : "#fff" }
     }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700, color: billScope === v ? "#dc2626" : "#333" } }, (billScope === v ? "● " : "○ ") + l), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: "var(--muted)" } }, d)))), onSetPlan && planFrom.length > 0 && React.createElement("div", { "data-t": "co-plan", style: { background: "#fff", border: "1px solid var(--border)", borderRadius: 10, padding: 10, marginBottom: 10, opacity: planBusy ? .6 : 1 } },
       React.createElement(RatePlanPicker, { rooms: planFrom.map(roomOf), plan: planNow, strict: true, onPick: pickPayPlan, note: "Tap a plan to fill its standard rate for the whole stay." + (planFrom.length < payFor.length ? " Rooms without category rates stay as they are." : "") }),
@@ -11770,12 +11927,24 @@ function BookingModal({
           React.createElement("b", { style: { color: "var(--navy)", minWidth: 72 } }, "Room " + x.roomId),
           React.createElement("input", { type: "number", inputMode: "numeric", min: 1, "data-t": "co-rate-" + x.roomId, "aria-label": "Rate per night for room " + x.roomId, value: x.val, onChange: e => { const v = e.target.value; setRateDraft(o => ({ ...o, [x.id]: v })); }, style: { flex: 1, minWidth: 0, padding: "9px 10px" } }),
           React.createElement("span", { style: { color: "var(--muted)", whiteSpace: "nowrap" } }, "× " + x.nn + "N = ", React.createElement("b", null, fmtMoney(Math.round((x.dirty ? Number(x.val) || 0 : (payFor.find(m => m.id === x.id).roomTotal || 0) / x.nn) * x.nn)))))),
-        rateDirty && React.createElement("button", { type: "button", className: "btn-p", "data-t": "co-rate-set", disabled: planBusy, onClick: applyRates, style: { width: "100%", marginTop: 2 } }, "✅ Set rate"))), canNc && React.createElement("div", { "data-t": "nc-box", style: { background: "#fff", border: "1.5px solid " + (ncOn ? "#7c3aed" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10, display: "grid", gap: 8 } },
+        rateDirty && React.createElement("button", { type: "button", className: "btn-p", "data-t": "co-rate-set", disabled: planBusy, onClick: applyRates, style: { width: "100%", marginTop: 2 } }, "✅ Set rate"))), onStayCharge && React.createElement("div", { style: { marginBottom: 10 } }, React.createElement(ExtraChargeBox, { key: "pc" + payFor.length, list: payFor, onAdd: onStayCharge, first: 1, t: "pc" })), React.createElement(GuestDueNote, { mobile: b.mobile }), React.createElement("div", { style: { height: 10 } }), canNc && React.createElement("div", { "data-t": "nc-box", style: { background: "#fff", border: "1.5px solid " + (ncOn ? "#7c3aed" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10, display: "grid", gap: 8 } },
     React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", "data-t": "nc-on", checked: ncOn, onChange: e => { setNcOn(e.target.checked); setNcOff({}); }, style: { width: 18, height: 18, margin: 0 } }), "🎁 Complimentary (NC)"),
     ncOn && React.createElement("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Ticked = free. Untick what the guest will pay for."),
     ncOn && ncList.map(x => React.createElement("label", { key: x.k, "data-t": "nc-line", style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13 } }, React.createElement("input", { type: "checkbox", checked: !ncOff[x.k], onChange: e => { const on = e.target.checked; setNcOff(o => ({ ...o, [x.k]: !on })); }, style: { width: 17, height: 17, margin: 0 } }), React.createElement("span", { style: { flex: 1, minWidth: 0 } }, x.label), React.createElement("span", { style: { textDecoration: ncOff[x.k] ? "none" : "line-through", color: "var(--muted)" } }, fmtMoney(x.v)))),
     ncOn && React.createElement(NcFields, { value: ncV, onChange: setNcV, user }),
-    ncOn && React.createElement("div", { "data-t": "nc-sum", style: { fontSize: 12.5, fontWeight: 700, color: "#6d28d9" } }, ncFull ? "Complimentary bill (NC number), guest pays ₹0" : (noGstNow() ? "Bill" : "Tax invoice") + " with free lines at ₹0, guest pays " + fmtMoney(payGrand) + gstWord(" incl. GST"))), !(ncFull && !payAdv) && /*#__PURE__*/React.createElement("div", {
+    ncOn && React.createElement("div", { "data-t": "nc-sum", style: { fontSize: 12.5, fontWeight: 700, color: "#6d28d9" } }, ncFull ? "Complimentary bill (NC number), guest pays ₹0" : (noGstNow() ? "Bill" : "Tax invoice") + " with free lines at ₹0, guest pays " + fmtMoney(payGrand) + gstWord(" incl. GST"))), preItems.length > 1 && React.createElement("div", { "data-t": "pre-split", style: { background: "#fff", border: "1.5px solid " + (preOn ? "var(--navy)" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10 } },
+    React.createElement("div", { style: { display: "flex", gap: 6 } }, [["one", "🧾 One bill"], ["two", "✂️ 2 bills (choose items)"]].map(([k, l]) => { const on = (k === "two") === preOn; return React.createElement("button", { key: k, type: "button", "data-t": "pre-" + k, "aria-pressed": on, onClick: () => k === "one" ? setSplitF(null) : setSplitBox(true), style: { flex: k === "one" ? 1 : 1.6, padding: "9px 6px", borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: "pointer", border: "1.5px solid " + (on ? "var(--navy)" : "var(--border)"), background: on ? "#dbeafe" : "#fff", color: "var(--navy)" } }, l); })),
+    preOn && React.createElement("div", { "data-t": "pre-sum", style: { fontSize: 12.5, marginTop: 8, lineHeight: 1.6 } },
+      React.createElement("div", null, React.createElement("b", null, "Bill 1: " + fmtMoney(r2(payGrand - pre2))), " · " + preItems.filter(x => !splitF.keys.includes(x.key)).map(x => x.name).join(", ")),
+      React.createElement("div", { style: { color: "var(--muted)" } }, React.createElement("b", null, "Bill 2: " + fmtMoney(pre2)), " · " + preItems.filter(x => splitF.keys.includes(x.key)).map(x => x.name).join(", ")))),
+  splitBox && preV && React.createElement(SplitBillBox, { V: { ...preV, split: preOn ? { ...splitF, no2: "-" } : undefined }, room: preRoom, pre: true, onSave: (keys, co2) => { setSplitF({ keys, co2 }); setSplitBox(false); }, onJoin: () => { setSplitF(null); setSplitBox(false); }, onClose: () => setSplitBox(false) }),
+  payLeft > 0 && React.createElement("div", { "data-t": "due-box", style: { background: "#fff", border: "1.5px solid " + (dueF ? "#d97706" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10, display: "grid", gap: 8 } },
+    React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", "data-t": "due-on", checked: !!dueF, onChange: e => setDueF(e.target.checked ? { recv: "", mobile: String(b.mobile || ""), promise: "", note: "" } : null), style: { width: 18, height: 18, margin: 0 } }), "📒 Guest will pay later (due / udhar)"),
+    dueF && React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)" } }, "Paying now ₹ (leave blank if nothing)", React.createElement("input", { type: "number", inputMode: "decimal", min: 0, "data-t": "due-now", value: dueF.recv, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, recv: v })); }, placeholder: "0" })),
+    dueF && React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)" } }, "Guest mobile *", React.createElement("input", { type: "tel", maxLength: 15, "data-t": "due-mob", value: dueF.mobile, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, mobile: v })); } })),
+    dueF && React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } }, React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", minWidth: 0 } }, "Will pay by (optional)", React.createElement("input", { type: "date", min: localDateStr(), "data-t": "due-by", value: dueF.promise, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, promise: v })); } })), React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", minWidth: 0 } }, "Note (optional)", React.createElement("input", { "data-t": "due-why", maxLength: 100, value: dueF.note, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, note: v })); } }))),
+    dueF && React.createElement("div", { "data-t": "due-sum", style: { fontSize: 13.5, fontWeight: 700, color: "#b45309" } }, "Due after check-out: " + fmtMoney(Math.max(0, payLeft - dueNow)))),
+  !(ncFull && !payAdv) && !(dueF && payLeft > 0 && !dueNow) && /*#__PURE__*/React.createElement("div", {
     style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }
   }, ["Cash", "Card", "UPI", "Bank Transfer", "Online (OTA)", "Other"].map(m => /*#__PURE__*/React.createElement("button", {
     key: m,
@@ -11790,7 +11959,7 @@ function BookingModal({
     ? React.createElement("div", { "data-t": "co-sig-done", style: { fontSize: 12.5, color: "#166534", background: "#dcfce7", borderRadius: 8, padding: "7px 10px", marginBottom: 10 } }, "✅ Guest has already signed the check-out (tablet)")
     : React.createElement("div", { "data-t": "co-sig", style: { marginBottom: 10 } },
       React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: "#991b1b", marginBottom: 4 } }, "✍️ Guest check-out signature (optional — saved in the guest's KYC copy)"),
-      React.createElement(SignaturePad, { onSign: setCoSig }))), /*#__PURE__*/React.createElement("div", {
+      React.createElement(SignaturePad, { onSign: setCoSig }))), preV && React.createElement("button", { type: "button", "data-t": "pre-view", className: "btn-o", onClick: () => { if (rateDirty) { alert("You typed a special rate. Press “Set rate” first so the bill uses it."); return; } openInvoice(previewBill(preV, preOn ? splitF : null), preRoom); }, style: { width: "100%", marginBottom: 8 } }, preOn ? "👁️ Preview both bills" : "👁️ Preview the bill"), /*#__PURE__*/React.createElement("div", {
     style: { display: "flex", gap: 8 }
   }, /*#__PURE__*/React.createElement("button", {
     onClick: () => setShowPayMode(false),
@@ -11799,15 +11968,22 @@ function BookingModal({
     onClick: () => {
       const all = canCombine && billScope === "all";
       if (rateDirty) { alert("You typed a special rate. Press “Set rate” first so the bill uses it."); return; }
-      let nc = null, pm = payMode;
+      let nc = null, pm = payMode, due = null;
+      if (dueF && payLeft > 0) {
+        if (dueNow < 0 || dueNow >= payLeft) { alert(dueNow < 0 ? "Enter a valid amount" : "The guest is paying the full amount. Remove the “pay later” tick."); return; }
+        const mob = dueF.mobile.replace(/\D/g, "");
+        if (mob.length < 10) { alert("Enter the guest's 10-digit mobile number. The due is kept under this number."); return; }
+        due = { recv: dueNow, mobile: dueF.mobile.trim(), promise: dueF.promise, note: dueF.note.trim() }; if (!dueNow) pm = "Due";
+      }
       if (ncRes) {
         const e = ncError(ncV, user) || (!ncRes.some(x => x.nc) ? "Nothing is ticked as free" : ""); if (e) { alert(e); return; }
         nc = { ...ncClean(ncV, user), off: ncOff }; if (ncFull && !payAdv) pm = "Complimentary";
       }
-      if (window.confirm(`Check out ${b.name}${all ? " — all " + grpActive.length + " rooms (" + grpActive.map(m => m.roomId).join(", ") + "), one combined bill" : ""}?\nTotal: ${fmtMoney(payGrand)}${gstWord(" (incl. GST)")}` + (payAdv > 0 ? `\nAdvance: ${fmtMoney(payAdv)}\n${payAdv > payGrand ? "Refund due" : "Balance due"}: ${fmtMoney(Math.abs(payGrand - payAdv))}` : "") + `${nc ? "\nComplimentary: " + nc.reason : ""}\nPayment: ${pm}`)) { if (all) onGroupCheckOut(b.groupId, pm, coSig, nc); else onCheckOut(b.id, pm, coSig, nc); }
+      if (splitF && !preOn) { alert("One of the 2 bills has nothing to pay now. Please choose the items again."); return; }
+      if (window.confirm(`Check out ${b.name}${all ? " — all " + grpActive.length + " rooms (" + grpActive.map(m => m.roomId).join(", ") + "), " + (preOn ? "2 bills" : "one combined bill") : ""}?\nTotal: ${fmtMoney(payGrand)}${gstWord(" (incl. GST)")}` + (preOn ? `\nBill 1: ${fmtMoney(r2(payGrand - pre2))}, Bill 2: ${fmtMoney(pre2)}` : "") + (payAdv > 0 ? `\nAdvance: ${fmtMoney(payAdv)}\n${payAdv > payGrand ? "Refund due" : "Balance due"}: ${fmtMoney(Math.abs(payGrand - payAdv))}` : "") + `${nc ? "\nComplimentary: " + nc.reason : ""}\n${due ? (dueNow > 0 ? "Paying now: " + fmtMoney(dueNow) + " by " + pm + "\n" : "") + "DUE (udhar): " + fmtMoney(payLeft - dueNow) : "Payment: " + pm}`)) { if (all) onGroupCheckOut(b.groupId, pm, coSig, nc, due, preOn ? splitF : null); else onCheckOut(b.id, pm, coSig, nc, due, preOn ? splitF : null); }
     },
     style: { flex: 1.5, padding: "10px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }
-  }, "✅ Confirm Check Out"))))))))), showC && /*#__PURE__*/React.createElement(ChargesModal, {
+  }, dueF && payLeft > 0 ? "✅ Confirm Check Out (due)" : "✅ Confirm Check Out"))))))))), showC && /*#__PURE__*/React.createElement(ChargesModal, {
     booking: b,
     user: user,
     canEditMenu: canEditMenu,
@@ -11816,6 +11992,203 @@ function BookingModal({
   }));
 }
 
+// ── EXTRA CHARGES (v5.57.0; early / late charge since v5.56.0) ──────────
+// [id, group, name on the bill, GST type, flags]  flags: p = % of a night, n = per night, q = quick button
+// GST type: room = same rate and SAC as the room; food; laundry; transport;
+// other = 18%; none = no GST (compensation for damage, CBIC circular 178/10/2022).
+// The hotel can change the rate and the GST type of each one in Settings.
+const XC_TAX = { room: ["Room GST rate", "🛎️ Services", "extra_bed"], food: ["Food GST rate", "🍛 Food", ""], laundry: ["Laundry 18%", "🛎️ Services", "laundry"], transport: ["Transport 18%", "🛎️ Services", "transport"], other: ["Service 18%", "🛎️ Services", "other"], none: ["No GST", "🛎️ Services", "no_gst"] };
+const XC_GROUPS = ["Stay & room", "Booking", "Food", "Services", "Facilities", "Pet", "Damage & penalty", "Our own charges"];
+const XC_LIST = [
+  ["early", 0, "Early check-in charge", "room", "pq", "Early check-in"], ["late", 0, "Late check-out charge", "room", "pq", "Late check-out"], ["bed", 0, "Extra bed", "room", "nq"], ["person", 0, "Extra person", "room", "nq"], ["child", 0, "Child charge", "room", "n"], ["leave", 0, "Early departure charge", "room", "p"], ["guarantee", 0, "Room guarantee charge", "room", ""], ["dayuse", 0, "Day use room charge", "room", "p"], ["upgrade", 0, "Room upgrade", "room", "n"],
+  ["cancel", 1, "Cancellation charge", "room", "p"], ["noshow", 1, "No-show charge", "room", "p"], ["datechg", 1, "Date change charge", "room", ""],
+  ["roomsvc", 2, "Room service charge", "food", ""], ["minibar", 2, "Minibar", "food", ""], ["bfast", 2, "Extra breakfast", "food", ""], ["meal", 2, "Extra meal", "food", ""], ["gala", 2, "Festival / gala dinner", "food", ""], ["corkage", 2, "Corkage / outside food charge", "other", ""],
+  ["laundry", 3, "Laundry", "laundry", "q"], ["dryclean", 3, "Dry cleaning", "laundry", ""], ["iron", 3, "Ironing", "laundry", ""], ["pickup", 3, "Airport / station pickup or drop", "transport", "q", "Pickup / drop"], ["taxi", 3, "Taxi / sightseeing", "transport", ""], ["parking", 3, "Parking / valet", "other", ""], ["wifi", 3, "Premium WiFi", "other", ""], ["phone", 3, "Phone call", "other", ""], ["luggage", 3, "Luggage storage", "other", ""], ["doctor", 3, "Doctor on call", "other", ""], ["babysit", 3, "Babysitting", "other", ""], ["print", 3, "Printout / photocopy", "other", ""], ["heater", 3, "Room heater", "other", "n"], ["blanket", 3, "Extra blanket / mattress", "room", "n"],
+  ["spa", 4, "Spa", "other", ""], ["gym", 4, "Gym", "other", ""], ["pool", 4, "Swimming pool", "other", ""], ["resort", 4, "Resort / amenity fee", "other", "n"], ["meeting", 4, "Meeting / event room", "other", ""], ["decor", 4, "Room decoration", "other", ""], ["bonfire", 4, "Bonfire", "other", ""], ["dj", 4, "DJ / music", "other", ""],
+  ["pet", 5, "Pet charge", "other", "n"],
+  ["damage", 6, "Damage recovery", "none", "q", "Damage"], ["linen", 6, "Linen / towel damage", "none", ""], ["key", 6, "Lost key", "none", ""], ["smoking", 6, "Smoking penalty", "other", ""], ["cleaning", 6, "Extra cleaning charge", "other", ""], ["noise", 6, "Noise / party penalty", "other", ""]
+];
+// the list with this hotel's rates: profile.extraCharges = [{ id, rate, tax, off, name (own) }]
+function xcAll(profile) {
+  const sv = {}, own = []; (Array.isArray(profile && profile.extraCharges) ? profile.extraCharges : []).forEach(x => { if (!x || !x.id) return; sv[x.id] = x; if (x.own && x.name) own.push(x); });
+  const fix = (x, tax) => ({ rate: String((x && x.rate) || ""), tax: x && XC_TAX[x.tax] ? x.tax : tax, off: !!(x && x.off) });
+  return XC_LIST.map(([id, g, name, tax, f, short]) => ({ id, g, name, short: short || name, f, ...fix(sv[id], tax) })).concat(own.map(x => ({ id: x.id, g: 7, name: x.name, short: x.name, f: "", own: true, ...fix(x, "other") })));
+}
+const xcAmt = (rate, night) => { const t = String(rate || "").trim(), n = parseFloat(t); return !(n > 0) ? "" : t.endsWith("%") ? String(Math.round(night * n / 100)) : String(n); };
+const xcTaxNote = tax => noGstNow() ? "" : tax === "none" ? "No GST on this charge." : ((CURRENT_PROFILE && CURRENT_PROFILE.gstMode) === "inclusive" ? "Amount includes GST" : "GST is added") + (tax === "room" ? " at the room's rate." : tax === "food" ? " at the food rate." : " at 18%.");
+const xcOn = (b, name) => (b.charges || []).filter(c => c.name === name).reduce((t, c) => t + (Number(c.price) || 0) * (Number(c.qty) || 0), 0);
+function ExtraChargeBox({ list, onAdd, first, t }) {
+  const _h = React.createElement;
+  const items = xcAll(CURRENT_PROFILE).filter(x => !x.off);
+  const nn = b => nts(b.checkIn, b.checkOut), nightOf = b => Math.round((Number(b.roomTotal) || 0) / nn(b));
+  const [open, setOpen] = useState(false), [f, setF] = useState(null), [who, setWho] = useState("all"), [busy, setBusy] = useState(false);
+  const rooms = who === "all" ? list : list.filter(b => b.id === who), use = rooms.length ? rooms : list, night = nightOf(use[0]);
+  const pick = id => { const x = items.find(i => i.id === id); setF(x ? { id, name: x.name, tax: x.tax, amt: xcAmt(x.rate, night), qty: x.f.includes("n") ? String(nn(use[0])) : "1" } : { id: "", name: "", tax: "other", amt: "", qty: "1" }); };
+  const show = () => { const d = items.find(x => x.id === (first ? "late" : "early")) || items[0]; pick(d ? d.id : ""); setWho("all"); setOpen(true); };
+  if (!open || !f) return _h("button", { type: "button", className: "btn-o", "data-t": t + "-open", onClick: show, style: { width: "100%" } }, "➕ Extra Charges (early / late, extra bed, damage…)");
+  const cur = items.find(x => x.id === f.id), isP = cur && cur.f.includes("p"), isN = cur && cur.f.includes("n"), v = r2(f.amt), q = Math.floor(Number(f.qty) || 0), name = f.name.trim(), had = name ? use.filter(b => xcOn(b, name) > 0) : [];
+  const add = async () => {
+    if (busy) return;
+    if (!name) { alert("Enter the name of the charge"); return; }
+    if (!(v > 0) || v > 1000000) { alert("Enter the charge amount"); return; }
+    if (!(q >= 1 && q <= 999)) { alert("Check the quantity"); return; }
+    if (had.length && !window.confirm(name + " is already on the bill (" + had.map(b => "Room " + b.roomId + ": " + fmtMoney(xcOn(b, name))).join(", ") + ").\nAdd " + fmtMoney(r2(v * q)) + " more?")) return;
+    setBusy(true); try { await onAdd(use.map(b => b.id), { name: name.slice(0, 50), price: v, qty: q, tax: f.tax }); setOpen(false); } catch (e) { alert("Could not save: " + e.message); } finally { setBusy(false); }
+  };
+  const chip = (on, label, click, dt) => _h("button", { key: dt, type: "button", "data-t": dt, "aria-pressed": on, onClick: click, style: { flex: "1 1 auto", padding: "9px 10px", borderRadius: 10, border: "1.5px solid " + (on ? "var(--navy)" : "var(--border)"), background: on ? "#dbeafe" : "#fff", color: "var(--navy)", fontSize: 12.5, fontWeight: 700, cursor: "pointer" } }, label);
+  const lab = { fontSize: 11.5, fontWeight: 600, color: "var(--muted)", minWidth: 0 }, sel = { width: "100%", padding: "10px 12px" };
+  return _h("div", { "data-t": t, style: { background: "#f8fafc", border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "grid", gap: 9 } },
+    _h("b", { style: { fontSize: 14, color: "var(--navy)" } }, "Extra charge"),
+    _h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } }, items.filter(x => x.f.includes("q")).map(x => chip(f.id === x.id, x.short, () => pick(x.id), t + "-k-" + x.id))),
+    _h("select", { "data-t": t + "-kind", "aria-label": "Charge", value: f.id, onChange: e => pick(e.target.value), style: sel }, XC_GROUPS.map((g, i) => { const l = items.filter(x => x.g === i); return l.length ? _h("optgroup", { key: g, label: g }, l.map(x => _h("option", { key: x.id, value: x.id }, x.name))) : null; }), _h("option", { value: "" }, "Other — type the name")),
+    !f.id && _h("div", { style: { display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 8 } }, _h("input", { "data-t": t + "-name", "aria-label": "Name of the charge", maxLength: 50, value: f.name, placeholder: "Name on the bill", onChange: e => { const x = e.target.value; setF(o => ({ ...o, name: x })); } }), !noGstNow() && _h("select", { "data-t": t + "-tax", "aria-label": "GST", value: f.tax, onChange: e => { const x = e.target.value; setF(o => ({ ...o, tax: x })); }, style: sel }, Object.keys(XC_TAX).map(k => _h("option", { key: k, value: k }, XC_TAX[k][0])))),
+    list.length > 1 && _h("select", { "data-t": t + "-who", "aria-label": "Room", value: who, onChange: e => setWho(e.target.value), style: sel }, _h("option", { value: "all" }, "All " + list.length + " rooms (same amount on each)"), list.map(b => _h("option", { key: b.id, value: b.id }, "Room " + b.roomId))),
+    isP && night > 0 && _h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } }, [25, 50, 100].map(p => { const x = Math.round(night * p / 100); return chip(Number(f.amt) === x, p + "% · " + fmtMoney(x), () => setF(o => ({ ...o, amt: String(x) })), t + "-p" + p); })),
+    _h("div", { style: { display: "grid", gridTemplateColumns: "2fr 1fr", gap: 8 } },
+      _h("label", { style: lab }, "Amount ₹" + (isN ? " per night" : "") + (use.length > 1 ? ", each room" : ""), _h("input", { type: "number", inputMode: "decimal", min: 1, "data-t": t + "-amt", value: f.amt, placeholder: "₹", onChange: e => { const x = e.target.value; setF(o => ({ ...o, amt: x })); }, style: { marginTop: 4 } })),
+      _h("label", { style: lab }, isN ? "Nights" : "Quantity", _h("input", { type: "number", inputMode: "numeric", min: 1, "data-t": t + "-qty", value: f.qty, onChange: e => { const x = e.target.value; setF(o => ({ ...o, qty: x })); }, style: { marginTop: 4 } }))),
+    _h("div", { "data-t": t + "-note", style: { fontSize: 11.5, color: "var(--muted)" } }, v > 0 && q * use.length > 1 && _h("b", { style: { color: "var(--navy)" } }, "Total " + fmtMoney(r2(v * q * use.length)) + ". "), isP && night > 0 ? "% is of one night (" + fmtMoney(night) + "). " : "", xcTaxNote(f.tax)),
+    _h("div", { style: { display: "flex", gap: 8 } }, _h("button", { type: "button", className: "btn-o", onClick: () => setOpen(false), style: { flex: 1 } }, "Cancel"), _h("button", { type: "button", className: "btn-p", "data-t": t + "-add", disabled: busy, onClick: add, style: { flex: 1.5 } }, busy ? "Saving…" : "Add to bill")));
+}
+// Settings: this hotel's rate and GST type for every extra charge
+function ExtraChargesCard({ profile, onSave }) {
+  const _h = React.createElement, key = JSON.stringify(profile.extraCharges || []);
+  const [L, setL] = useState(() => xcAll(profile)), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), [nw, setNw] = useState("");
+  useEffect(() => { setL(xcAll(profile)); }, [key]);
+  const up = (id, p) => { setMsg(""); setL(l => l.map(x => x.id === id ? { ...x, ...p } : x)); };
+  const addOwn = () => { const n = nw.trim(); if (!n) return; if (L.some(x => x.name.toLowerCase() === n.toLowerCase())) return setMsg("❌ " + n + " is already in the list"); setL(l => l.concat([{ id: BO.id("XC"), g: 7, name: n, short: n, f: "", own: true, rate: "", tax: "other", off: false }])); setNw(""); setMsg(""); };
+  const save = async () => {
+    const bad = L.find(x => { const t = x.rate.trim(); return t && !(x.f.includes("p") ? /^\d+(\.\d{1,2})?%?$/ : /^\d+(\.\d{1,2})?$/).test(t) || parseFloat(t) > (t.endsWith("%") ? 100 : 1000000); });
+    if (bad) return setMsg("❌ Check the rate of " + bad.name);
+    setBusy(true); setMsg("");
+    try {
+      const ok = await onSave(L.map(x => ({ id: x.id, rate: x.rate.trim(), tax: x.tax, off: x.off, ...(x.own ? { own: true, name: x.name } : {}) })));
+      AuditLog.add("EXTRA_CHARGES", L.filter(x => x.rate.trim()).map(x => x.name + " " + x.rate.trim()).join("; ").slice(0, 300) || "list saved");
+      setMsg(ok ? "✅ Saved" : "⚠️ Saved on this device only");
+    } finally { setBusy(false); }
+  };
+  return _h("div", { "data-t": "xc-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
+    _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "➕ Extra charges"),
+    _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 12, lineHeight: 1.5 } }, "Set your usual rate once and it fills in by itself on the bill. Staff can still change the amount. Leave it blank to type the amount each time. Untick a charge you don't use."),
+    XC_GROUPS.map((g, i) => { const l = L.filter(x => x.g === i); return l.length ? _h("details", { key: g, "data-t": "xc-g" + i, open: i === 7 || undefined, style: { border: "1px solid var(--border)", borderRadius: 12, marginBottom: 8, padding: "0 12px" } },
+      _h("summary", { style: { padding: "12px 0", fontWeight: 700, fontSize: 13.5, color: "var(--navy)", cursor: "pointer" } }, g + " (" + l.filter(x => !x.off).length + ")"),
+      l.map(x => _h("div", { key: x.id, "data-t": "xc-r-" + x.id, style: { borderTop: "1px solid var(--border)", padding: "10px 0", opacity: x.off ? .55 : 1 } },
+        _h("div", { style: { display: "flex", alignItems: "center", gap: 8 } }, _h("label", { style: { display: "flex", gap: 8, alignItems: "center", flex: 1, fontSize: 13, fontWeight: 600, minWidth: 0 } }, _h("input", { type: "checkbox", checked: !x.off, onChange: e => up(x.id, { off: !e.target.checked }), style: { width: 17, height: 17, margin: 0, flex: "none" } }), x.name), x.own && _h("button", { type: "button", "aria-label": "Delete " + x.name, onClick: () => { setMsg(""); setL(o => o.filter(z => z.id !== x.id)); }, style: { border: "none", background: "#fee2e2", color: "#b91c1c", borderRadius: 6, padding: "4px 8px", fontWeight: 700, cursor: "pointer" } }, "✕")),
+        !x.off && _h("div", { style: { display: "grid", gridTemplateColumns: noGstNow() ? "1fr" : "1fr 1.2fr", gap: 8, marginTop: 6 } }, _h("input", { "data-t": "xc-rate-" + x.id, "aria-label": x.name + " rate", inputMode: x.f.includes("p") ? "text" : "decimal", value: x.rate, placeholder: x.f.includes("p") ? "₹ or 50%" : x.f.includes("n") ? "₹ per night" : "₹", onChange: e => up(x.id, { rate: e.target.value }) }), !noGstNow() && _h("select", { "data-t": "xc-tax-" + x.id, "aria-label": x.name + " GST", value: x.tax, onChange: e => up(x.id, { tax: e.target.value }), style: { width: "100%", padding: "9px 10px" } }, Object.keys(XC_TAX).map(k => _h("option", { key: k, value: k }, XC_TAX[k][0]))))))) : null; }),
+    _h("div", { style: { display: "flex", gap: 8, margin: "4px 0 10px" } }, _h("input", { "data-t": "xc-new", "aria-label": "New charge name", maxLength: 50, value: nw, placeholder: "Add your own charge", onChange: e => setNw(e.target.value), style: { flex: 1, minWidth: 0 } }), _h("button", { type: "button", className: "btn-s", "data-t": "xc-new-add", onClick: addOwn, style: { width: "auto", padding: "8px 16px" } }, "Add")),
+    !noGstNow() && _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginBottom: 10 } }, "The GST types are our suggestion. Please confirm them with your CA."),
+    _h("button", { className: "btn-p", "data-t": "xc-save", disabled: busy, onClick: save, style: { width: "100%" } }, busy ? "⏳ Saving..." : "💾 Save extra charges"),
+    msg && _h("div", { role: "status", "data-t": "xc-msg", style: { fontSize: 12.5, marginTop: 8, color: msg[0] === "✅" ? "#166534" : "#b91c1c" } }, msg));
+}
+// ── DUES: who left without paying, and taking that money later ─────────
+const DuesStore = {
+  K: "dues", at: 0,
+  _keep(l) { const m = {}; l.forEach(e => { if (e && e.inv) m[e.inv] = e; }); const was = JSON.stringify(CURRENT_DUES); CURRENT_DUES = m; this.at = Date.now(); if (JSON.stringify(m) !== was) window.dispatchEvent(new Event("ab-dues")); return l; },
+  async load() { return this._keep((await BO.list(this.K)).filter(e => e && e.id)); },
+  async fresh() { if (Date.now() - this.at > 300000) await this.load(); },
+  // ledger as needed for month ym (very old settled ones live in dues_old_<year>)
+  async list(ym) {
+    const l = await this.load(), y = Number(String(ym || "").slice(0, 4));
+    if (!y || ym >= BO.ymAdd(BO.ym(), -12)) return l;
+    const old = []; for (let i = y; i <= new Date().getFullYear(); i++) old.push(...await BO.list("dues_old_" + i));
+    const have = new Set(l.map(e => e.id)); return l.concat(old.filter(e => e && !have.has(e.id)));
+  },
+  async tx(fn) { return this._keep(await BO.tx(this.K, fn)); },
+  async add(rec) {
+    const l = await this.tx(l => l.some(x => x.id === rec.id) ? l : l.concat([rec]));
+    if (l.length > 1500) this._tidy(l).catch(e => console.warn("dues tidy:", e.message));
+  },
+  async _tidy(l) {
+    const lim = cashAddDay(localDateStr(), -400), last = e => (e.pays || []).reduce((m, p) => p.date > m ? p.date : m, e.d);
+    const old = l.filter(e => dueBal(e) === 0 && last(e) < lim), by = {}; old.forEach(e => { (by[last(e).slice(0, 4)] = by[last(e).slice(0, 4)] || []).push(e); });
+    for (const y in by) { const ids = new Set(by[y].map(e => e.id)); await BO.tx("dues_old_" + y, c => c.filter(e => !ids.has(e.id)).concat(by[y])); }
+    const gone = new Set(old.map(e => e.id)); if (gone.size) await this.tx(c => c.filter(e => !gone.has(e.id)));
+  },
+  // a due saved on the booking but not in the ledger (lost network at check-out)
+  async heal(bookings) {
+    const miss = (bookings || []).filter(b => b && b.status === "checkedout" && b.due && b.due.id && b.due.inv && !CURRENT_DUES[b.due.inv]);
+    if (miss.length) await this.tx(l => l.concat(miss.map(b => b.due).filter(d => !l.some(x => x.id === d.id))));
+  },
+  // money received from one guest: the oldest bill is cleared first
+  async receive(key, amt, o) {
+    amt = r2(amt); const rid = BO.id("P");
+    if (cashIs(o.mode) && hasFeature("cash_book") && CashStore.lastClosed(await CashStore.around(o.date)) >= o.date) throw new Error("The cash book of " + fmtDate(o.date) + " is already closed. Pick a later date.");
+    await this.tx(l => {
+      if (l.some(e => (e.pays || []).some(p => p.rid === rid))) return l;
+      const open = l.filter(e => dueKey(e) === key && dueBal(e) > 0).sort((a, b) => a.d.localeCompare(b.d) || a.at - b.at), tot = r2(open.reduce((t, e) => t + dueBal(e), 0));
+      if (amt > tot) throw new Error("Only " + fmtMoney(tot) + " is due.");
+      let left = amt; const put = {};
+      open.forEach((e, i) => { const x = r2(Math.min(left, dueBal(e))); if (x > 0) { put[e.id] = { id: rid + "-" + i, rid, amt: x, mode: o.mode, date: o.date, at: Date.now(), by: o.by, note: o.note || "" }; left = r2(left - x); } });
+      return l.map(e => put[e.id] ? { ...e, pays: (e.pays || []).concat([put[e.id]]) } : e);
+    });
+  },
+  async undo(id, pid) {
+    const e = (await this.load()).find(x => x.id === id), p = e && (e.pays || []).find(x => x.id === pid); if (!p) return;
+    if (cashIs(p.mode) && hasFeature("cash_book") && CashStore.lastClosed(await CashStore.around(p.date)) >= p.date) throw new Error("The cash book of " + fmtDate(p.date) + " is already closed. Reopen that day first.");
+    await this.tx(l => l.map(x => x.id === id ? { ...x, pays: (x.pays || []).filter(y => y.id !== pid) } : x));
+  },
+  // the bill changed after check-out: what was received stays, the due follows
+  async shift(inv, delta, patch) { await this.load(); if (!CURRENT_DUES[inv]) return null; await this.tx(l => l.map(e => e.inv === inv ? { ...e, ...(patch || {}), total: Math.max(0, r2(BO.num(e.total) + delta)), amt: Math.max(0, r2(BO.num(e.amt) + delta)) } : e)); return CURRENT_DUES[inv]; }
+};
+function useDues() { const [, f] = useState(0); useEffect(() => { const h = () => f(x => x + 1); window.addEventListener("ab-dues", h); DuesStore.fresh().catch(() => {}); return () => window.removeEventListener("ab-dues", h); }, []); return CURRENT_DUES; }
+// open dues, one row per guest (by mobile number), biggest first
+function dueGuests(list) {
+  const by = {};
+  list.forEach(e => { const k = dueKey(e), g = by[k] = by[k] || { k, bills: [], bal: 0, n: 0 }; g.n++; g.bills.push(e); g.bal = r2(g.bal + dueBal(e)); });
+  return Object.values(by).map(g => { g.bills.sort((a, b) => b.d.localeCompare(a.d) || b.at - a.at); const o = g.bills.filter(e => dueBal(e) > 0), pr = o.map(e => e.promise).filter(Boolean).sort(); return { ...g, name: g.bills[0].name, mobile: g.bills[0].mobile, co: (g.bills.find(e => e.co) || {}).co || "", open: o, oldest: o.length ? o[o.length - 1].d : "", promise: pr[0] || "" }; }).sort((a, b) => b.bal - a.bal || a.name.localeCompare(b.name));
+}
+const dueDays = d => Math.max(0, Math.round((new Date(localDateStr() + "T12:00:00") - new Date(d + "T12:00:00")) / 86400000));
+function GuestDueNote({ mobile }) {
+  const D = useDues(), m = String(mobile || "").replace(/\D/g, "").slice(-10);
+  const g = m.length === 10 && dueGuests(Object.values(D).filter(e => dueKey(e) === m && dueBal(e) > 0))[0];
+  return g ? React.createElement("div", { "data-t": "old-due", role: "status", style: { background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", borderRadius: 10, padding: "9px 12px", fontSize: 12.5, marginTop: 8 } }, React.createElement("b", null, "⚠️ Old due " + fmtMoney(g.bal)), " from " + g.name + " (" + g.open.length + (g.open.length > 1 ? " bills" : " bill") + ", since " + fmtDate(g.oldest) + "). Receive it in Billing → Due.") : null;
+}
+function DuesView({ user, bookings }) {
+  const _h = React.createElement, D = useDues(), today = localDateStr();
+  const [q, setQ] = useState(""), [all, setAll] = useState(false), [sel, setSel] = useState(""), [f, setF] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(""), [ready, setReady] = useState(false);
+  useEffect(() => { DuesStore.load().then(() => DuesStore.heal(bookings)).catch(() => {}).finally(() => setReady(true)); }, []);
+  const G = dueGuests(Object.values(D).filter(e => !e.void)), s = q.trim().toLowerCase();
+  const list = G.filter(g => (all || g.bal > 0) && (!s || g.name.toLowerCase().includes(s) || String(g.mobile).includes(s) || String(g.co).toLowerCase().includes(s) || g.bills.some(e => String(e.inv).toLowerCase().includes(s))));
+  const run = async (fn, ok) => { if (busy) return; setBusy(true); setMsg(""); try { if (await fn() !== false) { setF(null); setMsg("✅ " + ok); } } catch (e) { setMsg("❌ " + e.message); } finally { setBusy(false); } };
+  const take = g => run(async () => {
+    const v = r2(f.amt);
+    if (!(v > 0)) { alert("Enter the amount received"); return false; }
+    if (v > g.bal) { alert("Only " + fmtMoney(g.bal) + " is due"); return false; }
+    if (!f.date || f.date > today) { alert("Choose the date the money was received"); return false; }
+    await DuesStore.receive(g.k, v, { mode: f.mode, date: f.date, note: f.note.trim().slice(0, 100), by: BO.by(user) });
+    AuditLog.add("DUE_RECEIVED", g.name + " " + g.mobile + " · " + fmtMoney(v) + " · " + f.mode);
+  }, "Payment saved");
+  const undo = (e, p) => { if (!window.confirm("Remove this payment?\n" + fmtMoney(p.amt) + " · " + p.mode + " · " + fmtDate(p.date) + "\nThe amount becomes due again.")) return; run(async () => { await DuesStore.undo(e.id, p.id); AuditLog.add("DUE_PAYMENT_REMOVED", e.inv + " · " + fmtMoney(p.amt)); }, "Payment removed"); };
+  const wa = g => { const m = String(g.mobile).replace(/\D/g, ""); return "https://wa.me/" + (m.length === 10 ? "91" : "") + m + "?text=" + encodeURIComponent("Namaste " + g.name + ", a gentle reminder from " + (invoiceHeader().name || "the hotel") + ": " + fmtMoney(g.bal) + " is due for your stay (Bill " + g.open.map(e => e.inv).join(", ") + "). Kindly pay at your convenience. Thank you."); };
+  const small = { width: "auto", padding: "8px 12px", fontSize: 12.5, textDecoration: "none", textAlign: "center" }, muted = { fontSize: 12, color: "var(--muted)" };
+  const total = r2(G.reduce((t, g) => t + g.bal, 0)), late = r2(G.reduce((t, g) => t + g.open.filter(e => e.promise && e.promise < today).reduce((z, e) => z + dueBal(e), 0), 0));
+  return _h("div", { "data-t": "dues", style: { padding: "0 14px" } },
+    repKpis([["Total due", fmtMoney(total), (n => n + (n === 1 ? " guest" : " guests"))(G.filter(g => g.bal > 0).length), total > 0 ? "#b45309" : "#15803d"], ["Promised date passed", fmtMoney(late), "", late > 0 ? "#b91c1c" : "#15803d"]]),
+    msg && _h("div", { role: "status", "data-t": "dues-msg", style: { margin: "0 0 10px", padding: "9px 12px", borderRadius: 10, background: msg[0] === "✅" ? "#dcfce7" : "#fef2f2", color: msg[0] === "✅" ? "#166534" : "#b91c1c", fontSize: 13, fontWeight: 600 } }, msg),
+    _h("input", { "data-t": "dues-q", "aria-label": "Search dues", value: q, onChange: e => setQ(e.target.value), placeholder: "🔍 Search name, mobile or bill..." }),
+    _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, margin: "8px 0 10px" } }, _h("input", { type: "checkbox", "data-t": "dues-all", checked: all, onChange: e => setAll(e.target.checked), style: { width: 17, height: 17, margin: 0 } }), "Also show guests who have paid everything"),
+    !list.length && _h("div", { className: "card", style: { padding: 16, fontSize: 13, color: "var(--muted)" } }, !ready ? "Loading…" : s ? "Nothing found." : "No dues. At check-out, tick “Guest will pay later” to add one."),
+    list.map(g => { const op = sel === g.k, lateG = g.promise && g.promise < today; return _h("div", { key: g.k, className: "card", "data-t": "due-guest", style: { padding: "12px 14px", marginBottom: 10 } },
+      _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" } },
+        _h("div", { style: { minWidth: 0 } }, _h("b", { style: { fontSize: 15 } }, g.name), g.co && _h("div", { style: muted }, "🏢 " + g.co), _h("div", { style: muted }, "📱 " + (g.mobile || "—")),
+          _h("div", { style: { ...muted, color: lateG ? "#b91c1c" : "var(--muted)" } }, g.bal > 0 ? g.open.length + (g.open.length > 1 ? " bills" : " bill") + " · " + dueDays(g.oldest) + (dueDays(g.oldest) === 1 ? " day" : " days") + (g.promise ? " · promised " + fmtDate(g.promise) : "") : "All paid")),
+        _h("b", { "data-t": "due-bal", style: { fontSize: 18, color: g.bal > 0 ? "#b45309" : "#15803d", whiteSpace: "nowrap" } }, fmtMoney(g.bal))),
+      _h("div", { style: { display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" } },
+        g.bal > 0 && _h("button", { className: "btn-p", "data-t": "due-take", onClick: () => { setMsg(""); setF(f && f.k === g.k ? null : { k: g.k, amt: String(g.bal), mode: "Cash", date: today, note: "" }); }, style: small }, "💵 Receive payment"),
+        g.bal > 0 && g.mobile && _h("a", { className: "btn-s", "data-t": "due-wa", target: "_blank", rel: "noopener", href: wa(g), style: { ...small, background: "#dcfce7", color: "#166534", borderRadius: 10, fontWeight: 700 } }, "WhatsApp reminder"),
+        _h("button", { className: "btn-s", "data-t": "due-more", "aria-expanded": op, onClick: () => setSel(op ? "" : g.k), style: small }, op ? "Hide bills" : "Bills & history")),
+      f && f.k === g.k && _h("div", { "data-t": "due-form", style: { background: "#f0fdf4", borderRadius: 12, padding: 12, marginTop: 10, display: "grid", gap: 8 } },
+        _h("label", { style: { ...BO_LABEL, margin: 0 } }, "Amount received ₹"), _h("input", { type: "number", inputMode: "decimal", min: 1, "data-t": "due-amt", "aria-label": "Amount received", value: f.amt, onChange: e => setF({ ...f, amt: e.target.value }) }),
+        _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6 } }, RES_PAY_MODES.map(m => _h("button", { key: m, type: "button", "data-t": "due-m-" + m, "aria-pressed": f.mode === m, onClick: () => setF({ ...f, mode: m }), style: { padding: "8px 2px", borderRadius: 8, fontSize: 11.5, fontWeight: 700, cursor: "pointer", border: "1.5px solid " + (f.mode === m ? "#166534" : "var(--border)"), background: f.mode === m ? "#dcfce7" : "#fff", color: "#14532d" } }, m))),
+        _h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } }, _h("input", { type: "date", "data-t": "due-date", "aria-label": "Received on", max: today, value: f.date, onChange: e => setF({ ...f, date: e.target.value }) }), _h("input", { "data-t": "due-note", "aria-label": "Note", value: f.note, maxLength: 100, onChange: e => setF({ ...f, note: e.target.value }), placeholder: "Note (optional)" })),
+        g.open.length > 1 && _h("div", { style: muted }, "The oldest bill is cleared first."),
+        _h("div", { style: { display: "flex", gap: 8 } }, _h("button", { className: "btn-o", onClick: () => setF(null), style: { flex: 1 } }, "Cancel"), _h("button", { className: "btn-p", "data-t": "due-save", disabled: busy, onClick: () => take(g), style: { flex: 1.5 } }, busy ? "Saving…" : "✅ Save payment"))),
+      op && _h("div", { style: { marginTop: 10, borderTop: "1px solid var(--border)" } }, g.bills.map(e => _h("div", { key: e.id, "data-t": "due-bill", style: { padding: "9px 0", borderBottom: "1px solid var(--border)", fontSize: 13 } },
+        _h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8 } }, _h("span", null, _h("b", null, e.inv), " · Room " + e.rooms), _h("b", { style: { color: dueBal(e) > 0 ? "#b45309" : "#15803d", whiteSpace: "nowrap" } }, dueBal(e) > 0 ? fmtMoney(dueBal(e)) + " due" : "Paid")),
+        _h("div", { style: muted }, fmtDate(e.d) + " · bill " + fmtMoney(e.total) + (e.adv > 0 ? " · advance " + fmtMoney(e.adv) : "") + (e.recv > 0 ? " · paid at check-out " + fmtMoney(e.recv) + " (" + e.mode + ")" : "") + (e.by ? " · by " + e.by : "") + (e.note ? " · " + e.note : "")),
+        (e.pays || []).map(p => _h("div", { key: p.id, "data-t": "due-pay", style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12.5, color: "#166534", marginTop: 3 } }, _h("span", null, "✓ " + fmtDate(p.date) + " · " + p.mode + (p.by ? " · " + p.by : "") + (p.note ? " · " + p.note : "")), _h("span", { style: { whiteSpace: "nowrap" } }, fmtMoney(p.amt), user && user.role === "Owner" && _h("button", { "aria-label": "Remove payment", "data-t": "due-undo", onClick: () => undo(e, p), style: { border: "none", background: "#fee2e2", color: "#b91c1c", borderRadius: 6, marginLeft: 8, padding: "2px 7px", cursor: "pointer", fontWeight: 700 } }, "✕"))))))));
+    }));
+}
 // Company details for a GST bill (v5.50.0). value = { name, addr, gstin }
 function CompanyFields({ value, onChange }) {
   const _h = React.createElement, v = value || {};
@@ -11950,7 +12323,7 @@ function BookingEditModal({ b, rooms, onClose, onSave }) {
       planOn && _h("div", { style: { gridColumn: "1 / -1" } }, _h("label", { htmlFor: "be-plan", style: lab }, "MEAL PLAN (fills the standard rate)"), _h("select", { id: "be-plan", value: f.plan, onChange: e => { const p = e.target.value; setF(x => ({ ...x, plan: p, ...(p ? { rate: String(stdRate(fRoom, p)) } : {}) })); } }, !f.plan && _h("option", { value: "" }, "— not set —"), f.plan && !catPlans(fRoom.type).some(p => p.id === f.plan) && _h("option", { value: f.plan }, planText(f.plan)), catPlans(fRoom.type).map(p => _h("option", { key: p.id, value: p.id }, p.id + " (" + p.label + ") · " + fmtMoney(p.rate))))),
       field("checkIn", "CHECK-IN", { type: "date" }),
       field("checkOut", "CHECK-OUT", { type: "date" }),
-      !isActive && _h("div", { style: { gridColumn: "1 / -1" } }, _h("label", { htmlFor: "be-pay", style: lab }, "PAYMENT MODE"), _h("select", { id: "be-pay", value: f.paymentMode, onChange: e => set("paymentMode", e.target.value) }, ["Cash", "Card", "UPI", "Bank Transfer", "Online (OTA)", "Other"].concat(f.paymentMode === "Complimentary" ? ["Complimentary"] : []).map(m => _h("option", { key: m }, m))))),
+      !isActive && _h("div", { style: { gridColumn: "1 / -1" } }, _h("label", { htmlFor: "be-pay", style: lab }, "PAYMENT MODE"), _h("select", { id: "be-pay", disabled: b.paymentMode === "Due", value: f.paymentMode, onChange: e => set("paymentMode", e.target.value) }, ["Cash", "Card", "UPI", "Bank Transfer", "Online (OTA)", "Other"].concat(["Complimentary", "Due"].includes(f.paymentMode) ? [f.paymentMode] : []).map(m => _h("option", { key: m }, m))))),
     coOK && _h("div", { "data-t": "be-co", style: { marginTop: 10, border: "1px solid var(--border)", borderRadius: 10, padding: 10 } },
       _h("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, marginBottom: co ? 8 : 0 } }, _h("input", { type: "checkbox", "data-t": "be-co-on", checked: !!co, onChange: e => setCo(e.target.checked ? (b.co || {}) : null), style: { width: 18, height: 18, margin: 0 } }), "🏢 Company GST bill"),
       co && _h(CompanyFields, { value: co, onChange: setCo })),
@@ -11991,7 +12364,7 @@ function rebuildSettledBill(b, room, allRooms) {
   ["roomAmt","roomGST","roomGSTRate","roomCGST","roomSGST","roomSAC","roomRuleId","foodAmt","foodGST","foodGSTRate","foodCGST","foodSGST","foodSAC","foodRuleId",
    "laundryAmt","laundryGST","laundryGSTRate","laundryCGST","laundrySGST","laundrySAC","laundryRuleId","transportAmt","transportGST","transportGSTRate","transportCGST","transportSGST","transportSAC","transportRuleId",
    "extraBedAmt","extraBedGST","extraBedGSTRate","extraBedCGST","extraBedSGST","extraBedSAC","extraBedRuleId","otherAmt","otherGST","otherGSTRate","otherCGST","otherSGST","otherRuleId",
-   "otherMiscAmt","otherMiscGST","otherMiscSAC","totalCGST","totalSGST","totalIGST","placeOfSupply","placeOfSupplyCode","gstMode"].forEach(k => { gb[k] = G[k]; });
+   "otherMiscAmt","otherMiscGST","otherMiscSAC","noTaxAmt","totalCGST","totalSGST","totalIGST","placeOfSupply","placeOfSupplyCode","gstMode"].forEach(k => { gb[k] = G[k]; });
   gb.roomSegs = G.roomSegs || null;
   return {
     G,
@@ -12007,8 +12380,10 @@ function rebuildSettledBill(b, room, allRooms) {
 function BillingView({
   rooms,
   bookings,
-  setModal
+  setModal,
+  user
 }) {
+  const [bt, setBt] = useState("active"), dues = Object.values(useDues()).reduce((t, e) => t + dueBal(e), 0);
   const active = bookings.filter(b => b.status === "active");
   const [search, setSrch] = useState("");
   const list = active.filter(b => b.name.toLowerCase().includes(search.toLowerCase()) || b.roomId.includes(search));
@@ -12031,7 +12406,7 @@ function BillingView({
       fontSize: 13,
       color: "var(--muted)"
     }
-  }, active.length, " active booking", active.length !== 1 ? "s" : "")), /*#__PURE__*/React.createElement("div", {
+  }, active.length, " active booking", active.length !== 1 ? "s" : "")), React.createElement("div", { style: { padding: "0 14px" } }, boTabs([["active", "🏨 Running bills"], ["due", "📒 Due / Udhar" + (dues > 0 ? " · " + fmtMoney(r2(dues)) : "")]], bt, setBt)), bt === "due" ? React.createElement(DuesView, { user, bookings }) : React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       padding: "0 14px 12px"
     }
@@ -12124,7 +12499,7 @@ function BillingView({
         color: "var(--muted)"
       }
     }, gstWord("incl. GST", b)))));
-  })));
+  }))));
 }
 
 /* ── DOCUMENT VAULT — PERSISTENT AADHAAR STORAGE + RETRIEVAL ──── */
@@ -12263,7 +12638,7 @@ function DocumentsView({
       className: `badge ${sel.status === "active" ? "bg" : "bb"}`
     }, sel.status === "active" ? "Active" : "Checked Out"), sel.grandTotal && /*#__PURE__*/React.createElement("span", {
       className: "badge bo"
-    }, "₹", sel.grandTotal, " Settled"))), /*#__PURE__*/React.createElement("div", {
+    }, "₹", sel.grandTotal, (dueInfo(sel) || {}).bal > 0 ? " · " + fmtMoney(dueInfo(sel).bal) + " due" : " Settled"))), /*#__PURE__*/React.createElement("div", {
       className: "card",
       style: {
         padding: "14px 16px"
@@ -13784,7 +14159,7 @@ function bookingsToCSV(bookings, rooms) {
     return [
       b.id, b.name, b.mobile, maskedAadhaar, b.roomId, room ? room.type : "",
       fmtDate(b.checkIn), fmtDate(b.checkOut), n, b.roomTotal || 0, cSum, gst,
-      grand, b.status === "checkedout" ? "Paid" : "Pending", b.status, (b.address || "").slice(0, 100),
+      grand, b.status === "checkedout" ? ((dueInfo(b) || {}).bal > 0 ? "Due " + dueInfo(b).bal : "Paid") : "Pending", b.status, (b.address || "").slice(0, 100),
       totalOccupants, familySummary,
       bookingSourceOf(b), b.otaReference || ""
     ].map(esc).join(",");
@@ -14522,6 +14897,7 @@ function GuestHistoryView({ bookings, rooms, profile, user, extras, extrasOnly }
                 React.createElement("span", null, "\uD83C\uDFE8 Room " + b.roomId + (room ? " (" + room.type + ")" : "")),
                 React.createElement("span", null, "\uD83D\uDCC5 " + fmtDateTime(b.checkIn, b.checkInTime) + " \u2192 " + fmtDateTime(b.checkOut, b.checkOutTime)),
                 React.createElement("span", { style: { fontWeight: 700, color: "var(--navy)" } }, "\u20B9" + grand.toLocaleString("en-IN")),
+                (dueInfo(b) || {}).bal > 0 && React.createElement("span", { "data-t": "rec-due", style: { background: "#fef3c7", color: "#92400e", padding: "2px 8px", borderRadius: 10, fontWeight: 700 } }, "Due " + fmtMoney(dueInfo(b).bal)),
                 Array.isArray(b.family) && b.family.length > 0 && React.createElement("span", {
                   style: { background: "#eff6ff", color: "#3b82f6", padding: "2px 8px", borderRadius: 10, fontWeight: 700 }
                 }, "\uD83D\uDC65 +" + b.family.length + " (Total: " + (1 + b.family.length) + ")")
@@ -17650,6 +18026,7 @@ const CashStore = {
 async function cashSources(from, to, ctx) {
   const out = [], inR = d => d >= from && d <= to;
   const add = (ref, d, at, dir, src, label, amt, by) => { amt = r2(amt); if (!inR(d) || !(Math.abs(amt) > 0)) return; if (amt < 0) { amt = -amt; dir = -dir; } out.push({ ref, d, at: at || null, t: at && cashDayOf(at) === d ? cashHM(at) : "", dir, src, label, amt, by: by || "" }); };
+  const dues = await DuesStore.list(BO.ym(from));
   const bks = [], seen = {}, months = []; for (let m = BO.ymAdd(BO.ym(from), -1); m <= BO.ym(to); m = BO.ymAdd(m, 1)) months.push(m);
   const arch = (await Promise.all(months.map(m => WS.get("bookings_archive_" + m.replace("-", "_"), true).catch(() => [])))).filter(Array.isArray).flat();
   (ctx.bookings || []).concat(arch).forEach(b => { if (b && b.id && !seen[b.id]) { seen[b.id] = 1; bks.push(b); } });
@@ -17666,9 +18043,10 @@ async function cashSources(from, to, ctx) {
   });
   Object.keys(groups).forEach(g => {
     const m = groups[g], b = m[0], d = String(b.checkOutActual || b.checkOut || "").slice(0, 10);
-    const net = m.reduce((t, x) => t + BO.num(x.grandTotal) - bkAdvance(x), 0);
-    add("C:" + g, d, b.checkOutActualTime ? new Date(d + "T" + b.checkOutActualTime).getTime() : null, 1, "Hotel", (net < 0 ? "Refund at check-out · " : "Room bill " + (b.invoiceNo || "") + " · ") + (b.name || "") + " · Room " + m.map(x => x.roomId).join(", "), net, "");
+    const du = dueInfo(b) || m.map(dueInfo).find(Boolean), net = m.reduce((t, x) => t + BO.num(x.grandTotal) - bkAdvance(x), 0) - (du ? du.amt : 0);
+    add("C:" + g, d, b.checkOutActualTime ? new Date(d + "T" + b.checkOutActualTime).getTime() : null, 1, "Hotel", (net < 0 ? "Refund at check-out · " : "Room bill " + (b.invoiceNo || "") + " · ") + (b.name || "") + " · Room " + m.map(x => x.roomId).join(", ") + (du && du.amt > 0 ? " (part payment)" : ""), net, "");
   });
+  dues.forEach(e => (e.pays || []).forEach(p => { if (cashIs(p.mode)) add("U:" + e.id + ":" + p.id, p.date, p.at, 1, "Hotel", "Due received · " + e.inv + " · " + (e.name || ""), p.amt, p.by); }));
   (ctx.reservations || []).forEach(r => {
     if (!r || inBk[r.id] || (r.status !== "reserved" && r.status !== "cancelled")) return;
     const who = (r.name || "") + " · Room " + (r.roomId || "") + " (booking)"; let cash = 0;
@@ -17760,7 +18138,7 @@ function CashBookView({ user, bookings, reservations, openHtml }) {
   };
   // reload only when a cash-related field really changed (the app refreshes
   // these lists often, and every reload reads the cloud)
-  const sig = (bookings || []).map(b => [b.id, b.status, b.paymentMode, b.grandTotal, bkAdvance(b)].join()).join(";") + "|" + (reservations || []).map(r => [r.id, r.status, resAdvTotal(r)].join()).join(";");
+  const sig = (bookings || []).map(b => [b.id, b.status, b.paymentMode, b.grandTotal, bkAdvance(b), b.due ? b.due.amt : 0].join()).join(";") + "|" + (reservations || []).map(r => [r.id, r.status, resAdvTotal(r)].join()).join(";");
   useEffect(() => { load().catch(e => setMsg("❌ " + e.message)); }, [d, sig]);
   useEffect(() => { setBook(null); setSnap(null); setPanel(""); setMsg(""); }, [d]);
   useEffect(() => { if (tab !== "month") return; let ok = true; setMon(null); const end = ym === BO.ym() ? today : ym + "-" + String(BO.daysIn(ym)).padStart(2, "0"); cashBook(ym + "-01", end, ctx).then(b => ok && setMon(b)).catch(e => setMsg("❌ " + e.message)); return () => { ok = false; }; }, [tab, ym]);
@@ -18587,7 +18965,7 @@ function ReportsView({ user, bookings, rooms }) {
   const C = REP_COLORS;
   const hasRest = hasFeature("restaurant") || R && R.bills > 0;
   const ncTab = hasFeature("nc_bill") && !!user && user.role === "Owner"; // what free bills were worth: Owner only
-  const tabs = R ? [["overview", "📊 Overview"], ["rooms", "🛏️ Rooms"]].concat(hasRest ? [["rest", "🍽️ Restaurant"]] : []).concat(R.bq ? [["bq", "🎉 Banquet"]] : []).concat(hasFeature("expenses") ? [["exp", "💸 Expenses"]] : []).concat(R.stock ? [["stock", "📦 Stock"]] : []).concat(r.staff ? [["staff", "👥 Staff"]] : []).concat(hasFeature("corporate_gst") ? [["co", "🏢 Company GST"]] : []).concat(ncTab ? [["nc", "🎁 Complimentary"]] : []).concat([["days", "📅 Day by day"]]) : [];
+  const tabs = R ? [["overview", "📊 Overview"], ["rooms", "🛏️ Rooms"]].concat(hasRest ? [["rest", "🍽️ Restaurant"]] : []).concat(R.bq ? [["bq", "🎉 Banquet"]] : []).concat(hasFeature("expenses") ? [["exp", "💸 Expenses"]] : []).concat(R.stock ? [["stock", "📦 Stock"]] : []).concat(r.staff ? [["staff", "👥 Staff"]] : []).concat(hasFeature("corporate_gst") ? [["co", "🏢 Company GST"]] : []).concat(ncTab ? [["nc", "🎁 Complimentary"]] : []).concat([["dues", "📒 Due / Udhar"], ["days", "📅 Day by day"]]) : [];
   const t = tabs.some(x => x[0] === tab) ? tab : "overview";
   const dayLbl = d => Number(d.slice(8)) + " " + BO.ymLabel(ym).split(" ")[0].slice(0, 3);
   const incomeSeries = [{ k: "room", label: "Rooms", color: C.room }].concat(hasRest ? [{ k: "rest", label: "Restaurant", color: C.rest }] : []).concat(R && R.bq ? [{ k: "bq", label: "Banquet", color: C.bq }] : []);
@@ -18611,6 +18989,7 @@ function ReportsView({ user, bookings, rooms }) {
       t === "overview" && _h(React.Fragment, null,
         repKpis([["Total billed", money(R.roomTot + R.rbTot + R.bqTot), "incl. GST"], ["Revenue", money(R.roomNet + R.rbNet + R.bqNet), "without GST"], ["GST collected", money(R.roomGst + R.rbGst + R.bqGst)]].concat(hasFeature("expenses") ? [["Expenses", money(R.expTot)], ["Revenue − expenses", money(R.net), "", R.net >= 0 ? "#15803d" : "#b91c1c"]] : [])),
         card("Money in by day", _h(RepDayBars, { days: R.daily, series: incomeSeries, dayLbl, money }), "rep-overview-daily"),
+        _h(RepVoided, { r, ym, money, card }),
         card("Where the money came from", _h(RepMix, { parts: [{ label: "Rooms (" + R.rooms + ")", v: R.roomTot, color: C.room }].concat(hasRest ? [{ label: "Restaurant (" + R.bills + ")", v: R.rbTot, color: C.rest }] : []).concat(R.bq ? [{ label: "Banquet (" + R.bq.nBilled + ")", v: R.bqTot, color: C.bq }] : []), money }), "rep-income"),
         hasFeature("expenses") && card("Money in vs money out", _h(React.Fragment, null,
           _h(RepHBars, { rows: [{ k: "Revenue (without GST)", v: R.roomNet + R.rbNet + R.bqNet, color: C.room }, { k: "Expenses", v: R.expTot, color: C.exp }], money }),
@@ -18647,6 +19026,7 @@ function ReportsView({ user, bookings, rooms }) {
         card("👥 Staff salary", _h(React.Fragment, null,
           _h(RepHBars, { rows: r.staff.map(s => ({ k: s.st.name, v: s.earned, note: s.paidDays + " days" + (s.due > 0 ? " · due " + money(s.due) : "") })).sort((a, b) => b.v - a.v), color: C.staff, money, empty: "No staff yet." }),
           _h("div", { style: { borderTop: "1px solid var(--border)", marginTop: 8, paddingTop: 6 } }, line("Total earned", money(sum(r.staff, s => s.earned)), true))), "rep-staff")),
+      t === "dues" && _h(RepDues, { ym, money, card, bookings }),
       t === "co" && _h(RepCompany, { r, ym, money, card }),
       t === "nc" && ncTab && _h(RepNc, { r, ym, money, card }),
       t === "days" && card("📅 Day by day", _h("div", { style: { overflowX: "auto" } }, _h("table", { style: { width: "100%", fontSize: 12.5, borderCollapse: "collapse" } },
@@ -18664,6 +19044,15 @@ function companyBills(r) {
   const merge = (a, b) => { b.forEach(x => { const f = a.find(y => y.rate === x.rate); if (f) { f.taxable += x.taxable; f.gst += x.gst; } else a.push({ ...x }); }); return a; };
   r.roomRows.forEach(x => {
     if (!x.b.co || !x.b.co.gstin || isNcBill(x.b)) return;
+    const V = groupBillView(x.b, r.roomRows.map(y => y.b));
+    if (splitOn(V)) {
+      if (grp[V.split.no2]) return; grp[V.split.no2] = 1;
+      const ro = (CURRENT_ROOMS || []).find(z => z.id === x.b.roomId);
+      // rooms in different GST slabs: rate-wise from the printed lines
+      const rateOf = v => new Set(v._roomLines.map(l => l.rate)).size < 2 ? gstRateRows(calcBillGST(v)) : merge([], buildTaxedLineItems(v, ro, CURRENT_ROOMS).lines.map(l => ({ rate: Math.round(l.rate * 10000) / 100, taxable: l.taxable, gst: l.cgst + l.sgst })));
+      [1, 2].forEach(p => { const v = partView(V, V.split, p, ro); if (v.co) out.push({ d: x.d, no: v.invoiceNo, co: v.co, src: "Room " + v.roomId + " (bill " + p + " of 2)", total: v.grandTotal, rates: rateOf(v) }); });
+      return;
+    }
     const G = calcBillGST(x.b), rates = gstRateRows(G), k = x.b.groupBill && x.b.invoiceNo;
     if (k && grp[k]) { grp[k].total += x.total; grp[k].src += ", " + x.b.roomId; merge(grp[k].rates, rates); return; }
     const row = { d: x.d, no: x.b.invoiceNo || x.b.id, co: x.b.co, src: "Room " + x.b.roomId, total: x.total, rates }; if (k) grp[k] = row; out.push(row);
@@ -18671,6 +19060,37 @@ function companyBills(r) {
   r.rb.forEach(b => { if (b.co && b.co.gstin) out.push({ d: b.date, no: b.id, co: b.co, src: "Restaurant", total: BO.num(b.total), rates: [{ rate: Math.round(BO.num(b.rate) * 10000) / 100, taxable: BO.num(b.taxable), gst: BO.num(b.cgst) + BO.num(b.sgst) }] }); });
   if (r.bq) r.bq.billed.forEach(x => { const c = x.e.client || {}; if (c.gstin) out.push({ d: x.d, no: (x.e.final && x.e.final.billNo) || x.e.billNo || x.e.id, co: { name: c.name, addr: c.addr, gstin: c.gstin }, src: "Banquet", total: x.c.total, rates: [{ rate: Math.round(BO.num(x.c.rate != null ? x.c.rate : x.e.gstRate) * 10000) / 100, taxable: x.c.taxable, gst: x.c.gst }] }); });
   return out.sort((a, b) => String(a.d).localeCompare(b.d) || String(a.no).localeCompare(b.no));
+}
+function RepDues({ ym, money, card, bookings }) {
+  const _h = React.createElement, [L, setL] = useState(null);
+  useEffect(() => { let ok = true; setL(null); DuesStore.load().then(() => DuesStore.heal(bookings)).then(() => DuesStore.list(ym)).then(l => ok && setL(l)).catch(() => ok && setL(Object.values(CURRENT_DUES))); return () => { ok = false; }; }, [ym]);
+  if (!L) return _h("div", { style: { fontSize: 13, color: "var(--muted)", padding: 10 } }, "Loading…");
+  const live = L.filter(e => !e.void), G = dueGuests(live).filter(g => g.bal > 0), open = live.filter(e => dueBal(e) > 0), S = (a, f) => r2(a.reduce((t, x) => t + BO.num(f(x)), 0)), today = localDateStr();
+  const given = live.filter(e => e.d.slice(0, 7) === ym && BO.num(e.amt) > 0), got = [].concat(...L.map(e => (e.pays || []).filter(p => String(p.date).slice(0, 7) === ym).map(p => ({ ...p, e })))).sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at);
+  const modes = {}; got.forEach(p => { modes[p.mode] = r2((modes[p.mode] || 0) + p.amt); });
+  const ages = [["0 to 7 days", 0, 7], ["8 to 30 days", 8, 30], ["31 to 90 days", 31, 90], ["More than 90 days", 91, 1e9]].map(([k, a, b]) => { const x = open.filter(e => { const d = dueDays(e.d); return d >= a && d <= b; }); return { k, v: S(x, dueBal), note: x.length + (x.length === 1 ? " bill" : " bills") }; });
+  const total = S(open, dueBal), small = { color: "var(--muted)" };
+  const csv = () => { const c = a => a.map(BO.csvCell).join(","), O = [c(["DUES PENDING as on " + fmtDate(today)]), c(["Guest", "Mobile", "Company", "Bill no", "Bill date", "Room", "Bill total", "Advance", "Paid at check-out", "Paid later", "Balance due", "Days", "Promised date", "Given by", "Note"])];
+    G.forEach(g => g.open.forEach(e => O.push(c([e.name, e.mobile, e.co || "", e.inv, fmtDate(e.d), e.rooms, e.total, e.adv || 0, e.recv || 0, r2(duePaid(e)), dueBal(e), dueDays(e.d), e.promise ? fmtDate(e.promise) : "", e.by || "", e.note || ""]))));
+    O.push(c(["TOTAL", "", "", "", "", "", "", "", "", "", total])); O.push(""); O.push(c(["DUE GIVEN IN " + BO.ymLabel(ym)])); O.push(c(["Bill date", "Bill no", "Guest", "Mobile", "Due amount"])); given.forEach(e => O.push(c([fmtDate(e.d), e.inv, e.name, e.mobile, e.amt])));
+    O.push(""); O.push(c(["DUE RECEIVED IN " + BO.ymLabel(ym)])); O.push(c(["Date", "Bill no", "Guest", "Mobile", "Mode", "Amount", "Received by", "Note"])); got.forEach(p => O.push(c([fmtDate(p.date), p.e.inv, p.e.name, p.e.mobile, p.mode, p.amt, p.by || "", p.note || ""]))); downloadCSV(O.join("\n"), "AtithiBook_Dues_" + ym + ".csv"); };
+  return _h("div", { "data-t": "rep-dues" },
+    repKpis([["Pending now", money(total), G.length + (G.length === 1 ? " guest, " : " guests, ") + open.length + (open.length === 1 ? " bill" : " bills"), total > 0 ? "#b45309" : "#15803d"], ["Due given", money(S(given, e => e.amt)), "in " + BO.ymLabel(ym)], ["Due received", money(S(got, p => p.amt)), "in " + BO.ymLabel(ym), "#15803d"], ["Promised date passed", money(S(open.filter(e => e.promise && e.promise < today), dueBal)), "", open.some(e => e.promise && e.promise < today) ? "#b91c1c" : "#15803d"]]),
+    _h("button", { className: "btn-s", "data-t": "rep-dues-csv", onClick: csv, style: { width: "auto", padding: "7px 12px", fontSize: 12, marginBottom: 10 } }, "⬇️ CSV (Excel)"),
+    card("How old is the pending amount", _h(RepHBars, { rows: total > 0 ? ages : [], color: "#b45309", money, empty: "Nothing is pending." }), "rep-dues-age"),
+    card("Guest-wise pending", G.length ? repTable([["Guest"], ["Bills"], ["Since"], ["Promised"], ["Pending", 1]], G.map(g => [_h("span", null, _h("b", null, g.name), _h("br"), _h("span", { style: small }, g.mobile, g.co ? " · " + g.co : "")), g.open.map(e => e.inv).join(", "), _h("span", null, fmtDate(g.oldest), _h("br"), _h("span", { style: small }, dueDays(g.oldest) + (dueDays(g.oldest) === 1 ? " day" : " days"))), g.promise ? _h("span", { style: g.promise < today ? { color: "#b91c1c", fontWeight: 700 } : null }, fmtDate(g.promise)) : "—", _h("b", { style: { color: "#b45309" } }, money(g.bal))]), "rep-dues-guests") : _h("div", { style: { fontSize: 13, color: "var(--muted)" } }, "Nothing is pending."), "rep-dues-by"),
+    got.length > 0 && card("Received in " + BO.ymLabel(ym), _h(React.Fragment, null, _h(RepHBars, { rows: Object.keys(modes).map(m => ({ k: m, v: modes[m] })), color: REP_COLORS.bq, money }), _h("div", { style: { height: 10 } }), repTable([["Date"], ["Guest"], ["Bill"], ["Mode"], ["Amount", 1]], got.map(p => [fmtDate(p.date), p.e.name, p.e.inv, p.mode, _h("b", null, money(p.amt))]), "rep-dues-got")), "rep-dues-in"),
+    _h("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, "Room bills only. Sales and GST count the full bill on the check-out date, even when it is still due."));
+}
+// bill numbers cancelled on the check-out day (for the cancelled count in GSTR-1)
+function RepVoided({ r, ym, money, card }) {
+  const _h = React.createElement, L = [].concat(...r.roomRows.map(x => (x.b.voided || []).map(v => ({ ...v, d: x.d, who: x.b.name || "", room: x.b.roomId })))).sort((a, b) => String(a.at).localeCompare(b.at));
+  if (!L.length) return null;
+  const csv = () => downloadCSV([["Date", "Cancelled number", "Second number", "New number", "Guest", "Amount", "Reason", "Cancelled by"]].concat(L.map(v => [fmtDate(v.d), v.no, v.no2 || "", v.to, v.who, v.amt, v.why, v.by])).map(a => a.map(BO.csvCell).join(",")).join("\n"), "AtithiBook_Cancelled_Bills_" + ym + ".csv");
+  return card("Cancelled bill numbers", _h(React.Fragment, null,
+    _h("button", { className: "btn-s", "data-t": "rep-void-csv", onClick: csv, style: { width: "auto", padding: "7px 12px", fontSize: 12, marginBottom: 8 } }, "⬇️ CSV for your CA"),
+    repTable([["Date"], ["Cancelled"], ["New bill"], ["Guest"], ["Reason"], ["Amount", 1]], L.map(v => [fmtDate(v.d), _h("b", null, v.no + (v.no2 ? ", " + v.no2 : "")), v.to, v.who, _h("span", null, v.why, _h("br"), _h("span", { style: { color: "var(--muted)" } }, v.by)), money(v.amt)]), "rep-void-table"),
+    _h("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 8 } }, "Not counted in sales. The new bill is.")), "rep-void");
 }
 function RepCompany({ r, ym, money, card }) {
   const _h = React.createElement, L = companyBills(r), S = (a, f) => a.reduce((t, x) => t + BO.num(f(x)), 0);
@@ -19169,13 +19589,57 @@ function App() {
   useEffect(() => {
     OPEN_INVOICE_HANDLER = (b, room) => {
       try {
-        setInvoiceView({ b, room, html: buildInvoiceHTML(b, room) });
+        const V = groupBillView(b);
+        if (splitOn(V)) { const show = p => { const v = partView(groupBillView(b), V.split, p, room); setInvoiceView({ b: v, room, html: buildInvoiceHTML(v, room), src: b, V }); }; show(1); if (dueInfo(b)) DuesStore.load().then(() => setInvoiceView(c => { if (!c || c.src !== b) return c; const v = partView(groupBillView(b), V.split, c.b._part, room); return { ...c, b: v, html: buildInvoiceHTML(v, room) }; })).catch(() => {}); return; }
+        const html = buildInvoiceHTML(b, room); setInvoiceView({ b, room, html, src: b, V });
+        // a bill with a due: show payments taken on another device too
+        if (dueInfo(b)) DuesStore.load().then(() => { const h2 = buildInvoiceHTML(b, room); if (h2 !== html) setInvoiceView(v => v && v.b === b ? { ...v, html: h2 } : v); }).catch(() => {});
       } catch (e) {
         alert("Problem creating the invoice: " + e.message);
       }
     };
     return () => { OPEN_INVOICE_HANDLER = null; };
   }, []);
+  const [splitBox, setSplitBox] = useState(false);
+  const showPart = p => setInvoiceView(c => { const v = partView(c.V, c.V.split, p, c.room); return { ...c, b: v, html: buildInvoiceHTML(v, c.room) }; });
+  const billRec = v => { const live = bookings.filter(x => x.status === "checkedout" && x.invoiceNo === v.src.invoiceNo); return live.find(x => x.split) || live.find(x => x.id === v.src.id) || live[0]; };
+  // the guest has the bill now: items stay as they are
+  const markOut = async () => {
+    const v = invoiceView; if (!v || !canResplit(v.V)) return;
+    const at = new Date().toISOString(), rec = billRec(v);
+    setSplitBox(false); setInvoiceView(c => c && c.V && c.V.invoiceNo === v.V.invoiceNo ? { ...c, V: { ...c.V, billOut: at } } : c);
+    if (rec) await saveBk(bookings.map(x => x.id === rec.id ? { ...x, billOut: at } : x));
+  };
+  const [rebillBox, setRebillBox] = useState(false);
+  const rebill = async why => {
+    const v = invoiceView; if (!user || user.role !== "Owner" || !canRebill(v.V)) throw new Error("This bill can't be cancelled any more. Please make a credit note.");
+    const old = v.src.invoiceNo, live = bookings.filter(x => x.status === "checkedout" && x.invoiceNo === old), main = live.find(x => x.id === x.groupId) || live[0];
+    if (!main) throw new Error("The bill was not found. Please refresh and try again.");
+    const cn = await WS.get("creditNotes", true); if (Array.isArray(cn) && cn.some(c => c && c.originalInvoiceNo === old)) throw new Error("This bill already has a credit note, so it can't be cancelled.");
+    const day = localDateStr(new Date(main.outAt || Date.now()));
+    if (hasFeature("cash_book") && CashStore.lastClosed(await CashStore.around(day)) >= day) throw new Error("Today's cash book is already closed. Reopen the day first.");
+    await DuesStore.load();
+    const no = await generateInvoiceNumber(), sp = live.find(splitOn), rec = { no: old, ...(sp ? { no2: sp.split.no2 } : {}), to: no, amt: v.V.grandTotal, at: new Date().toISOString(), by: BO.by(user), why: why.slice(0, 120) };
+    const up = new Map(live.map(x => [x.id, { ...x, invoiceNo: no, split: null, billOut: "", ...(x.due ? { due: { ...x.due, inv: no } } : {}), ...(x.id === main.id ? { voided: (x.voided || []).concat([rec]) } : {}) }]));
+    await saveBk(bookings.map(x => up.get(x.id) || x)); rememberBookings([...up.values()]);
+    if (CURRENT_DUES[old]) await DuesStore.tx(l => l.map(e => e.inv === old ? { ...e, inv: no } : e));
+    if (hasFeature("driver_commission")) DriverComm._write("commissions", cur => cur.map(r => r.invoiceNo === old ? { ...r, invoiceNo: no } : r)).catch(() => {});
+    AuditLog.add("BILL_CANCELLED", old + (rec.no2 ? " + " + rec.no2 : "") + " → " + no + " · " + why);
+    setRebillBox(false); const m = up.get(main.id); openInvoice(m, rooms.find(r => r.id === m.roomId) || v.room);
+  };
+  const markOutRef = useRef(null); markOutRef.current = () => { markOut().catch(e => console.warn("bill out:", e.message)); };
+  const saveSplit = async (keys, co2) => {
+    const v = invoiceView; if (!canResplit(v.V)) { setSplitBox(false); return; }
+    const rec = billRec(v);
+    if (!rec) throw new Error("This is an old bill in the archive. It can only be printed as one bill.");
+    const old = rec.split || {};
+    const split = keys ? { no2: old.no2 || await generateInvoiceNumber(), keys, co2: !!co2, off: false, at: new Date().toISOString(), by: BO.by(user) } : { ...old, off: true, keys: [] };
+    await saveBk(bookings.map(x => x.id === rec.id ? { ...x, split } : x));
+    AuditLog.add(keys ? "BILL_SPLIT" : "BILL_JOINED", v.src.invoiceNo + " · " + split.no2);
+    const V = { ...v.V, split }, src = v.src.id === rec.id ? { ...v.src, split } : v.src;
+    const b = keys ? partView(V, split, 1, v.room) : v.V._groupView ? V : { ...src, split };
+    setInvoiceView({ b, room: v.room, html: buildInvoiceHTML(b, v.room), src, V }); setSplitBox(false);
+  };
   // v5.48.9: Print picks the format chosen in Settings → Printer for this kind of
   // bill; the second button is the other format, for one-off use.
   const canThermal = v => !!v && (v.kind === "rbill" ? !!v.bill : !!v.b);
@@ -19183,6 +19647,7 @@ function App() {
   const printThermalView = () => {
     const v = invoiceView;
     if (!canThermal(v)) return;
+    markOutRef.current();
     (v.kind === "rbill" ? printBillThermal(v.bill) : printRoomThermal(v.b, v.room))
       .then(res => { if (res && res.error) alert("⚠️ " + res.error); }).catch(e => alert("Could not print: " + e.message));
   };
@@ -19210,6 +19675,7 @@ function App() {
       // and sends the file). Older browsers just get a download.
       if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
         await navigator.share({ files: [file], title: "Invoice " + fileLabel });
+        markOutRef.current();
         return;
       }
       const url = URL.createObjectURL(blob);
@@ -19220,6 +19686,7 @@ function App() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      markOutRef.current();
       alert("PDF downloaded — you can now attach it in WhatsApp and send it.");
     } catch (e) {
       if (e && e.name === "AbortError") return; // user dismissed the sheet
@@ -19230,6 +19697,7 @@ function App() {
       try {
         if (invoiceView.kind === "rbill") throw e;
         const blob = buildInvoicePDFBlob(invoiceView.b, invoiceView.room);
+        markOutRef.current();
         const fileLabel = invoiceView.b.invoiceNo || invoiceView.b.id;
         const file = new File([blob], `invoice-${fileLabel.replace(/\//g, "-")}.pdf`, { type: "application/pdf" });
         if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
@@ -20721,7 +21189,13 @@ function App() {
       await patchRoom(b.roomId, { status: "empty", bookingId: null });
       await patchRoom(changes.roomId, { status: "occupied", bookingId: bid });
     }
-    await saveBk(bookings.map(x => x.id === bid ? ub : x));
+    let nb = bookings.map(x => x.id === bid ? ub : x);
+    if (!isActive && b.invoiceNo) {
+      const delta = r2((ub.grandTotal - bkAdvance(ub)) - (b.grandTotal - bkAdvance(b)));
+      const e = await DuesStore.shift(b.invoiceNo, delta, CURRENT_DUES[b.invoiceNo] && CURRENT_DUES[b.invoiceNo].bid === bid ? { name: ub.name, mobile: ub.mobile || CURRENT_DUES[b.invoiceNo].mobile, co: ub.co ? ub.co.name : "", rooms: b.groupBill ? CURRENT_DUES[b.invoiceNo].rooms : ub.roomId, ...(CURRENT_DUES[b.invoiceNo].recv > 0 ? { mode: ub.paymentMode } : {}) } : null);
+      if (e) { nb = nb.map(x => x.due && x.due.id === e.id ? { ...x, due: { ...e, pays: [] } } : x); ub = nb.find(x => x.id === bid); }
+    }
+    await saveBk(nb);
     // the driver's commission (if still unpaid) follows the new first-night rent
     if (isActive) await syncDriverDue(ub);
     else if (hasFeature("driver_commission") && b.driver && Number(b.driver.pct) > 0 && G2) {
@@ -20741,7 +21215,7 @@ function App() {
     // small stub only — no ID photos / Aadhaar / address kept
     const stub = {
       id: b.id, status: "deleted", prevStatus: b.status, name: b.name, roomId: b.roomId,
-      checkIn: b.checkIn, checkOut: b.checkOut, invoiceNo: b.invoiceNo || null, grandTotal: b.grandTotal || null,
+      checkIn: b.checkIn, checkOut: b.checkOut, invoiceNo: b.invoiceNo || null, ...(b.split ? { invoiceNo2: b.split.no2 } : {}), ...(b.voided ? { voided: b.voided } : {}), grandTotal: b.grandTotal || null,
       deletedAt: nowIso, deletedBy: user.name || user.u || "Owner", deleteReason: reason || "", editedAt: nowIso, createdAt: b.createdAt || null
     };
     if (b.status === "active") {
@@ -20752,6 +21226,10 @@ function App() {
       }
     }
     await saveBk(bookings.map(x => x.id === bid ? stub : x));
+    if (b.status === "checkedout" && b.invoiceNo) {
+      const more = b.groupBill && bookings.some(x => x.id !== bid && x.status === "checkedout" && x.invoiceNo === b.invoiceNo);
+      await DuesStore.shift(b.invoiceNo, more ? -r2(BO.num(b.grandTotal) - bkAdvance(b)) : 0, more ? null : { void: true });
+    }
     for (const k of [`img_front_${bid}`, `img_back_${bid}`, `sig_${bid}`]) { try { await ImgDB.del(k); } catch (e) {} try { localStorage.removeItem(`ab_img_${k}`); } catch (e) {} }
     // unpaid commission goes away with the entry; a PAID one stays (money
     // already handed over) but is flagged so the owner can recover it
@@ -20850,7 +21328,32 @@ function App() {
     for (const u of changed) await syncDriverDue(u);
     AuditLog.add("CHECKOUT_RATE_SET", log.join("; ").slice(0, 300));
   };
-  const handleCheckOut = async (bid, paymentMode, coSig, nc) => {
+  const handleStayCharge = async (ids, { name, price, qty, tax }) => {
+    const now = new Date(), set = new Set(ids);
+    let srv = []; try { const f = await WS.get("bookings", true); if (Array.isArray(f)) srv = f; } catch (e) {}
+    const nb = bookings.map(b => {
+      if (!set.has(b.id) || b.status !== "active") return b;
+      // keep orders another device added meanwhile (same as handleAddCharge)
+      const loc = b.charges || [], seen = new Set(loc.concat(b.voidedCharges || []).map(c => c && c.id)), miss = ((srv.find(x => x.id === b.id) || {}).charges || []).filter(c => c && c.id && !seen.has(c.id));
+      return { ...b, charges: loc.concat(miss, [{ id: BO.id("SC"), name, price, qty, cat: XC_TAX[tax][1], sub: XC_TAX[tax][2], date: localDateStr(now), by: BO.by(user) }]) };
+    });
+    await saveBk(nb);
+    AuditLog.add("EXTRA_CHARGE", name + (qty > 1 ? " x" + qty : "") + " · Room " + nb.filter(b => set.has(b.id)).map(b => b.roomId).join(", ") + " · " + fmtMoney(r2(price * qty)));
+    if (set.has(modal?.b?.id)) setModal(p => ({ ...p, b: nb.find(x => x.id === p.b.id) }));
+  };
+  // Check-out with money left to pay: marks the main record of the bill
+  const putDue = (all, main, due, mode) => {
+    const S = f => r2(all.reduce((t, x) => t + BO.num(f(x)), 0)), total = S(x => x.grandTotal), adv = S(bkAdvance), amt = r2(total - adv - due.recv);
+    if (!(amt > 0)) return null;
+    main.due = { id: "DU-" + main.id, bid: main.id, inv: main.invoiceNo, rooms: all.map(x => x.roomId).join(", "), name: main.name || "", mobile: due.mobile.slice(0, 15), co: main.co ? main.co.name : "", d: main.checkOutActual, total, adv, recv: due.recv, mode: due.recv > 0 ? mode : "", amt, promise: due.promise || "", note: due.note || "", by: BO.by(user), at: Date.now(), pays: [] };
+    if (all.length === 1) main.balanceReceived = due.recv;
+    return main.due;
+  };
+  const saveDue = async d => { if (!d) return; CURRENT_DUES = { ...CURRENT_DUES, [d.inv]: d }; AuditLog.add("DUE_GIVEN", d.inv + " · " + d.name + " " + d.mobile + " · " + fmtMoney(d.amt)); try { await DuesStore.add(d); } catch (e) { console.warn("dues:", e.message); } };
+  useEffect(() => { if (user && user.role !== "Kiosk") DuesStore.load().catch(() => {}); }, [user && user.role]);
+  // both bill numbers are made together at check-out
+  const makeSplit = async (sp, main) => { if (!sp) return; main.split = { no2: await generateInvoiceNumber(), keys: sp.keys, co2: !!sp.co2, off: false, at: new Date().toISOString(), by: BO.by(user) }; AuditLog.add("BILL_SPLIT", main.invoiceNo + " · " + main.split.no2 + " · at check-out"); };
+  const handleCheckOut = async (bid, paymentMode, coSig, nc, due, sp) => {
     if (nc && !canMakeNc(user, permissions)) { alert("Complimentary bills are not enabled for your login. Please ask the Owner."); return; }
     if (!(await tablesSettled([bid]))) return;
     const b = ncApply(bookings.find(x => x.id === bid), nc);
@@ -20858,8 +21361,11 @@ function App() {
     const invoiceNo = nc && isNcBill(b) ? await generateDocumentNumber("NC") : await generateInvoiceNumber();
     if (nc && b.nc) AuditLog.add("NC_BILL", invoiceNo + " · Room " + b.roomId + " · value " + fmtMoney(b.nc.value) + " · " + b.nc.reason + " · approved by " + b.nc.appr);
     const { ub, dcRec, room } = settleBooking(b, invoiceNo, paymentMode, now);
+    const du = due ? putDue([ub], ub, due, paymentMode) : null;
+    await makeSplit(sp, ub);
     await patchRoom(b.roomId, { status: "empty", bookingId: null });
     await saveBk(bookings.map(x => x.id === bid ? ub : x));
+    await saveDue(du);
     if (dcRec) {
       try { await DriverComm.addRecord(dcRec); AuditLog.add("DRIVER_COMMISSION", dcRec.id + " " + dcRec.driverName + " " + dcRec.amount); }
       catch (e) { console.warn("driver commission:", e && e.message); }
@@ -20874,10 +21380,10 @@ function App() {
   // group is settled at once under ONE invoice number. Each room keeps its
   // own frozen record (so revenue/GST reports stay per room); the invoice
   // view merges them (groupBillView).
-  const handleGroupCheckOut = async (groupId, paymentMode, coSig, nc) => {
+  const handleGroupCheckOut = async (groupId, paymentMode, coSig, nc, due, sp) => {
     if (nc && !canMakeNc(user, permissions)) { alert("Complimentary bills are not enabled for your login. Please ask the Owner."); return; }
     const members = bookings.filter(x => x.groupId === groupId && x.status === "active").map(x => ncApply(x, nc));
-    if (members.length < 2) { if (members[0]) return handleCheckOut(members[0].id, paymentMode, coSig, nc); return; }
+    if (members.length < 2) { if (members[0]) return handleCheckOut(members[0].id, paymentMode, coSig, nc, due, sp); return; }
     if (!(await tablesSettled(members.map(m => m.id)))) return;
     const now = new Date();
     const invoiceNo = nc && members.every(isNcBill) ? await generateDocumentNumber("NC") : await generateInvoiceNumber();
@@ -20885,9 +21391,12 @@ function App() {
     const roomsList = members.map(m => m.roomId);
     const done = members.map(m => settleBooking(m, invoiceNo, paymentMode, now));
     done.forEach(d => { d.ub.groupBill = true; d.ub.groupBillRooms = roomsList; });
+    const du = due ? putDue(done.map(d => d.ub), (done.find(d => d.ub.id === groupId) || done[0]).ub, due, paymentMode) : null;
+    await makeSplit(sp, (done.find(d => d.ub.id === groupId) || done[0]).ub);
     await patchRoomsMany(members.map(m => [m.roomId, { status: "empty", bookingId: null }]));
     const byId = new Map(done.map(d => [d.ub.id, d.ub]));
     await saveBk(bookings.map(x => byId.get(x.id) || x));
+    await saveDue(du);
     for (const d of done) {
       if (!d.dcRec) continue;
       try { await DriverComm.addRecord(d.dcRec); AuditLog.add("DRIVER_COMMISSION", d.dcRec.id + " " + d.dcRec.driverName + " " + d.dcRec.amount); }
@@ -20908,7 +21417,7 @@ function App() {
     const sub = G.subtotal;
     const gst = G.totalGST;
     const grand = G.grandTotal;
-    const ub = {
+    const ub = { bt: 1, outAt: now.toISOString(), // printed/shared is tracked from v5.59.0 (billOut)
       ...b,
       status: "checkedout",
       checkOutActual: todayStr(),
@@ -20939,7 +21448,7 @@ function App() {
         extraBedCGST: G.extraBedCGST, extraBedSGST: G.extraBedSGST, extraBedSAC: G.extraBedSAC, extraBedRuleId: G.extraBedRuleId,
         otherAmt: G.otherAmt, otherGST: G.otherGST, otherGSTRate: G.otherGSTRate,
         otherCGST: G.otherCGST, otherSGST: G.otherSGST, otherRuleId: G.otherRuleId,
-        otherMiscAmt: G.otherMiscAmt, otherMiscGST: G.otherMiscGST, otherMiscSAC: G.otherMiscSAC,
+        otherMiscAmt: G.otherMiscAmt, otherMiscGST: G.otherMiscGST, otherMiscSAC: G.otherMiscSAC, noTaxAmt: G.noTaxAmt || 0,
         totalCGST: G.totalCGST, totalSGST: G.totalSGST, totalIGST: G.totalIGST,
         placeOfSupply: G.placeOfSupply, placeOfSupplyCode: G.placeOfSupplyCode,
         gstMode: G.gstMode
@@ -21086,6 +21595,7 @@ function App() {
     "data-t": "kiosk-settings", style: { padding: "0 16px 32px", maxWidth: 400, margin: "0 auto" }
   },
     React.createElement(RoomRatesCard, { profile, rooms, onSave: r => saveProfile({ ...profile, roomRates: r }) }),
+    React.createElement(ExtraChargesCard, { profile, onSave: x => saveProfile({ ...profile, extraCharges: x }) }),
     user.role === "Owner" && React.createElement("div", { "data-t": "auto-logout-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
       React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "🔐 Auto logout"),
       React.createElement("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 10 } }, "When should staff be logged out on their own? Any tap or scroll counts as use. Applies to every device of this hotel."),
@@ -21297,7 +21807,8 @@ function App() {
   }), view === "billing" && /*#__PURE__*/React.createElement(BillingView, {
     rooms: rooms,
     bookings: viewBookings,
-    setModal: setModal
+    setModal: setModal,
+    user: user
   }), view === "history" && /*#__PURE__*/React.createElement(GuestHistoryView, {
     bookings: viewBookings,
     rooms: rooms,
@@ -21356,14 +21867,14 @@ function App() {
       padding: "10px 12px", background: "var(--navy)", flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => setInvoiceView(null),
+    onClick: () => { setInvoiceView(null); setSplitBox(false); setRebillBox(false); },
     style: {
       background: "rgba(255,255,255,.15)", border: "none", borderRadius: 8,
       color: "#fff", padding: "9px 14px", fontSize: 13, fontWeight: 700, cursor: "pointer"
     }
   }, "← Back"), /*#__PURE__*/React.createElement("div", {
     style: { flex: 1, color: "#fff", fontWeight: 700, fontSize: 13 }
-  }, "Invoice"), /*#__PURE__*/React.createElement("button", {
+  }, invoiceView.b && invoiceView.b.status === "active" ? "Preview" : "Invoice"), /*#__PURE__*/React.createElement("button", {
     onClick: () => thermalFirst(invoiceView) ? printThermalView() : printInvoice(),
     "data-t": "bill-print", title: thermalFirst(invoiceView) ? "Thermal printer (from Settings)" : "Normal print",
     style: {
@@ -21385,8 +21896,15 @@ function App() {
       color: "#fff", padding: "9px 12px", fontSize: 13, fontWeight: 700,
       cursor: sharePdfBusy ? "default" : "pointer", opacity: sharePdfBusy ? 0.7 : 1
     }
-  }, sharePdfBusy ? "⏳ Preparing..." : "📤 Share on WhatsApp")), /*#__PURE__*/React.createElement("iframe", {
+  }, sharePdfBusy ? "⏳ Preparing..." : "📤 Share on WhatsApp")), invoiceView.V && (splitOn(invoiceView.V) || canResplit(invoiceView.V) || invoiceView.V.billOut) && React.createElement("div", { "data-t": "split-bar", style: { display: "flex", gap: 8, padding: "8px 12px", background: "#eef2f7", borderBottom: "1px solid var(--border)", flexShrink: 0, flexWrap: "wrap", alignItems: "center" } },
+    splitOn(invoiceView.V) && [1, 2].map(p => { const on = invoiceView.b._part === p; return React.createElement("button", { key: p, "data-t": "split-p" + p, "aria-pressed": on, onClick: () => showPart(p), style: { border: "1.5px solid var(--navy)", borderRadius: 8, padding: "7px 14px", fontSize: 12.5, fontWeight: 700, cursor: "pointer", background: on ? "var(--navy)" : "#fff", color: on ? "#fff" : "var(--navy)" } }, "Bill " + p); }),
+    invoiceView.V.billOut && React.createElement("span", { "data-t": "split-lock", style: { fontSize: 12, color: "var(--muted)" } }, "🔒 Printed or shared, so the items can't be moved now." + (canRebill(invoiceView.V) ? (user && user.role === "Owner" ? "" : " The Owner can cancel it today and make a new bill.") : " For a correction, make a credit note.")),
+    user && user.role === "Owner" && canRebill(invoiceView.V) && React.createElement("button", { "data-t": "rebill-open", onClick: () => setRebillBox(true), style: { border: "1px solid #fecaca", borderRadius: 8, padding: "7px 14px", fontSize: 12.5, fontWeight: 700, cursor: "pointer", background: "#fff", color: "#b91c1c" } }, "Cancel and make new bill"),
+    canResplit(invoiceView.V) && React.createElement("button", { "data-t": "split-open", onClick: () => setSplitBox(true), style: { border: "1px solid var(--border)", borderRadius: 8, padding: "7px 14px", fontSize: 12.5, fontWeight: 700, cursor: "pointer", background: "#fff", color: "var(--navy)" } }, splitOn(invoiceView.V) ? "✂️ Change items" : "✂️ Choose items for the bill")),
+  rebillBox && invoiceView.V && React.createElement(RebillBox, { V: invoiceView.V, onDo: rebill, onClose: () => setRebillBox(false) }),
+  splitBox && invoiceView.V && React.createElement(SplitBillBox, { V: invoiceView.V, room: invoiceView.room, onSave: saveSplit, onJoin: () => saveSplit(null), onClose: () => setSplitBox(false) }), /*#__PURE__*/React.createElement("iframe", {
     ref: invoiceFrameRef,
+    onLoad: e => { try { e.target.contentWindow.addEventListener("beforeprint", () => markOutRef.current && markOutRef.current()); } catch (x) {} },
     srcDoc: invoiceView.html,
     title: "Invoice",
     style: { flex: 1, width: "100%", border: "none" }
@@ -21418,7 +21936,7 @@ function App() {
     groupMembers: liveB.groupId ? bookings.filter(x => x.groupId === liveB.groupId && x.status !== "deleted") : [],
     onExtendStay: handleExtendStay,
     onAddAdvance: handleBookingAdvance,
-    onSetCompany: handleSetCompany, onSetPlan: handleSetPlan, onSetRate: handleSetRate, canNc: canMakeNc(user, permissions),
+    onSetCompany: handleSetCompany, onSetPlan: handleSetPlan, onSetRate: handleSetRate, onStayCharge: handleStayCharge, canNc: canMakeNc(user, permissions),
     onOwnerEdit: canEditEntries(user, permissions) ? handleOwnerEdit : null,
     onOwnerDelete: user && user.role === "Owner" ? handleOwnerDelete : null,
     onClose: () => setModal(null)

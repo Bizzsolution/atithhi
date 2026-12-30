@@ -148,6 +148,8 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
 .qt-up{border-style:dashed;color:#93c5fd}
 .qt-chip.on{background:#052e16;color:#4ade80;border-color:#166534}.qt-chip.off{background:#2a1215;color:#fca5a5;border-color:#7f1d1d}
 .qd-box{position:absolute;border:1.5px dashed #0ea5e9;box-shadow:0 0 0 1px rgba(255,255,255,.7);cursor:move;touch-action:none;box-sizing:border-box}.qd-box i{position:absolute;right:-12px;bottom:-12px;width:24px;height:24px;border-radius:50%;background:#0ea5e9;border:3px solid #fff;box-sizing:border-box;cursor:nwse-resize;touch-action:none}
+.rd-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin-bottom:12px}.rd-c{display:flex;flex-direction:column;background:#0f172a;border:2px solid #1e293b;border-radius:8px;padding:6px;cursor:pointer;text-align:left;color:#e2e8f0;font:600 12px/1.35 inherit;font-family:inherit;min-width:0}.rd-c canvas,.rd-c img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:4px;background:#1e293b;margin-bottom:6px}.rd-c small{display:block;color:#94a3b8;font-weight:400;font-size:11px}.rd-c.on{border-color:#22c55e}.rd-c:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}.rd-c:disabled{opacity:.6;cursor:wait}.rd-c span{flex:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-l{display:flex;gap:6px;flex-wrap:wrap}.rd-l a,.rd-l button{width:auto;background:#1e293b;color:#cbd5e1;border:0;border-radius:6px;padding:8px 11px;font:600 12px inherit;font-family:inherit;text-decoration:none;cursor:pointer}.rd-l a{background:#1e3a5f;color:#bae6fd}
 .qd-ck{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#cbd5e1;margin:2px 0 12px;cursor:pointer}.qd-ck input{width:18px;height:18px;margin:0;flex:none}
 .qt-linkbtn{background:none;border:0;color:#fca5a5;font-size:11px;cursor:pointer;padding:2px 0;margin-top:-8px;display:block}
 .qt-hint{font-size:11.5px;color:#fcd34d;margin-top:8px}
@@ -376,6 +378,39 @@ input:focus,select:focus,textarea:focus{border-color:#3b82f6}
         <div id="qtPreview" style="font-size:12px;color:#94a3b8;margin:-4px 0 10px"></div>
         <button class="btn btn-success" id="qtCreateBtn" data-t="qt-create" onclick="qtCreate()" disabled>✨ Banao</button>
         <div style="font-size:11px;color:#64748b;margin-top:8px">Bante hi neeche list me select ho jaate hain — seedha 🖨️ Print selected dabao. Pehle se bane naam chhod diye jaate hain.</div>
+      </div>
+      <div class="section" id="qtReady" data-t="qt-ready" style="display:none">
+        <div class="section-title">📚 Ready design se QR card</div>
+        <div style="font-size:12px;color:#94a3b8;line-height:1.55;margin-bottom:10px">Design chuno, hotel ka naam aur number bharo, file banao. QR aur room / table ka naam apne aap lagta hai. Neeche list me jo tick hain unke card banenge, kuch tick na ho to saari tables ke.</div>
+        <div class="rd-g" id="rdGal" data-t="rd-gal"></div>
+        <div id="rdMsg" role="status" data-t="rd-msg" style="display:none;font-size:12.5px;line-height:1.5;margin:0 0 10px"></div>
+        <details id="rdNet" data-t="rd-net" style="border:1px solid #1e3a5f;border-radius:8px;padding:12px;margin-bottom:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:#bae6fd">🔎 Net se naya design dhoondo</summary>
+          <div style="font-size:12px;color:#94a3b8;line-height:1.55;margin:10px 0">Picture chuno, wo card ka background ban jayegi. Sirf free licence (CC0 / Public Domain) wali aati hain, inhe print kar sakte ho. English me likhoge to zyada milenge.</div>
+          <div style="display:flex;gap:8px"><input id="rdQ" data-t="rd-q" maxlength="80" placeholder="jaise floral pattern, mountain, marble" style="flex:1;min-width:0;margin:0" onkeydown="if(event.key==='Enter'){event.preventDefault();rdSearch(1)}"><button class="btn btn-success" id="rdGo" data-t="rd-go" onclick="rdSearch(1)" style="width:auto;padding:10px 16px">Dhoondo</button></div>
+          <div class="rd-l" id="rdChips" style="margin:10px 0"></div>
+          <div id="rdNetMsg" role="status" data-t="rd-netmsg" style="display:none;font-size:12.5px;line-height:1.5;margin-bottom:10px"></div>
+          <div class="rd-g" id="rdRes" data-t="rd-res"></div>
+          <button class="btn" id="rdMore" data-t="rd-more" onclick="rdSearch(RD.page+1)" style="display:none;background:#1e293b;color:#cbd5e1;padding:10px">Aur dikhao</button>
+          <div style="font-size:12px;color:#94a3b8;line-height:1.55;margin:12px 0 8px">Bana-banaya QR card design chahiye to yahan dekho (naye tab me khulega). Pasand aaye to download karke neeche "Apni design par QR card" me upload karo. Wahi design lo jiska free ya kharida hua licence ho.</div>
+          <div class="rd-l" id="rdOut" data-t="rd-out"></div>
+        </details>
+        <div id="rdEdit" data-t="rd-edit" style="display:none"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+          <div style="flex:1 1 260px;min-width:0"><canvas id="rdCv" data-t="rd-cv" style="display:block;width:100%;max-width:360px;margin:0 auto;box-shadow:0 0 0 1px #334155"></canvas>
+            <div id="rdInfo" data-t="rd-info" style="font-size:12px;color:#94a3b8;text-align:center;line-height:1.5;margin-top:8px"></div></div>
+          <div style="flex:1 1 280px;min-width:0"><div class="qt-grid">
+            <label>Hotel ka naam<input id="rd_hotel" maxlength="60" oninput="rdSet('hotel',this.value)"></label>
+            <label>Tagline<input id="rd_tag" maxlength="60" placeholder="jaise Rooms &amp; Restaurant" oninput="rdSet('tag',this.value)"></label>
+            <label>QR ke paas kya likhe<input id="rd_cta" maxlength="40" oninput="rdSet('cta',this.value)"></label>
+            <label>Phone / WiFi line<input id="rd_dial" maxlength="80" placeholder="jaise Reception 9 | Restaurant 100" oninput="rdSet('dial',this.value)"></label>
+            <label>Room card ki chhoti line<input id="rd_subR" maxlength="60" oninput="rdSet('subR',this.value)"></label>
+            <label>Table card ki chhoti line<input id="rd_subT" maxlength="60" oninput="rdSet('subT',this.value)"></label>
+            <label>Card size<select id="rd_size" data-t="rd-size" onchange="rdSet('size',this.value)"><option value="101.6x152.4">4 × 6 inch</option><option value="76.2x114.3">3 × 4.5 inch</option><option value="127x190.5">5 × 7.5 inch</option><option value="105x148">A6</option><option value="148x210">A5</option><option value="210x297">A4</option></select></label>
+            <label>Preview me kaunsa<select id="rdItem" onchange="RD.item=this.value;rdPaint()"></select></label>
+            <label>Main rang<input id="rd_col" data-t="rd-col" type="color" oninput="rdColor(this.value)" style="height:38px;padding:3px"><button type="button" class="qt-linkbtn" onclick="rdColor('')">Asli rang wapas</button></label></div>
+            <label class="qd-ck" id="rdLogoBox"><input type="checkbox" id="rd_logo" data-t="rd-logo" onchange="rdSet('logo',this.checked)">Hotel ke naam ki jagah logo lagao</label>
+            <label class="qd-ck"><input type="checkbox" id="rd_bleed" onchange="rdSet('bleed',this.checked)">3 mm bleed jodo (printing wala maange to)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-success" id="rdPdf" data-t="rd-pdf" onclick="rdMake('pdf')" style="flex:1 1 150px;padding:12px">📄 PDF banao</button><button class="btn" id="rdZip" data-t="rd-zip" onclick="rdMake('zip')" style="flex:1 1 150px;padding:12px;background:#1e3a5f;color:#bae6fd">🖼️ JPG (ZIP) banao</button></div>
+          </div></div></div>
       </div>
       <div class="section" id="qtDesign" data-t="qt-design" style="display:none">
         <div class="section-title">🎨 Apni design par QR card (printing wale ke liye)</div>
@@ -2807,7 +2842,7 @@ function qtRender() {
   const formBtn = document.getElementById("qtCreateBtn"); if (formBtn) formBtn.disabled = QT.busy || !QT.loaded;
   if (QT.loaded) { const tsel = document.getElementById("qtType"); if (tsel && tsel.value !== "__new") qtTypeOpts(tsel.value); }
   box.style.display = QT.loaded ? "" : "none";
-  if (!QT.key || !QT.loaded) qdSync();
+  if (!QT.key || !QT.loaded) { qdSync(); rdSync(); }
   if (!QT.key) { top.innerHTML = `<div class="qt-empty">👆 Upar se customer (hotel) chuno — phir uske tables / rooms ke QR yahin banao aur print karo.</div>`; return; }
   if (!QT.loaded) { top.innerHTML = `<div class="qt-empty">⏳ ${escHtml(QT.hotel)} load ho raha hai...</div>`; return; }
   const tok = QT.profile.roomOrderToken;
@@ -2821,7 +2856,7 @@ function qtRender() {
       ${QT.profile.qrLogo ? `<button class="qt-chip" data-t="qt-logo-del" style="cursor:pointer;color:#fca5a5" onclick="qtRemoveLogo()"${QT.busy ? " disabled" : ""}>✕ Logo hatao</button>` : ""}
       <button class="btn" onclick="qtLoad()" style="width:auto;padding:7px 12px;background:#1e293b;color:#cbd5e1;margin-left:auto"${QT.busy ? " disabled" : ""}>🔄 Refresh</button>
     </div>${(!qtHas("table_qr") || !qtHas("qr_ordering")) ? `<div class="qt-hint">Jo add-on ⛔ OFF hai, uske QR scan to honge par order nahi hoga — 🎛️ Features me ON karo.</div>` : ""}`;
-  qdSync();
+  qdSync(); rdSync();
   const all = qtItems(), vis = qtVisible();
   const nT = all.filter(x => x.kind === "table").length, nR = all.length - nT;
   const selN = all.filter(x => QT.sel.has(x.k)).length;
@@ -3094,6 +3129,172 @@ async function qdMake() {
     qdNote("✅ PDF ban gayi: " + items.length + " card, har page ek card" + (QD.bleed ? " (3 mm bleed ke saath)" : "") + ". Saare QR scan check me pass. Printing wale ko bolo \"100% / Actual size\" par print kare.", true);
   } catch (e) { qdNote("❌ " + (e && e.message || e), false); }
   finally { QD.busy = false; qdSync(); }
+}
+// ── v5.61.0: READY DESIGN SE QR CARD ──────────────────────────────────
+// 8 ready designs + "net wala" (picture found on the net as background).
+// Designs and fonts are in /qr-designs.js, loaded only when this tab opens.
+// Details are remembered per hotel on this device (IndexedDB); nothing is
+// written to the hotel's data.
+const RD_DEF = { tpl: "", hotel: "", tag: "", cta: "Scan to order", dial: "", subR: "Food and service, in your room", subT: "Food served at your table", size: "101.6x152.4", bleed: false, logo: false, col: {}, photo: null, photoBy: "" };
+const RD = { key: null, d: null, img: null, item: "", busy: false, page: 1, q: "", res: [], seq: 0, err: "" };
+const RD_CHIPS = ["floral pattern", "mandala", "block print", "marble texture", "gold pattern", "palm leaves", "mountain", "sunset lake", "wood texture", "indian textile"];
+const rdNote = (t, ok, id) => { const e = qdEl(id || "rdMsg"); e.style.display = t ? "" : "none"; e.style.color = ok === false ? "#fca5a5" : ok ? "#4ade80" : "#cbd5e1"; e.textContent = t; };
+async function rdLib() {
+  try { await blLoadScript("/qr-designs.js?v=5.61.0"); } catch (e) {}
+  if (!window.QRDESIGNS) throw new Error("Ready design file (qr-designs.js) nahi mili. GitHub par admin.html ke saath qr-designs.js bhi upload karo.");
+  await window.QRDESIGNS.fonts(); return window.QRDESIGNS;
+}
+const rdTpl = id => window.QRDESIGNS.list.find(x => x.id === id);
+function rdItems() { const s = qdItems(); return s.length ? s : qtItems(); }
+let rdSaveT = 0;
+function rdSave() { clearTimeout(rdSaveT); const k = RD.key, v = { ...RD.d, col: { ...RD.d.col } }; rdSaveT = setTimeout(() => qdDb("readwrite", s => s.put(v, "tpl:" + k)), 400); }
+// called by every qtRender()
+function rdSync() {
+  const box = qdEl("qtReady"); if (!box) return; box.style.display = QT.loaded ? "" : "none";
+  if (!QT.loaded) { if (RD.key !== QT.key) RD.key = null; return; }
+  if (RD.key !== QT.key) {
+    const seq = ++RD.seq; Object.assign(RD, { key: QT.key, d: { ...RD_DEF, col: {}, hotel: QT.profile.hotelName || QT.hotel || "" }, img: null, item: "", err: "" });
+    rdNote("⏳ Ready design khul rahi hain..."); qdEl("rdGal").innerHTML = ""; qdEl("rdEdit").style.display = "none"; rdNetInit();
+    (async () => {
+      const v = await qdDb("readonly", s => s.get("tpl:" + QT.key)); if (seq !== RD.seq) return;
+      if (v && typeof v === "object") { Object.assign(RD.d, v); if (v.photo) try { const im = await qdLoadImg(v.photo); if (seq !== RD.seq) return; RD.img = im; } catch (e) { RD.d.photo = null; } }
+      if (RD.d.tpl === "net" && !RD.img) RD.d.tpl = "";
+      await rdLib(); if (seq !== RD.seq) return; rdNote(""); rdGallery(); rdForm(); rdSync();
+    })().catch(e => { if (seq === RD.seq) { RD.err = e.message; rdNote("❌ " + e.message, false); } });
+    return;
+  }
+  if (!window.QRDESIGNS || !RD.d) return;
+  const it = rdItems(), sel = qdEl("rdItem"); sel.innerHTML = it.map(x => `<option value="${escHtml(x.k)}">${escHtml(qdName(x))}</option>`).join("");
+  if (!it.some(x => x.k === RD.item)) RD.item = it.length ? it[0].k : ""; sel.value = RD.item;
+  [["rdPdf", "📄 PDF banao"], ["rdZip", "🖼️ JPG (ZIP) banao"]].forEach(([id, t]) => { const b = qdEl(id); b.disabled = RD.busy || QT.busy || !it.length; b.textContent = RD.busy ? "⏳ Ban raha hai..." : t + " · " + it.length + " card"; });
+  rdPaint();
+}
+function rdForm() {
+  const on = !!RD.d.tpl; qdEl("rdEdit").style.display = on ? "" : "none"; if (!on) return;
+  ["hotel", "tag", "cta", "dial", "subR", "subT", "size"].forEach(k => { qdEl("rd_" + k).value = RD.d[k]; });
+  qdEl("rd_bleed").checked = RD.d.bleed; const l = !!qrValidLogo(QT.profile); qdEl("rdLogoBox").style.display = l ? "" : "none"; qdEl("rd_logo").checked = l && RD.d.logo;
+  qdEl("rd_col").value = rdCol(rdTpl(RD.d.tpl));
+}
+const rdCol = t => RD.d.col[t.id] || (t.photo && RD.img ? rdAvg() : t.c);
+function rdAvg() { const [c, x] = qdCanvas(16, 16, true); x.drawImage(RD.img, 0, 0, 16, 16); const d = x.getImageData(0, 0, 16, 16).data, s = [0, 0, 0]; for (let i = 0; i < 1024; i++) if (i % 4 < 3) s[i % 4] += d[i]; void c; const L = window.QRDESIGNS; return L.safe(L.mix("#" + s.map(v => ("0" + Math.round(v / 256).toString(16)).slice(-2)).join(""), "#000000", .35)); }
+function rdSet(k, v) { RD.d[k] = v; rdPaint(); rdSave(); if (k === "hotel" || k === "logo") rdGalSoon(); }
+function rdColor(v) { const t = rdTpl(RD.d.tpl); if (!t) return; if (v) RD.d.col[t.id] = window.QRDESIGNS.safe(v); else { delete RD.d.col[t.id]; qdEl("rd_col").value = rdCol(t); } rdPaint(); rdSave(); rdGalSoon(); }
+function rdPick(id) { if (RD.busy) return; RD.d.tpl = id; rdNote(""); document.querySelectorAll("#rdGal .rd-c").forEach(b => { const on = b.dataset.id === id; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); rdForm(); rdSync(); rdSave(); }
+let rdGalT = 0; const rdGalSoon = () => { clearTimeout(rdGalT); rdGalT = setTimeout(rdGallery, 500); };
+async function rdGallery() {
+  const g = qdEl("rdGal"), L = window.QRDESIGNS, seq = RD.seq, list = L.list.filter(t => !t.photo || RD.img); if (!RD.d) return;
+  g.innerHTML = list.map(t => `<button type="button" class="rd-c${t.id === RD.d.tpl ? " on" : ""}" data-id="${t.id}" data-t="rd-${t.id}" aria-pressed="${t.id === RD.d.tpl}" onclick="rdPick('${t.id}')"><canvas width="240" height="360"></canvas>${escHtml(t.n)}<small>${escHtml(t.u)}</small></button>`).join("");
+  const maker = await qrLoadMaker().catch(() => null), all = qtItems(); if (!maker) return;
+  for (const t of list) { if (seq !== RD.seq) return; const c = g.querySelector(`[data-id="${t.id}"] canvas`); if (!c) return; const it = (t.id === "patta" || t.id === "slip" ? all.find(x => x.kind === "table") : all.find(x => x.kind === "room")) || all[0], a = await rdArt(t, .24, maker, await qdLogo()); c.getContext("2d").drawImage(a.card(it, rdLink(it)).c, 0, 0, 240, 360); }
+}
+const rdLink = x => x && QT.profile.roomOrderToken ? qdLink(x) : qmBase() + "?order=ROXXXXXXXXXXXXXXXX&table=TABLE1";
+// words for one card. "Room 204" → small word + big number; "Garden Table" stays whole
+function rdWords(t, x) {
+  const label = x ? qdName(x) : "Table 1", m = label.match(/^(.*\S)\s+(\S*\d\S*)$/), table = x && x.kind === "table", D = RD.d;
+  return { hotel: D.hotel.trim(), tag: D.tag.trim(), cta: D.cta.trim(), dial: D.dial.trim(), sub: (table ? D.subT : D.subR).trim(), label, word: m ? m[1] : "", num: m ? m[2] : label, c: rdCol(t), logo: D.logo && !!qrValidLogo(QT.profile) };
+}
+let rdLg = { u: "", i: null };
+async function rdLogoImg() { const u = RD.d.logo ? qrValidLogo(QT.profile) : ""; if (!u) return null; if (rdLg.u !== u) { const i = new Image(); i.src = u; try { await i.decode(); rdLg = { u, i }; } catch (e) { return null; } } return rdLg.i; }
+// background once, then any number of cards. S = pixels per design unit
+async function rdArt(t, S, maker, qlogo) {
+  const L = window.QRDESIGNS, W = Math.round(1000 * S), H = Math.round(1500 * S), [bg, b] = qdCanvas(W, H, true), lg = await rdLogoImg(); b.fillStyle = "#fff"; b.fillRect(0, 0, W, H); b.imageSmoothingQuality = "high";
+  if (t.photo) { const i = RD.img, f = Math.max(W / i.naturalWidth, H / i.naturalHeight), w = i.naturalWidth * f, h = i.naturalHeight * f; b.drawImage(i, (W - w) / 2, (H - h) / 2, w, h); }
+  b.drawImage(await L.base(t.f(rdWords(t, null)).svg, W, H), 0, 0, W, H);
+  return { card(x, link) {
+    const o = t.f(rdWords(t, x)), [c, g] = qdCanvas(W, H, true); g.drawImage(bg, 0, 0); L.text(g, o.t, S, lg);
+    const r = qdQr(maker, link, qlogo), [cx, cy, s] = o.qr; g.imageSmoothingQuality = "high"; g.drawImage(r.c, (cx - s / 2) * S, (cy - s / 2) * S, s * S, s * S); return { c, z: r.z, r, q: [cx - s / 2, cy - s / 2, s] };
+  } };
+}
+const rdSize = () => { const [w, h] = RD.d.size.split("x").map(Number), k = Math.min(w / 1000, h / 1500); return { w, h, k, ox: (w - 1000 * k) / 2, oy: (h - 1500 * k) / 2 }; };
+// card on its page: a small gap (A sizes) and the bleed are filled with the mirrored edge, nothing is stretched
+function rdPage(c, z, p, b) {
+  const [o, x] = qdCanvas((z.w + 2 * b) * p, (z.h + 2 * b) * p, true), w = 1000 * z.k * p, h = 1500 * z.k * p, X = (z.ox + b) * p, Y = (z.oy + b) * p; x.imageSmoothingQuality = "high";
+  for (const j of Y > .5 ? [-1, 1, 0] : [0]) for (const i of X > .5 ? [-1, 1, 0] : [0]) { x.save(); x.translate(X + (i > 0 ? 2 * w : 0), Y + (j > 0 ? 2 * h : 0)); x.scale(i ? -1 : 1, j ? -1 : 1); x.drawImage(c, 0, 0, w, h); x.restore(); }
+  return o;
+}
+let rdPaintSeq = 0;
+async function rdPaint() {
+  const seq = ++rdPaintSeq; if (!RD.d || !RD.d.tpl || !window.QRDESIGNS) return;
+  const maker = await qrLoadMaker().catch(() => null), t = rdTpl(RD.d.tpl), x = rdItems().find(i => i.k === RD.item), ql = await qdLogo(); if (!maker || seq !== rdPaintSeq) return;
+  const a = await rdArt(t, .72, maker, ql); if (seq !== rdPaintSeq) return; const z = rdSize(), o = a.card(x, rdLink(x)), pg = rdPage(o.c, z, .72 / z.k, 0), cv = qdEl("rdCv"); cv.width = pg.width; cv.height = pg.height; cv.getContext("2d").drawImage(pg, 0, 0);
+  const cm = v => (v / 10).toFixed(1), dpi = t.photo ? Math.round(Math.min(RD.img.naturalWidth / (1000 * z.k), RD.img.naturalHeight / (1500 * z.k)) * 25.4) : 999;
+  qdEl("rdInfo").innerHTML = escHtml(cm(z.w) + " × " + cm(z.h) + " cm card, QR " + cm(o.q[2] * z.k) + " cm") + (dpi < 150 ? `<br><span style="color:#fbbf24">⚠️ Ye picture is size ke liye chhoti hai (${dpi} DPI), background thoda dhundhla chhapega. QR aur naam saaf rahenge.</span>` : "") + (t.photo && RD.d.photoBy ? "<br>" + escHtml(RD.d.photoBy) : "");
+}
+// ── files ──
+const rdCrcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+// plain ZIP (JPGs are already compressed), file names in UTF-8
+function rdZipFile(files) {
+  const te = new TextEncoder(), out = [], dir = [], now = new Date(), tm = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1, dt = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate(); let off = 0, dl = 0;
+  for (const f of files) {
+    const n = te.encode(f.n); let c = 0xFFFFFFFF; for (let i = 0; i < f.b.length; i++) c = rdCrcT[(c ^ f.b[i]) & 255] ^ (c >>> 8); c = (c ^ 0xFFFFFFFF) >>> 0;
+    const mk = cen => { const v = new DataView(new ArrayBuffer(cen ? 46 : 30)); let p = 0; const w = (x, s) => { s === 4 ? v.setUint32(p, x, true) : v.setUint16(p, x, true); p += s; }; w(cen ? 0x02014b50 : 0x04034b50, 4); if (cen) w(20, 2); w(20, 2); w(0x800, 2); w(0, 2); w(tm, 2); w(dt, 2); w(c, 4); w(f.b.length, 4); w(f.b.length, 4); w(n.length, 2); w(0, 2); if (cen) { w(0, 2); w(0, 2); w(0, 2); w(0, 4); w(off, 4); } return new Uint8Array(v.buffer); };
+    const h = mk(false), d = mk(true); out.push(h, n, f.b); dir.push(d, n); off += h.length + n.length + f.b.length; dl += d.length + n.length;
+  }
+  const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, dl, true); e.setUint32(16, off, true);
+  return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type: "application/zip" });
+}
+async function rdMake(kind) {
+  if (RD.busy || QT.busy || !RD.d || !RD.d.tpl) return;
+  const items = rdItems(); if (!items.length) return rdNote("❌ Pehle table ya room banao.", false);
+  if (!QT.profile.roomOrderToken) return rdNote("❌ Pehle upar \"🔗 QR link banao\" dabao.", false);
+  if (!RD.d.hotel.trim() && !(RD.d.logo && qrValidLogo(QT.profile)) && !confirm("Hotel ka naam khaali hai. Bina naam ke card banane hain?")) return;
+  const warn = []; if (items.some(x => x.kind === "table") && !qtHas("table_qr")) warn.push("Restaurant Table QR"); if (items.some(x => x.kind === "room") && !qtHas("qr_ordering")) warn.push("Room QR Ordering");
+  if (warn.length && !confirm("Is hotel me \"" + warn.join("\" aur \"") + "\" add-on OFF hai — QR scan to hoga par order nahi hoga.\n\nPhir bhi file banani hai?")) return;
+  RD.busy = true; rdSync();
+  try {
+    if (kind === "pdf") await blLoadScript("/jspdf.umd.min.js"); await blLoadScript("/jsQR.js"); if ((kind === "pdf" && !window.jspdf) || !window.jsQR) throw new Error("Print tool load nahi hua. Internet check karke dobara dabao.");
+    const maker = await qrLoadMaker(), t = rdTpl(RD.d.tpl), z = rdSize(), b = RD.d.bleed ? 3 : 0, PW = z.w + 2 * b, PH = z.h + 2 * b, cap = items.length > 40 ? 5e6 : 9e6, p = Math.min(360 / 25.4, Math.sqrt(cap / (PW * PH))), a = await rdArt(t, p * z.k, maker, await qdLogo()), bad = [], files = [], used = {}; let pdf = null;
+    if (kind === "pdf") { pdf = new window.jspdf.jsPDF({ unit: "mm", format: [PW, PH], orientation: "p", compress: true }); pdf.setProperties({ title: "QR cards - " + RD.d.hotel }); }
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i], link = qdLink(it), nm = qdName(it); rdNote("⏳ Card " + (i + 1) + " / " + items.length + " ban raha hai aur scan check ho raha hai...");
+      const o = a.card(it, link), pg = rdPage(o.c, z, p, b), S = p * z.k, [qx, qy, qs] = o.q, pad = qs * .1;
+      if (qs * z.k / o.z < .33) throw new Error(nm + ": QR bahut chhota ban raha hai. Bada card size chuno.");
+      // read the QR back from the finished card, sharp and small
+      const ok = [640, 280].every(px => { const [, x] = qdCanvas(px, px, true), w = (qs + 2 * pad) * S; x.fillStyle = "#fff"; x.fillRect(0, 0, px, px); x.imageSmoothingQuality = "high"; x.drawImage(pg, (z.ox + b) * p + (qx - pad) * S, (z.oy + b) * p + (qy - pad) * S, w, w, 0, 0, px, px); const d = x.getImageData(0, 0, px, px), r = window.jsQR(d.data, px, px, { inversionAttempts: "attemptBoth" }); return !!r && r.data === link; });
+      if (!ok) bad.push(nm);
+      if (pdf) { if (i) pdf.addPage([PW, PH], "p"); const j = pg.toDataURL("image/jpeg", .93); if (j.length < 2000) throw new Error("Is device ki memory kam pad gayi. Kam card tick karo ya computer par try karo."); pdf.addImage(j, "JPEG", 0, 0, PW, PH, "c" + i, "NONE"); pdf.addImage(o.r.c.toDataURL("image/png"), "PNG", z.ox + b + qx * z.k, z.oy + b + qy * z.k, qs * z.k, qs * z.k, "q" + i, "FAST"); }
+      else { const bl = await new Promise(r => pg.toBlob(r, "image/jpeg", .95)); if (!bl) throw new Error("Is device ki memory kam pad gayi. Kam card tick karo ya computer par try karo."); let n = nm.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || "Card"; const u = n.toLowerCase(); used[u] = (used[u] || 0) + 1; if (used[u] > 1) n += " (" + used[u] + ")"; files.push({ n: n + ".jpg", b: rdDpi(new Uint8Array(await bl.arrayBuffer()), Math.round(p * 25.4)) }); }
+      await qdPause();
+    }
+    if (bad.length) { rdNote("❌ Ye QR scan check me pass nahi hue: " + bad.slice(0, 6).join(", ") + (bad.length > 6 ? "…" : "") + "." + (qmLogoOn() && qrValidLogo(QT.profile) ? " QR ke beech ka logo hatao ya" : "") + " bada card size chuno. File nahi banayi.", false); return; }
+    const c = v => String(Math.round(v) / 10), name = (String(RD.d.hotel || QT.hotel || "Hotel").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Hotel") + "_QR_" + t.id + "_" + c(z.w) + "x" + c(z.h) + "cm" + (b ? "_bleed3mm" : "") + "_" + items.length + "cards";
+    blDownload(pdf ? pdf.output("blob") : rdZipFile(files), name + (pdf ? ".pdf" : ".zip"));
+    const rids = items.filter(x => x.kind === "room").map(x => x.id); if (rids.length) qrPrintedAdd(QT.key, rids);
+    rdNote("✅ " + (pdf ? "PDF" : "JPG ki ZIP") + " ban gayi: " + items.length + " card" + (b ? " (3 mm bleed ke saath)" : "") + ". Saare QR scan check me pass. Printing wale ko bolo \"100% / Actual size\" par print kare.", true);
+  } catch (e) { rdNote("❌ " + (e && e.message || e), false); }
+  finally { RD.busy = false; rdSync(); }
+}
+// writes the DPI in the JPG, so it opens at the right print size
+function rdDpi(u, dpi) { if (u[2] === 0xFF && u[3] === 0xE0 && u[6] === 0x4A) { u[13] = 1; u[14] = u[16] = dpi >> 8; u[15] = u[17] = dpi & 255; } return u; }
+// ── net search (netlify/functions/qr-search.mjs → Openverse, CC0 / Public Domain only) ──
+function rdNetInit() {
+  qdEl("rdChips").innerHTML = RD_CHIPS.map(c => `<button type="button" onclick="qdEl('rdQ').value='${c}';rdSearch(1)">${c}</button>`).join(""); rdOut();
+}
+function rdOut() {
+  const q = encodeURIComponent((RD.q ? RD.q + " " : "") + "hotel qr code card design");
+  qdEl("rdOut").innerHTML = [["Google Images", "https://www.google.com/search?tbm=isch&q="], ["Pinterest", "https://www.pinterest.com/search/pins/?q="], ["Canva", "https://www.canva.com/templates/?query="], ["Freepik", "https://www.freepik.com/search?query="]].map(([n, u]) => `<a href="${u + q}" target="_blank" rel="noopener noreferrer">${n} ↗</a>`).join("") + `<button type="button" onclick="qdEl('qtDesign').scrollIntoView({behavior:'smooth'})">Design upload par jao</button>`;
+}
+const RD_FN = "/.netlify/functions/qr-search";
+async function rdSearch(page) {
+  const q = qdEl("rdQ").value.trim(), go = qdEl("rdGo"); if (go.disabled) return; if (!q) return rdNote("Kya dhoondna hai, likho.", false, "rdNetMsg");
+  if (page === 1) { RD.res = []; qdEl("rdRes").innerHTML = ""; } RD.q = q; rdOut(); go.disabled = qdEl("rdMore").disabled = true; rdNote("⏳ Dhoond raha hoon...", undefined, "rdNetMsg");
+  try {
+    let r; try { r = await fetch(RD_FN + "?" + new URLSearchParams({ q, page })); } catch (e) { throw new Error("Internet nahi chal raha. Check karke dobara dabao."); }
+    const d = await r.json().catch(() => null); if (!d) throw new Error("Search ki server file nahi mili. GitHub par netlify/functions/qr-search.mjs bhi upload karo."); if (!r.ok) throw new Error(d.error || "Search nahi hua. Dobara dabao.");
+    RD.page = page; const seen = new Set(RD.res.map(x => x.id)), add = d.items.filter(x => !seen.has(x.id)), at = RD.res.length; RD.res = RD.res.concat(add);
+    qdEl("rdRes").insertAdjacentHTML("beforeend", add.map((x, i) => `<button type="button" class="rd-c" data-n="${at + i}" onclick="rdUse(${at + i})" title="${escHtml(x.title)}"><img loading="lazy" alt="${escHtml(x.title || "Picture")}" src="${RD_FN}?img=${encodeURIComponent(x.id)}&s=t" onerror="this.closest('button').remove()"><span>${escHtml(x.title || "Picture")}</span><small>${escHtml(x.lic)}</small></button>`).join(""));
+    qdEl("rdMore").style.display = d.more ? "" : "none"; rdNote(RD.res.length ? "Jo pasand aaye us par dabao." : "\"" + q + "\" ka kuch nahi mila. Dusra ya chhota shabd likho, jaise \"floral pattern\".", RD.res.length ? undefined : false, "rdNetMsg");
+  } catch (e) { rdNote("❌ " + e.message, false, "rdNetMsg"); }
+  finally { go.disabled = qdEl("rdMore").disabled = false; }
+}
+async function rdUse(n) {
+  const x = RD.res[n]; if (!x || RD.busy) return; const btns = document.querySelectorAll("#rdRes .rd-c"), seq = RD.seq; btns.forEach(b => { b.disabled = true; }); rdNote("⏳ Picture aa rahi hai...", undefined, "rdNetMsg");
+  try {
+    const r = await fetch(RD_FN + "?img=" + encodeURIComponent(x.id) + "&s=f"); if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "Ye picture nahi khul rahi. Dusri chuno."); }
+    const blob = await r.blob(), img = await qdLoadImg(blob); if (seq !== RD.seq) return;
+    RD.img = img; RD.d.photo = blob; RD.d.photoBy = "Picture: " + (x.title || "bina naam") + (x.by ? ", " + x.by : "") + " (" + x.lic + ")"; delete RD.d.col.net; RD.d.tpl = "net"; await rdGallery(); rdPick("net"); rdNote("✅ Card ban gaya, neeche dekho. Pasand na aaye to dusri picture dabao.", true, "rdNetMsg"); qdEl("rdEdit").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) { rdNote("❌ " + e.message, false, "rdNetMsg"); }
+  finally { btns.forEach(b => { b.disabled = false; }); }
 }
 // ── banquet ──
 function qmHallUse(id) { const today = new Date().toISOString().slice(0, 10); return QM.events.filter(e => e && e.hallId === id && (e.status === "booked" || e.status === "quote") && String(e.date) >= today).length; }
