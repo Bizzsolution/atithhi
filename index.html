@@ -229,6 +229,32 @@ const {
   useRef,
   useMemo
 } = React;
+// ── PROFESSIONAL LOOK (v5.64.0) ────────────────────────────────────────
+// Line icons (Tabler Icons, MIT licence). Ic = one icon, in the text colour.
+const IC_PATHS = {"address-book":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M20 6v12a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2\"/><path d=\"M10 16h6\"/><path d=\"M11 11a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M4 8h3\"/><path d=\"M4 12h3\"/><path d=\"M4 16h3\"/>","alert-triangle":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M12 9v4\"/><path d=\"M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0\"/><path d=\"M12 16h.01\"/>","armchair":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 11a2 2 0 0 1 2 2v2h10v-2a2 2 0 1 1 4 0v4a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-4a2 2 0 0 1 2 -2\"/><path d=\"M5 11v-5a3 3 0 0 1 3 -3h8a3 3 0 0 1 3 3v5\"/><path d=\"M6 19v2\"/><path d=\"M18 19v2\"/>","barrier-block":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M4 8a1 1 0 0 1 1 -1h14a1 1 0 0 1 1 1v7a1 1 0 0 1 -1 1h-14a1 1 0 0 1 -1 -1l0 -7\"/><path d=\"M7 16v4\"/><path d=\"M7.5 16l9 -9\"/><path d=\"M13.5 16l6.5 -6.5\"/><path d=\"M4 13.5l6.5 -6.5\"/><path d=\"M17 16v4\"/><path d=\"M5 20h4\"/><path d=\"M15 20h4\"/><path d=\"M17 7v-2\"/><path d=\"M7 7v-2\"/>","bed":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M22 17v-3h-20\"/><path d=\"M2 8v9\"/><path d=\"M12 14h10v-2a3 3 0 0 0 -3 -3h-7v5\"/>","bell":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6\"/><path d=\"M9 17v1a3 3 0 0 0 6 0v-1\"/>","briefcase":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 9a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -9\"/><path d=\"M8 7v-2a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v2\"/><path d=\"M12 12l0 .01\"/><path d=\"M3 13a20 20 0 0 0 18 0\"/>","building":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 21l18 0\"/><path d=\"M9 8l1 0\"/><path d=\"M9 12l1 0\"/><path d=\"M9 16l1 0\"/><path d=\"M14 8l1 0\"/><path d=\"M14 12l1 0\"/><path d=\"M14 16l1 0\"/><path d=\"M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16\"/>","building-skyscraper":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 21l18 0\"/><path d=\"M5 21v-14l8 -4v18\"/><path d=\"M19 21v-10l-6 -4\"/><path d=\"M9 9l0 .01\"/><path d=\"M9 12l0 .01\"/><path d=\"M9 15l0 .01\"/><path d=\"M9 18l0 .01\"/>","calendar":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12\"/><path d=\"M16 3v4\"/><path d=\"M8 3v4\"/><path d=\"M4 11h16\"/>","car":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M15 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M5 17h-2v-6l2 -5h9l4 5h1a2 2 0 0 1 2 2v4h-2m-4 0h-6m-6 -6h15m-6 0v-5\"/>","cash":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M7 15h-3a1 1 0 0 1 -1 -1v-8a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v3\"/><path d=\"M7 10a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -8\"/><path d=\"M12 14a2 2 0 1 0 4 0a2 2 0 0 0 -4 0\"/>","chart-bar":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -6\"/><path d=\"M15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -10\"/><path d=\"M9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -14\"/><path d=\"M4 20h14\"/>","check":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 12l5 5l10 -10\"/>","chef-hat":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M12 3c1.918 0 3.52 1.35 3.91 3.151a4 4 0 0 1 2.09 7.723l0 7.126h-12v-7.126a4 4 0 1 1 2.092 -7.723a4 4 0 0 1 3.908 -3.151\"/><path d=\"M6.161 17.009l11.839 -.009\"/>","chevron-right":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M9 6l6 6l-6 6\"/>","clipboard-list":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2\"/><path d=\"M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2\"/><path d=\"M9 12l.01 0\"/><path d=\"M13 12l2 0\"/><path d=\"M9 16l.01 0\"/><path d=\"M13 16l2 0\"/>","cloud":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878\"/>","confetti":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M4 5h2\"/><path d=\"M5 4v2\"/><path d=\"M11.5 4l-.5 2\"/><path d=\"M18 5h2\"/><path d=\"M19 4v2\"/><path d=\"M15 9l-1 1\"/><path d=\"M18 13l2 -.5\"/><path d=\"M18 19h2\"/><path d=\"M19 18v2\"/><path d=\"M14 16.518l-6.518 -6.518l-4.39 9.58a1 1 0 0 0 1.329 1.329l9.579 -4.39\"/>","crown":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M12 6l4 6l5 -4l-2 10h-14l-2 -10l5 4l4 -6\"/>","currency-rupee":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M18 5h-11h3a4 4 0 0 1 0 8h-3l6 6\"/><path d=\"M7 9l11 0\"/>","database":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0\"/><path d=\"M4 6v6a8 3 0 0 0 16 0v-6\"/><path d=\"M4 12v6a8 3 0 0 0 16 0v-6\"/>","device-laptop":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 19l18 0\"/><path d=\"M5 7a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -8\"/>","device-mobile":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M6 5a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-14\"/><path d=\"M11 4h2\"/><path d=\"M12 17v.01\"/>","device-tablet":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 4a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1v-16\"/><path d=\"M11 17a1 1 0 1 0 2 0a1 1 0 0 0 -2 0\"/>","door-enter":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M13 12v.01\"/><path d=\"M3 21h18\"/><path d=\"M5 21v-16a2 2 0 0 1 2 -2h6m4 10.5v7.5\"/><path d=\"M21 7h-7m3 -3l-3 3l3 3\"/>","file-invoice":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M14 3v4a1 1 0 0 0 1 1h4\"/><path d=\"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2\"/><path d=\"M9 7l1 0\"/><path d=\"M9 13l6 0\"/><path d=\"M13 17l2 0\"/>","folder":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2\"/>","folders":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M9 3h3l2 2h5a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2\"/><path d=\"M17 16v2a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2h2\"/>","gift":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 9a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1l0 -2\"/><path d=\"M12 8l0 13\"/><path d=\"M19 12v7a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-7\"/><path d=\"M7.5 8a2.5 2.5 0 0 1 0 -5a4.8 8 0 0 1 4.5 5a4.8 8 0 0 1 4.5 -5a2.5 2.5 0 0 1 0 5\"/>","hourglass":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M6.5 7h11\"/><path d=\"M6.5 17h11\"/><path d=\"M6 20v-2a6 6 0 1 1 12 0v2a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1\"/><path d=\"M6 4v2a6 6 0 1 0 12 0v-2a1 1 0 0 0 -1 -1h-10a1 1 0 0 0 -1 1\"/>","id":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 7a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v10a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3l0 -10\"/><path d=\"M7 10a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M15 8l2 0\"/><path d=\"M15 12l2 0\"/><path d=\"M7 16l10 0\"/>","key":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0\"/><path d=\"M15 9h.01\"/>","layout-dashboard":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 4h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1\"/><path d=\"M5 16h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1\"/><path d=\"M15 12h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1\"/><path d=\"M15 4h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1\"/>","lock":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6\"/><path d=\"M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0\"/><path d=\"M8 11v-4a4 4 0 1 1 8 0v4\"/>","luggage":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M6 8a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -10\"/><path d=\"M9 6v-1a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v1\"/><path d=\"M6 10h12\"/><path d=\"M6 16h12\"/><path d=\"M9 20v1\"/><path d=\"M15 20v1\"/>","moon":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008\"/>","notebook":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M6 4h11a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-11a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1m3 0v18\"/><path d=\"M13 8l2 0\"/><path d=\"M13 12l2 0\"/>","notes":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 5a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2l0 -14\"/><path d=\"M9 7l6 0\"/><path d=\"M9 11l6 0\"/><path d=\"M9 15l4 0\"/>","package":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5\"/><path d=\"M12 12l8 -4.5\"/><path d=\"M12 12l0 9\"/><path d=\"M12 12l-8 -4.5\"/><path d=\"M16 5.25l-8 4.5\"/>","pencil":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4\"/><path d=\"M13.5 6.5l4 4\"/>","plus":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M12 5l0 14\"/><path d=\"M5 12l14 0\"/>","printer":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M17 17h2a2 2 0 0 0 2 -2v-4a2 2 0 0 0 -2 -2h-14a2 2 0 0 0 -2 2v4a2 2 0 0 0 2 2h2\"/><path d=\"M17 9v-4a2 2 0 0 0 -2 -2h-6a2 2 0 0 0 -2 2v4\"/><path d=\"M7 15a2 2 0 0 1 2 -2h6a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-6a2 2 0 0 1 -2 -2l0 -4\"/>","qrcode":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\"/><path d=\"M7 17l0 .01\"/><path d=\"M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\"/><path d=\"M7 7l0 .01\"/><path d=\"M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\"/><path d=\"M17 7l0 .01\"/><path d=\"M14 14l3 0\"/><path d=\"M20 14l0 .01\"/><path d=\"M14 14l0 3\"/><path d=\"M14 20l3 0\"/><path d=\"M17 17l3 0\"/><path d=\"M20 17l0 3\"/>","receipt":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16l-3 -2l-2 2l-2 -2l-2 2l-2 -2l-3 2m4 -14h6m-6 4h6m-2 4h2\"/>","refresh":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4\"/><path d=\"M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4\"/>","search":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0\"/><path d=\"M21 21l-6 -6\"/>","settings":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065\"/><path d=\"M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0\"/>","tag":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M6.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\"/><path d=\"M3 6v5.172a2 2 0 0 0 .586 1.414l7.71 7.71a2.41 2.41 0 0 0 3.408 0l5.592 -5.592a2.41 2.41 0 0 0 0 -3.408l-7.71 -7.71a2 2 0 0 0 -1.414 -.586h-5.172a3 3 0 0 0 -3 3\"/>","tools-kitchen-2":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M19 3v12h-5c-.023 -3.681 .184 -7.406 5 -12m0 12v6h-1v-3m-10 -14v17m-3 -17v3a3 3 0 1 0 6 0v-3\"/>","trash":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M4 7l16 0\"/><path d=\"M10 11l0 6\"/><path d=\"M14 11l0 6\"/><path d=\"M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12\"/><path d=\"M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3\"/>","user":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0\"/><path d=\"M5 19a4 4 0 0 1 4 -4h6a4 4 0 0 1 4 4a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2\"/>","user-check":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0\"/><path d=\"M11.537 21h-4.537c-1.105 0 -2 -.895 -2 -2c0 -2.209 1.791 -4 4 -4h6c.678 0 1.317 .169 1.877 .467\"/><path d=\"M15 19l2 2l4 -4\"/>","users":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"M3 19a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/><path d=\"M18 15.15a4 4 0 0 1 3 3.85a2 2 0 0 1 -2 2h-1\"/>","wallet":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v3m0 4v3a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-12\"/><path d=\"M20 12v4h-4a2 2 0 0 1 0 -4h4\"/>","world":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0\"/><path d=\"M3.6 9h16.8\"/><path d=\"M3.6 15h16.8\"/><path d=\"M11.5 3a17 17 0 0 0 0 18\"/><path d=\"M12.5 3a17 17 0 0 1 0 18\"/>","writing":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M20 17v-12c0 -1.121 -.879 -2 -2 -2s-2 .879 -2 2v12l2 2l2 -2\"/><path d=\"M16 7h4\"/><path d=\"M18 19h-13a2 2 0 1 1 0 -4h4a2 2 0 1 0 0 -4h-3\"/>","x":"<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M18 6l-12 12\"/><path d=\"M6 6l12 12\"/>"};
+const _ce0 = React.createElement;
+function Ic({ n, s }) { return _ce0("svg", { viewBox: "0 0 24 24", width: s || "1.15em", height: s || "1.15em", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true, className: "ic", "data-ic": n, style: { verticalAlign: "-.2em", flexShrink: 0 }, dangerouslySetInnerHTML: { __html: IC_PATHS[n] || "" } }); }
+// On the hotel's own screens emojis inside texts are left out and a lone emoji
+// becomes a line icon. Only what is SHOWN changes: saved data, printed bills,
+// the login page, the guest pages and the check-in tablet stay as they were.
+let PLAIN_UI = false;
+const IC_OF = { "✅": "check", "❌": "x", "⚠": "alert-triangle", "✏": "pencil", "🗑": "trash", "⚙": "settings", "🔄": "refresh", "🔍": "search", "🔎": "search", "🔒": "lock", "🔐": "lock", "🔑": "key", "📅": "calendar", "📆": "calendar", "👤": "user", "👥": "users", "💰": "currency-rupee", "📋": "clipboard-list", "🛏": "bed", "📱": "device-mobile", "📲": "device-tablet", "✍": "writing", "📁": "folder", "💻": "device-laptop", "☁": "cloud", "🧾": "receipt", "🗂": "folders", "🪪": "id", "📝": "notes", "🗒": "address-book", "🌐": "world", "🏢": "building", "🧳": "luggage", "🚧": "barrier-block", "⏳": "hourglass", "👑": "crown", "🌙": "moon", "🎉": "confetti", "🛎": "bell", "🍽": "tools-kitchen-2", "👨‍🍳": "chef-hat", "🧑‍✈": "user-check", "🧑‍💼": "user-check", "🛺": "car", "🎁": "gift", "🏷": "tag", "📒": "notebook", "📦": "package", "💸": "wallet", "💵": "cash", "📈": "chart-bar", "📊": "layout-dashboard", "💾": "database", "➕": "plus", "🚪": "door-enter", "🖨": "printer", "👔": "user-check" };
+const EMO = /(?:[\u{1F194}\u{1F300}-\u{1FAFF}\u2600-\u2604\u2607-\u2712\u2719-\u27BF\u2B00-\u2BFF\u23E9-\u23FA]\uFE0F?(?:\u200D[\u{1F300}-\u{1FAFF}\u2600-\u27BF]\uFE0F?)*)+/gu, EMO_ANY = /[\u{1F194}\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FA]/u;
+const EMO_FOOD = /^[\u{1F32D}-\u{1F37C}\u{1F950}-\u{1F96F}\u{1F9C0}-\u{1F9CB}\u{1FAD3}\u{1FAD5}-\u{1FAD7}\u2615]/u;
+function plainText(s) {
+  if (!EMO_ANY.test(s)) return s;
+  const t = s.trim(), k = IC_OF[t.replace(/\uFE0F/g, "")];
+  if (k) return s === t ? _ce0(Ic, { n: k, key: "ic" }) : _ce0("span", { key: "ic" }, s[0] === " " ? " " : "", _ce0(Ic, { n: k }));
+  const r = s.replace(/➕\uFE0F?/g, "+").replace(/➖\uFE0F?/g, "−").replace(/➡\uFE0F?/g, "→").replace(EMO, m => EMO_FOOD.test(m) ? m : "\u0001").replace(/\u0001+[ \u00A0]*/g, "");
+  return r.trim() ? r : s;
+}
+const plainKid = c => typeof c === "string" ? plainText(c) : Array.isArray(c) && c.some(x => typeof x === "string") ? c.map(x => typeof x === "string" ? plainText(x) : x) : c;
+React.createElement = function (type, props, ...kids) {
+  if (!PLAIN_UI || (typeof type !== "string" && type !== React.Fragment) || type === "style" || type === "script" || type === "textarea" || (type === "option" && !(props && "value" in props))) return _ce0(type, props, ...kids);
+  if (props && typeof props.placeholder === "string" && EMO_ANY.test(props.placeholder)) { const r = plainText(props.placeholder); if (typeof r === "string") props = { ...props, placeholder: r.trim() }; }
+  // an <option> can only hold text
+  return _ce0(type, props, ...(type === "option" ? kids.map(c => { const r = plainKid(c); return typeof c === "string" && typeof r !== "string" ? c : r; }) : kids.map(plainKid)));
+};
 
 // ── CONSOLE SECURITY WARNING ─────────────────────
 console.log("%c⛔ STOP!", "color:red;font-size:48px;font-weight:bold;");
@@ -2522,7 +2548,7 @@ const ActLog = {
     return { ok, rows: Object.keys(by).map(k => ({ i: k, ...by[k] })).sort((a, b) => b.t - a.t) };
   }
 };
-const ACT_WORDS = { NIGHT_AUDIT_CLOSED: "Night audit: day closed", NIGHT_AUDIT_REOPENED: "Night audit: day reopened", LOGIN: "Logged in", LOGOUT: "Logged out", AUTO_LOGOUT: "Logged out by itself", LOGIN_FAILED: "Wrong password", CHECK_IN: "Check-in", GROUP_CHECKIN: "Group check-in", CHECK_OUT: "Check-out, bill made", GROUP_CHECKOUT: "Group check-out", BILL_DISCOUNT: "Discount / settlement", ADVANCE_RECEIVED: "Advance received", ITEMS_ADDED: "Items added to room", CHARGE_VOIDED: "Item removed from bill", EXTRA_CHARGE: "Extra charge", CHECKOUT_RATE_SET: "Room rate changed", MEAL_PLAN_SET: "Meal plan changed", TABLE_BILL: "Restaurant bill made", TABLE_ORDER: "Table order", TABLE_ITEM_REMOVED: "Item removed from table", TABLE_TO_ROOM: "Table put on room bill", NC_BILL: "Complimentary bill", DUE_GIVEN: "Due (udhar) given", DUE_RECEIVED: "Due received", BILL_PRINTED: "Bill printed / shared", BILL_CANCELLED: "Bill cancelled", OWNER_EDIT_BILL: "Bill edited", STAFF_EDIT_BILL: "Bill edited", OWNER_EDIT_CHECKIN: "Check-in edited", STAFF_EDIT_CHECKIN: "Check-in edited", RESERVATION_ADDED: "Booking added", RESERVATION_ADVANCE: "Booking advance", RESERVATION_CANCELLED: "Booking cancelled", CREDIT_NOTE_ISSUED: "Credit note", EXPENSE_ADDED: "Expense added", EXPENSE_DELETED: "Expense deleted", SALARY_PAID: "Salary paid", STAFF_ADVANCE: "Staff advance", USER_ADDED: "User added", USER_BLOCKED: "User blocked", USER_UNBLOCKED: "User opened again", PASSWORD_SET_BY_OWNER: "Password changed by Owner", PASSWORD_UPDATED: "Changed own password", SALARY_SHEET_PDF: "Salary sheet PDF made", SALARY_SLIP_PDF: "Salary slip PDF made", ATTENDANCE_MARK: "Attendance marked" };
+const ACT_WORDS = { NIGHT_AUDIT_CLOSED: "Night audit: day closed", NIGHT_AUDIT_REOPENED: "Night audit: day reopened", LOGIN: "Logged in", LOGOUT: "Logged out", AUTO_LOGOUT: "Logged out by itself", LOGIN_FAILED: "Wrong password", CHECK_IN: "Check-in", GROUP_CHECKIN: "Group check-in", CHECK_OUT: "Check-out, bill made", GROUP_CHECKOUT: "Group check-out", BILL_DISCOUNT: "Discount / settlement", ADVANCE_RECEIVED: "Advance received", ITEMS_ADDED: "Items added to room", CHARGE_VOIDED: "Item removed from bill", EXTRA_CHARGE: "Extra charge", CHECKOUT_RATE_SET: "Room rate changed", MEAL_PLAN_SET: "Meal plan changed", TABLE_BILL: "Restaurant bill made", TABLE_ORDER: "Table order", TABLE_ITEM_REMOVED: "Item removed from table", TABLE_TO_ROOM: "Table put on room bill", NC_BILL: "Complimentary bill", DUE_GIVEN: "Receivable added", DUE_RECEIVED: "Due received", BILL_PRINTED: "Bill printed / shared", BILL_CANCELLED: "Bill cancelled", OWNER_EDIT_BILL: "Bill edited", STAFF_EDIT_BILL: "Bill edited", OWNER_EDIT_CHECKIN: "Check-in edited", STAFF_EDIT_CHECKIN: "Check-in edited", RESERVATION_ADDED: "Booking added", RESERVATION_ADVANCE: "Booking advance", RESERVATION_CANCELLED: "Booking cancelled", CREDIT_NOTE_ISSUED: "Credit note", EXPENSE_ADDED: "Expense added", EXPENSE_DELETED: "Expense deleted", SALARY_PAID: "Salary paid", STAFF_ADVANCE: "Staff advance", USER_ADDED: "User added", USER_BLOCKED: "User blocked", USER_UNBLOCKED: "User opened again", PASSWORD_SET_BY_OWNER: "Password changed by Owner", PASSWORD_UPDATED: "Changed own password", SALARY_SHEET_PDF: "Salary sheet PDF made", SALARY_SLIP_PDF: "Salary slip PDF made", ATTENDANCE_MARK: "Attendance marked" };
 const actWord = a => ACT_WORDS[a] || String(a).replace(/_/g, " ").toLowerCase().replace(/^./, c => c.toUpperCase());
 const ACT_RED = ["LOGIN_FAILED", "CHARGE_VOIDED", "TABLE_ITEM_REMOVED", "BILL_CANCELLED", "EXPENSE_DELETED", "BILL_DISCOUNT", "NC_BILL", "RESERVATION_CANCELLED", "OWNER_EDIT_BILL", "STAFF_EDIT_BILL", "CASH_ENTRY_DELETED", "STAFF_PAY_DELETED", "CASH_DAY_REOPENED", "NIGHT_AUDIT_REOPENED"];
 const userRoles = () => ["Manager", "Receptionist"].concat(hasFeature("restaurant") ? ["Restaurant"] : []).concat(hasFeature("qr_any") ? ["Captain", "Chef"] : []).concat(["Owner"]);
@@ -3151,7 +3177,7 @@ const BtPrinter = {
     if (!dev && navigator.userActivation && navigator.userActivation.isActive) {
       try { await BtPrinter.pair(); dev = BtPrinter.device; } catch (e) {}
     }
-    if (!dev) throw new Error("Printer is not connected. Go to Settings → Printer and tap 'Connect printer'.");
+    if (!dev) throw new Error("Printer is not connected. Go to Settings → Printers and tap 'Connect printer'.");
     let c;
     try { c = await BtPrinter.connect(); }
     catch (e) { BtPrinter.chr = null; c = await BtPrinter.connect(); } // one retry
@@ -5335,6 +5361,27 @@ button{cursor:pointer;font-family:'Josefin Sans',sans-serif;letter-spacing:.5px;
 @keyframes slideUp{from{transform:translateY(100%);}to{transform:translateY(0);}}
 .su{animation:slideUp .3s ease both;}
 .ab-bm,.ab-bm-col{display:flex;flex-direction:column;gap:12px;min-width:0;}
+/* v5.64.0 professional look */
+.only-lg{display:none}
+.ab-nav-ic,.ab-sec-ic{display:inline-flex;align-items:center;filter:none!important}
+.ab-nav-lb{white-space:nowrap}
+.ab-nav-gh{display:none}
+.set-page{height:100%;overflow-y:auto;box-sizing:border-box;padding:14px 14px 40px;background:#f4f6f9}
+.set-in{max-width:1180px;margin:0 auto}
+.set-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}.set-head h2{font-size:20px;color:var(--navy);margin:0}
+.set-back{width:38px!important;padding:6px 0!important;font-size:18px}
+.set-list{background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.set-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#fff;border:none;border-left:3px solid transparent;padding:13px 14px;cursor:pointer;color:var(--navy);font-family:inherit}
+.set-row+.set-row{border-top:1px solid var(--border)}
+.set-row:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+.set-tx{flex:1;min-width:0}.set-tx b{display:block;font-size:14.5px}.set-tx small{display:block;font-size:12.5px;color:var(--muted);margin-top:2px}
+.set-body{display:none;min-width:0}
+.set-page.picked .set-list{display:none}.set-page.picked .set-body{display:block}
+.set-body .scrollable{height:auto!important;overflow:visible!important;padding-left:0!important;padding-right:0!important}
+.set-body>*:first-child{margin-top:0!important}
+.set-wide>*{max-width:none!important;padding:0!important;margin:0!important}
+@media (max-width:1023px){.ab-secs{overflow:hidden}.ab-secs-in{gap:2px}.ab-shell .ab-sec{min-width:0;flex:1 1 auto;font-size:12.5px;letter-spacing:0;gap:5px;padding:9px 4px}.ab-sec-lb{white-space:nowrap}.ab-nav-lb{letter-spacing:0!important}}
+@media (max-width:374px){.ab-shell .ab-sec{font-size:11.5px;gap:3px;padding:9px 2px}.ab-shell .ab-sec-ic{font-size:13px}}
 .ab-secs{flex-shrink:0;background:var(--navy);padding:0 12px 10px;box-shadow:0 2px 10px rgba(0,0,0,.2);position:relative;}
 .ab-secs-in{display:flex;gap:4px;padding:4px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);}
 .ab-sec{flex:1;position:relative;display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 6px;border:none;border-radius:10px;background:transparent;color:rgba(255,255,255,.66);font:700 13px 'Josefin Sans',sans-serif;letter-spacing:.4px;cursor:pointer;transition:background .2s,color .2s,box-shadow .2s;}
@@ -5416,6 +5463,16 @@ div[style*="position: fixed"][style*="align-items: flex-end"] > div{max-width:62
 .ab-shell .btn-s{font-size:14.5px}.ab-shell .btn-o{font-size:15.5px}.ab-shell .btn-p,.ab-shell .btn-n,.ab-shell .btn-d{font-size:16px}
 .ab-shell input:not([type=file]):not([type=checkbox]):not([type=radio]),.ab-shell select,.ab-shell textarea{font-size:16px}
 .ab-shell .ab-nav-lb{font-size:16px!important}.ab-shell .ab-sec{font-size:15.5px}.ab-shell .ab-acts>button{font-size:15px!important}.ab-shell .ab-acts>div{font-size:13px!important}
+.only-lg{display:inline}.only-sm{display:none}
+.ab-nav-btn [data-t^="nav-badge-"]{position:static!important;order:9;margin-left:auto}
+.ab-nav-gh{display:block;font:600 12.5px Arial,sans-serif;color:rgba(255,255,255,.55);padding:12px 14px 2px}
+.ab-nav-btn .ab-nav-ic{color:rgba(255,255,255,.72)!important}.ab-nav-btn.on .ab-nav-ic{color:#f59e0b!important}
+.ab-secs-in{max-width:640px!important}
+.set-page{padding:22px 28px 40px}
+.set-cols{display:grid;grid-template-columns:310px minmax(0,1fr);gap:16px;align-items:start}
+.set-page .set-list,.set-page.picked .set-list{display:block}.set-body,.set-page.picked .set-body{display:block}
+.set-row.on{background:#e8eef6;border-left-color:var(--gold)}.set-row:hover{background:#f1f5fa}
+.set-back{display:none}
 }
 `;
 
@@ -6250,7 +6307,7 @@ function UpdatePasswordScreen({
   }, "Update Password")))));
 }
 // Shown on the login page. Keep equal to CACHE in sw.js on every release.
-const APP_VERSION = "5.63.0";
+const APP_VERSION = "5.64.1";
 function LoginScreen({
   onLogin
 }) {
@@ -7380,19 +7437,19 @@ function DashboardView({
       gap: 10
     }
   }, /*#__PURE__*/React.createElement(StatCard, {
-    emoji: "🔴",
+    emoji: "🛏️",
     label: "Occupied",
     value: occ.length,
     color: "var(--red)",
     sub: `of ${rooms.length} rooms`
   }), /*#__PURE__*/React.createElement(StatCard, {
-    emoji: "🟢",
+    emoji: "🚪",
     label: "Available",
     value: avail.length,
     color: "var(--green)",
     sub: "Ready now"
   }), /*#__PURE__*/React.createElement(StatCard, {
-    emoji: "📋",
+    emoji: "👤",
     label: "Active Guests",
     value: active.length,
     color: "var(--navy)"
@@ -7494,7 +7551,7 @@ function DashboardView({
       fontWeight: 700,
       color: mapState(r).s === "occupied" ? "var(--red)" : mapState(r).s === "reserved" ? "#b45309" : mapState(r).s === "ooo" ? "#475569" : "var(--green)"
     }
-  }, mapState(r).s === "occupied" ? "🔴" : mapState(r).s === "reserved" ? "📅" : mapState(r).s === "ooo" ? "🚧" : "🟢", r.id))), /*#__PURE__*/React.createElement("div", {
+  }, mapState(r).s === "reserved" ? "📅" : mapState(r).s === "ooo" ? "🚧" : null, r.id))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: 16,
@@ -10631,6 +10688,7 @@ Return one box for EVERY place the 12-digit number appears (there may be more th
 
 /* ── PROFILE EDIT MODAL (Owner name + Hotel logo/banner) ──────── */
 function ProfileEditModal({
+  page, // true inside Settings: no dark window around it
   profile,
   user,
   onSave,
@@ -10704,7 +10762,7 @@ function ProfileEditModal({
     });
   };
   return /*#__PURE__*/React.createElement("div", {
-    style: {
+    style: page ? { background: "#fff", borderRadius: 16, border: "1px solid var(--border)", overflow: "hidden" } : {
       position: "fixed",
       inset: 0,
       background: "rgba(0,0,0,.5)",
@@ -10712,10 +10770,10 @@ function ProfileEditModal({
       display: "flex",
       alignItems: "flex-end"
     },
-    onClick: onClose
+    onClick: page ? undefined : onClose
   }, /*#__PURE__*/React.createElement("div", {
     onClick: e => e.stopPropagation(),
-    style: {
+    style: page ? {} : {
       width: "100%",
       maxHeight: "90vh",
       overflowY: "auto",
@@ -10730,7 +10788,7 @@ function ProfileEditModal({
       display: "flex",
       justifyContent: "space-between",
       alignItems: "center",
-      position: "sticky",
+      position: page ? "static" : "sticky",
       top: 0,
       background: "#fff",
       zIndex: 1
@@ -10740,7 +10798,7 @@ function ProfileEditModal({
       margin: 0,
       fontFamily: "'Josefin Sans',sans-serif"
     }
-  }, "🏨 Hotel & Profile Settings"), /*#__PURE__*/React.createElement("button", {
+  }, "Hotel & Profile Settings"), !page && /*#__PURE__*/React.createElement("button", {
     onClick: onClose,
     style: {
       background: "none",
@@ -11274,7 +11332,7 @@ function RoomEditModal({
     "data-t": "room-rate",
     value: catRate ? catRate.rate : rate, disabled: !!catRate,
     onChange: e => setRate(e.target.value)
-  }), catRate && React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 4 } }, "Rate of the " + type + " category. Change it in Settings → Room rates.")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
+  }), catRate && React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 4 } }, "Rate of the " + type + " category. Change it in Settings → Rooms & Rates.")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("label", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -11683,7 +11741,7 @@ function RestaurantView({ canNc, rooms, bookings, user, onAddCharge, openHtmlBil
   return _h("div", { className: "scrollable hs", style: { height: "100%", overflowY: "auto", paddingBottom: 24 } },
     _h("div", { style: { padding: "14px 14px 8px", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 } },
       _h("div", null,
-        _h("h2", { style: { fontSize: 20, fontFamily: "'Josefin Sans',sans-serif", color: "var(--navy)", margin: 0 } }, "🍽️ Restaurant"),
+        _h("h2", { style: { fontSize: 20, fontFamily: "'Josefin Sans',sans-serif", color: "var(--navy)", margin: 0 } }, "Tables & Billing"),
         _h("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 2 } }, "Today: rooms ", fmtMoney(roomSaleToday), " · restaurant bills ", fmtMoney(walkinToday), " (", bills.length, " bills)")),
       isBoss && _h("div", { style: { display: "flex", gap: 6 } },
         _h("button", { "data-t": "stock-btn", onClick: () => setShowStock(!showStock), className: "btn-o", style: { padding: "8px 12px", fontSize: 12.5, width: "auto" } }, "🚫 Out of stock"),
@@ -11699,7 +11757,7 @@ function RestaurantView({ canNc, rooms, bookings, user, onAddCharge, openHtmlBil
             key: b.id, "data-t": "rv-room", onClick: () => pickRoom(b.id), "aria-pressed": bookingId === b.id,
             style: { padding: "8px 10px", borderRadius: 10, border: "1.5px solid " + (bookingId === b.id ? "var(--gold)" : "var(--border)"), background: bookingId === b.id ? "#fff7e6" : "#fff", cursor: "pointer", textAlign: "left", minWidth: 96 }
           }, _h("div", { style: { fontWeight: 800, fontSize: 15, color: "var(--navy)" } }, "Room ", b.roomId), _h("div", { style: { fontSize: 11, color: "var(--muted)", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b.name)))),
-      sel && _h("div", { style: { display: "flex", gap: 8, marginTop: 10 } }, seg("restaurant", src, setSrc, "🍽️ Restaurant me khaya"), seg("room", src, setSrc, "🛎️ Room service"))),
+      sel && _h("div", { style: { display: "flex", gap: 8, marginTop: 10 } }, seg("restaurant", src, setSrc, "🍽️ Dine-in"), seg("room", src, setSrc, "🛎️ Room service"))),
     mode === "room" && sel && src === "restaurant" && (tables.length
       ? _h("div", { "data-t": "rv-tables", style: { padding: "10px 14px 0" } },
           _h("div", { style: { fontSize: 12.5, fontWeight: 700, color: "var(--navy)", marginBottom: 6 } }, "Table"),
@@ -11834,7 +11892,7 @@ function BookingModal({
   const advUI = !advOpen ? /*#__PURE__*/React.createElement("button", {
     className: "btn-o", "data-t": "bm-adv-open", onClick: () => setAdvOpen(true),
     style: { width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }
-  }, "💵 Advance Lo / Add Advance") : /*#__PURE__*/React.createElement("div", { style: { background: "#f0fdf4", borderRadius: 12, padding: 12 } }, /*#__PURE__*/React.createElement("input", {
+  }, "💵 Add Advance") : /*#__PURE__*/React.createElement("div", { style: { background: "#f0fdf4", borderRadius: 12, padding: 12 } }, /*#__PURE__*/React.createElement("input", {
     type: "number", inputMode: "numeric", "data-t": "bm-adv-amt", value: advAmt, onChange: e => setAdvAmt(e.target.value), placeholder: "Advance amount ₹"
   }), /*#__PURE__*/React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6, margin: "8px 0" } }, RES_PAY_MODES.map(m => /*#__PURE__*/React.createElement("button", {
     key: m, onClick: () => setAdvMode(m),
@@ -12131,7 +12189,7 @@ function BookingModal({
     discR && discR.err ? React.createElement("div", { role: "alert", "data-t": "disc-err", style: { fontSize: 12.5, color: "#b91c1c" } }, discR.err)
       : discOK ? React.createElement("div", { "data-t": "disc-sum", style: { fontSize: 13.5, fontWeight: 700, color: "#15803d" } }, "Bill " + fmtMoney(discR.from) + " → " + fmtMoney(discR.to) + " (" + fmtMoney(r2(discR.from - discR.to)) + " less" + gstWord(", GST worked out again") + ")") : null),
   payLeft > 0 && React.createElement("div", { "data-t": "due-box", style: { background: "#fff", border: "1.5px solid " + (dueF ? "#d97706" : "var(--border)"), borderRadius: 10, padding: 10, marginBottom: 10, display: "grid", gap: 8 } },
-    React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", "data-t": "due-on", checked: !!dueF, onChange: e => setDueF(e.target.checked ? { recv: "", mobile: String(b.mobile || ""), promise: "", note: "" } : null), style: { width: 18, height: 18, margin: 0 } }), "📒 Guest will pay later (due / udhar)"),
+    React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", "data-t": "due-on", checked: !!dueF, onChange: e => setDueF(e.target.checked ? { recv: "", mobile: String(b.mobile || ""), promise: "", note: "" } : null), style: { width: 18, height: 18, margin: 0 } }), "Guest will pay later (receivable)"),
     dueF && React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)" } }, "Paying now ₹ (leave blank if nothing)", React.createElement("input", { type: "number", inputMode: "decimal", min: 0, "data-t": "due-now", value: dueF.recv, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, recv: v })); }, placeholder: "0" })),
     dueF && React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)" } }, "Guest mobile *", React.createElement("input", { type: "tel", maxLength: 15, "data-t": "due-mob", value: dueF.mobile, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, mobile: v })); } })),
     dueF && React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } }, React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", minWidth: 0 } }, "Will pay by (optional)", React.createElement("input", { type: "date", min: localDateStr(), "data-t": "due-by", value: dueF.promise, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, promise: v })); } })), React.createElement("label", { style: { fontSize: 12, fontWeight: 600, color: "var(--muted)", minWidth: 0 } }, "Note (optional)", React.createElement("input", { "data-t": "due-why", maxLength: 100, value: dueF.note, onChange: e => { const v = e.target.value; setDueF(o => ({ ...o, note: v })); } }))),
@@ -12174,7 +12232,7 @@ function BookingModal({
       }
       if (splitF && !preOn) { alert("One of the 2 bills has nothing to pay now. Please choose the items again."); return; }
       const ref = REF_MODES.includes(pm) && payLeft > 0 ? cleanRef(payRef) : "", ex = { ref, disc: discOK ? Object.fromEntries(discR.list.map(m => [m.id, m.disc])) : null };
-      if (window.confirm(`Check out ${b.name}${all ? " — all " + grpActive.length + " rooms (" + grpActive.map(m => m.roomId).join(", ") + "), " + (preOn ? "2 bills" : "one combined bill") : ""}?\nTotal: ${fmtMoney(payGrand)}${gstWord(" (incl. GST)")}` + (discOK ? `\nDiscount: bill was ${fmtMoney(discR.from)}` : "") + (preOn ? `\nBill 1: ${fmtMoney(r2(payGrand - pre2))}, Bill 2: ${fmtMoney(pre2)}` : "") + (payAdv > 0 ? `\nAdvance: ${fmtMoney(payAdv)}\n${payAdv > payGrand ? "Refund due" : "Balance due"}: ${fmtMoney(Math.abs(payGrand - payAdv))}` : "") + `${nc ? "\nComplimentary: " + nc.reason : ""}\n${due ? (dueNow > 0 ? "Paying now: " + fmtMoney(dueNow) + " by " + pm + "\n" : "") + "DUE (udhar): " + fmtMoney(payLeft - dueNow) : "Payment: " + pm}${pm === "UPI" && payLeft > 0 ? (ref ? "\nUPI Ref No: " + ref : "\n\n⚠️ The UPI reference number is blank, so it will not print on the bill.") : ""}`)) { if (all) onGroupCheckOut(b.groupId, pm, coSig, nc, due, preOn ? splitF : null, ex); else onCheckOut(b.id, pm, coSig, nc, due, preOn ? splitF : null, ex); }
+      if (window.confirm(`Check out ${b.name}${all ? " — all " + grpActive.length + " rooms (" + grpActive.map(m => m.roomId).join(", ") + "), " + (preOn ? "2 bills" : "one combined bill") : ""}?\nTotal: ${fmtMoney(payGrand)}${gstWord(" (incl. GST)")}` + (discOK ? `\nDiscount: bill was ${fmtMoney(discR.from)}` : "") + (preOn ? `\nBill 1: ${fmtMoney(r2(payGrand - pre2))}, Bill 2: ${fmtMoney(pre2)}` : "") + (payAdv > 0 ? `\nAdvance: ${fmtMoney(payAdv)}\n${payAdv > payGrand ? "Refund due" : "Balance due"}: ${fmtMoney(Math.abs(payGrand - payAdv))}` : "") + `${nc ? "\nComplimentary: " + nc.reason : ""}\n${due ? (dueNow > 0 ? "Paying now: " + fmtMoney(dueNow) + " by " + pm + "\n" : "") + "Receivable: " + fmtMoney(payLeft - dueNow) : "Payment: " + pm}${pm === "UPI" && payLeft > 0 ? (ref ? "\nUPI Ref No: " + ref : "\n\n⚠️ The UPI reference number is blank, so it will not print on the bill.") : ""}`)) { if (all) onGroupCheckOut(b.groupId, pm, coSig, nc, due, preOn ? splitF : null, ex); else onCheckOut(b.id, pm, coSig, nc, due, preOn ? splitF : null, ex); }
     },
     style: { flex: 1.5, padding: "10px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }
   }, dueF && payLeft > 0 ? "✅ Confirm Check Out (due)" : "✅ Confirm Check Out"))))))))), showC && /*#__PURE__*/React.createElement(ChargesModal, {
@@ -12262,7 +12320,7 @@ function ExtraChargesCard({ profile, onSave }) {
     } finally { setBusy(false); }
   };
   return _h("div", { "data-t": "xc-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
-    _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "➕ Extra charges"),
+    _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "Extra charges"),
     _h("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 12, lineHeight: 1.5 } }, "Set your usual rate once and it fills in by itself on the bill. Staff can still change the amount. Leave it blank to type the amount each time. Untick a charge you don't use."),
     XC_GROUPS.map((g, i) => { const l = L.filter(x => x.g === i); return l.length ? _h("details", { key: g, "data-t": "xc-g" + i, open: i === 7 || undefined, style: { border: "1px solid var(--border)", borderRadius: 12, marginBottom: 8, padding: "0 12px" } },
       _h("summary", { style: { padding: "12px 0", fontWeight: 700, fontSize: 13.5, color: "var(--navy)", cursor: "pointer" } }, g + " (" + l.filter(x => !x.off).length + ")"),
@@ -12595,12 +12653,12 @@ function BillingView({
     style: {
       fontSize: 20
     }
-  }, "Billing & Charges"), /*#__PURE__*/React.createElement("p", {
+  }, "Guest Billing"), /*#__PURE__*/React.createElement("p", {
     style: {
       fontSize: 13,
       color: "var(--muted)"
     }
-  }, active.length, " active booking", active.length !== 1 ? "s" : "")), React.createElement("div", { style: { padding: "0 14px" } }, boTabs([["active", "🏨 Running bills"], ["due", "📒 Due / Udhar" + (dues > 0 ? " · " + fmtMoney(r2(dues)) : "")]], bt, setBt)), bt === "due" ? React.createElement(DuesView, { user, bookings }) : React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, active.length, " active booking", active.length !== 1 ? "s" : "")), React.createElement("div", { style: { padding: "0 14px" } }, boTabs([["active", "🏨 Running bills"], ["due", "Receivables" + (dues > 0 ? " · " + fmtMoney(r2(dues)) : "")]], bt, setBt)), bt === "due" ? React.createElement(DuesView, { user, bookings }) : React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       padding: "0 14px 12px"
     }
@@ -13838,6 +13896,96 @@ function StorageSettingsView({
     const r = await LocalFS.saveTest();
     setStatus(r ? "✅ Test saved to: " + r : "❌ Save failed — click 'Re-enable Access' below, or re-select folder");
   };
+  if (part === "gst") return user?.role !== "Owner" ? null : /*#__PURE__*/React.createElement("div", {
+    "data-t": "gst-rates", style: {
+      background: "#fff", border: "1px solid var(--border)", borderRadius: 12,
+      padding: 14, marginTop: 14
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { fontWeight: 700, fontSize: 13, color: "var(--navy)", marginBottom: 4 }
+  }, "⚖️ GST Rates"), /*#__PURE__*/React.createElement("div", {
+    style: { color: "var(--muted)", fontSize: 12, marginBottom: 10 }
+  }, "Every booking uses these rates automatically. Change them only on your CA's advice."),
+  /*#__PURE__*/React.createElement("div", null,
+    GST_RULE_MASTER
+      .filter(r => r.effectiveFrom <= todayStr() && (!r.effectiveTo || todayStr() <= r.effectiveTo) && !r.followsAccommodation)
+      .map(rule => {
+        const ov = (profile.gstOverrides || {})[rule.id];
+        const editing = gstOverrideEdit && gstOverrideEdit.ruleId === rule.id;
+        return /*#__PURE__*/React.createElement("div", {
+          key: rule.id,
+          style: { padding: "10px 0", borderBottom: "1px solid var(--border)" }
+        }, /*#__PURE__*/React.createElement("div", {
+          style: { display: "flex", justifyContent: "space-between", alignItems: "center" }
+        }, /*#__PURE__*/React.createElement("div", null,
+          /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 700 } },
+            rule.category.replace("_", " "), " — SAC ", rule.sac),
+          /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, color: "var(--muted)" } }, rule.reference)
+        ), /*#__PURE__*/React.createElement("div", {
+          style: { textAlign: "right" }
+        }, ov ? /*#__PURE__*/React.createElement("div", null,
+            /*#__PURE__*/React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: "#d97706" } },
+              (ov.rate * 100).toFixed(0) + "% (override)"),
+            /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: "var(--muted)", textDecoration: "line-through" } },
+              (rule.rate * 100).toFixed(0) + "% default")
+          ) : /*#__PURE__*/React.createElement("div", { style: { fontSize: 13, fontWeight: 700 } },
+            (rule.rate * 100).toFixed(0) + "%"))),
+          !editing ? /*#__PURE__*/React.createElement("button", {
+            onClick: () => setGstOverrideEdit({ ruleId: rule.id, rate: String(((ov ? ov.rate : rule.rate) * 100)), reason: "" }),
+            style: { marginTop: 6, fontSize: 11, color: "#7c3aed", background: "none", border: "none", cursor: "pointer", padding: 0, fontWeight: 700 }
+          }, ov ? "✏️ Edit override" : "✏️ Override") : /*#__PURE__*/React.createElement("div", {
+            style: { marginTop: 8, background: "#fffbeb", borderRadius: 8, padding: 10 }
+          },
+            /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 6 } },
+              /*#__PURE__*/React.createElement("input", {
+                type: "number", step: "0.01", value: gstOverrideEdit.rate,
+                onChange: e => setGstOverrideEdit(v => ({ ...v, rate: e.target.value })),
+                style: { width: 70, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border)" }
+              }),
+              /*#__PURE__*/React.createElement("span", { style: { fontSize: 12 } }, "% rate")
+            ),
+            /*#__PURE__*/React.createElement("input", {
+              value: gstOverrideEdit.reason,
+              onChange: e => setGstOverrideEdit(v => ({ ...v, reason: e.target.value })),
+              placeholder: "Reason (required — CA reference, justification)",
+              style: { width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border)", marginBottom: 8, fontSize: 12 }
+            }),
+            /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8 } },
+              /*#__PURE__*/React.createElement("button", {
+                onClick: () => setGstOverrideEdit(null),
+                style: { flex: 1, padding: "7px", borderRadius: 6, border: "1px solid var(--border)", background: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }
+              }, "Cancel"),
+              ov && /*#__PURE__*/React.createElement("button", {
+                onClick: async () => {
+                  const next = { ...(profile.gstOverrides || {}) };
+                  next[rule.id] = null; // cloud saves merge: a left-out rate would come back
+                  await saveProfile({ ...profile, gstOverrides: next });
+                  AuditLog.add("GST_OVERRIDE_REMOVED", rule.id + " reverted to default " + (rule.rate * 100) + "%");
+                  setGstOverrideEdit(null);
+                },
+                style: { flex: 1, padding: "7px", borderRadius: 6, border: "1px solid #dc2626", background: "#fff", color: "#dc2626", fontSize: 11, fontWeight: 700, cursor: "pointer" }
+              }, "Revert to default"),
+              /*#__PURE__*/React.createElement("button", {
+                onClick: async () => {
+                  const pct = parseFloat(gstOverrideEdit.rate);
+                  if (!Number.isFinite(pct) || pct < 0 || pct > 100) { alert("Please enter a valid rate (0–100)."); return; }
+                  if (!gstOverrideEdit.reason.trim()) { alert("A reason is required for the audit."); return; }
+                  const newRate = pct / 100;
+                  const next = { ...(profile.gstOverrides || {}), [rule.id]: { rate: newRate, reason: gstOverrideEdit.reason.trim(), by: user?.name || "Owner", at: new Date().toISOString() } };
+                  await saveProfile({ ...profile, gstOverrides: next });
+                  AuditLog.add("GST_OVERRIDE_SET", rule.id + " " + (rule.rate * 100) + "%->" + (newRate * 100) + "% (" + gstOverrideEdit.reason.trim().slice(0, 60) + ")");
+                  setGstOverrideEdit(null);
+                },
+                style: { flex: 1.3, padding: "7px", borderRadius: 6, border: "none", background: "var(--gold)", color: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }
+              }, "Save")
+            )
+          )
+        );
+      })
+  ), /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 10, color: "var(--muted)", marginTop: 8, lineHeight: 1.5 }
+  }, "⚠️ Change a rate from the default only when your CA has specifically advised it (for example a specified-premises declaration, or a notification not yet updated in this app). Every change is recorded in the GST audit log.")
+  );
   if (part === "registers") return React.createElement("div", { "data-t": "registers" }, /*#__PURE__*/React.createElement("div", {
     style: { fontWeight: 700, fontSize: 13, color: "var(--navy)", marginBottom: 4 }
   }, "📋 Compliance Registers (Excel)"), /*#__PURE__*/React.createElement("div", {
@@ -13850,7 +13998,7 @@ function StorageSettingsView({
       fontFamily: "'Josefin Sans',sans-serif", fontWeight: 700, fontSize: 13,
       cursor: "pointer", marginBottom: 8
     }
-  }, "📗 Guest Register (Form B) — sab guests"), /*#__PURE__*/React.createElement("button", {
+  }, "📗 Guest Register (Form B) — all guests"), /*#__PURE__*/React.createElement("button", {
     onClick: exportFormIIICSV,
     style: {
       width: "100%", padding: "12px", border: "1.5px solid #7c3aed",
@@ -14192,96 +14340,7 @@ function StorageSettingsView({
     profile: profile,
     rooms: rooms,
     onSaveToken: (t) => saveProfile({ ...profile, publicBookingToken: t })
-  }), user?.role === "Owner" && /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: "#fff", border: "1px solid var(--border)", borderRadius: 12,
-      padding: 14, marginTop: 14
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { fontWeight: 700, fontSize: 13, color: "var(--navy)", marginBottom: 4 }
-  }, "⚖️ GST Rates"), /*#__PURE__*/React.createElement("div", {
-    style: { color: "var(--muted)", fontSize: 12, marginBottom: 10 }
-  }, "Every booking uses these rates automatically. Change them only on your CA's advice."),
-  /*#__PURE__*/React.createElement("div", null,
-    GST_RULE_MASTER
-      .filter(r => r.effectiveFrom <= todayStr() && (!r.effectiveTo || todayStr() <= r.effectiveTo) && !r.followsAccommodation)
-      .map(rule => {
-        const ov = (profile.gstOverrides || {})[rule.id];
-        const editing = gstOverrideEdit && gstOverrideEdit.ruleId === rule.id;
-        return /*#__PURE__*/React.createElement("div", {
-          key: rule.id,
-          style: { padding: "10px 0", borderBottom: "1px solid var(--border)" }
-        }, /*#__PURE__*/React.createElement("div", {
-          style: { display: "flex", justifyContent: "space-between", alignItems: "center" }
-        }, /*#__PURE__*/React.createElement("div", null,
-          /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 700 } },
-            rule.category.replace("_", " "), " — SAC ", rule.sac),
-          /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, color: "var(--muted)" } }, rule.reference)
-        ), /*#__PURE__*/React.createElement("div", {
-          style: { textAlign: "right" }
-        }, ov ? /*#__PURE__*/React.createElement("div", null,
-            /*#__PURE__*/React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: "#d97706" } },
-              (ov.rate * 100).toFixed(0) + "% (override)"),
-            /*#__PURE__*/React.createElement("div", { style: { fontSize: 9, color: "var(--muted)", textDecoration: "line-through" } },
-              (rule.rate * 100).toFixed(0) + "% default")
-          ) : /*#__PURE__*/React.createElement("div", { style: { fontSize: 13, fontWeight: 700 } },
-            (rule.rate * 100).toFixed(0) + "%"))),
-          !editing ? /*#__PURE__*/React.createElement("button", {
-            onClick: () => setGstOverrideEdit({ ruleId: rule.id, rate: String(((ov ? ov.rate : rule.rate) * 100)), reason: "" }),
-            style: { marginTop: 6, fontSize: 11, color: "#7c3aed", background: "none", border: "none", cursor: "pointer", padding: 0, fontWeight: 700 }
-          }, ov ? "✏️ Edit override" : "✏️ Override") : /*#__PURE__*/React.createElement("div", {
-            style: { marginTop: 8, background: "#fffbeb", borderRadius: 8, padding: 10 }
-          },
-            /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 6 } },
-              /*#__PURE__*/React.createElement("input", {
-                type: "number", step: "0.01", value: gstOverrideEdit.rate,
-                onChange: e => setGstOverrideEdit(v => ({ ...v, rate: e.target.value })),
-                style: { width: 70, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border)" }
-              }),
-              /*#__PURE__*/React.createElement("span", { style: { fontSize: 12 } }, "% rate")
-            ),
-            /*#__PURE__*/React.createElement("input", {
-              value: gstOverrideEdit.reason,
-              onChange: e => setGstOverrideEdit(v => ({ ...v, reason: e.target.value })),
-              placeholder: "Reason (required — CA reference, justification)",
-              style: { width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border)", marginBottom: 8, fontSize: 12 }
-            }),
-            /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8 } },
-              /*#__PURE__*/React.createElement("button", {
-                onClick: () => setGstOverrideEdit(null),
-                style: { flex: 1, padding: "7px", borderRadius: 6, border: "1px solid var(--border)", background: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }
-              }, "Cancel"),
-              ov && /*#__PURE__*/React.createElement("button", {
-                onClick: async () => {
-                  const next = { ...(profile.gstOverrides || {}) };
-                  delete next[rule.id];
-                  await saveProfile({ ...profile, gstOverrides: next });
-                  AuditLog.add("GST_OVERRIDE_REMOVED", rule.id + " reverted to default " + (rule.rate * 100) + "%");
-                  setGstOverrideEdit(null);
-                },
-                style: { flex: 1, padding: "7px", borderRadius: 6, border: "1px solid #dc2626", background: "#fff", color: "#dc2626", fontSize: 11, fontWeight: 700, cursor: "pointer" }
-              }, "Revert to default"),
-              /*#__PURE__*/React.createElement("button", {
-                onClick: async () => {
-                  const pct = parseFloat(gstOverrideEdit.rate);
-                  if (!Number.isFinite(pct) || pct < 0 || pct > 100) { alert("Please enter a valid rate (0–100)."); return; }
-                  if (!gstOverrideEdit.reason.trim()) { alert("A reason is required for the audit."); return; }
-                  const newRate = pct / 100;
-                  const next = { ...(profile.gstOverrides || {}), [rule.id]: { rate: newRate, reason: gstOverrideEdit.reason.trim(), by: user?.name || "Owner", at: new Date().toISOString() } };
-                  await saveProfile({ ...profile, gstOverrides: next });
-                  AuditLog.add("GST_OVERRIDE_SET", rule.id + " " + (rule.rate * 100) + "%->" + (newRate * 100) + "% (" + gstOverrideEdit.reason.trim().slice(0, 60) + ")");
-                  setGstOverrideEdit(null);
-                },
-                style: { flex: 1.3, padding: "7px", borderRadius: 6, border: "none", background: "var(--gold)", color: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }
-              }, "Save")
-            )
-          )
-        );
-      })
-  ), /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 10, color: "var(--muted)", marginTop: 8, lineHeight: 1.5 }
-  }, "⚠️ Change a rate from the default only when your CA has specifically advised it (for example a specified-premises declaration, or a notification not yet updated in this app). Every change is recorded in the GST audit log.")
-  ));
+  }));
 }
 // Records → Guest Record: compliance registers + search in the local folder
 // (both were in the old Storage tab). Closed until tapped, so the guest list
@@ -14794,7 +14853,7 @@ function DriversView({ user }) {
         _h("div", null, _h("label", { htmlFor: "ab-dc-from", style: lab }, "FROM"), _h("input", { id: "ab-dc-from", type: "date", value: from, onChange: e => setFrom(e.target.value) })),
         _h("div", null, _h("label", { htmlFor: "ab-dc-to", style: lab }, "TO"), _h("input", { id: "ab-dc-to", type: "date", value: to, onChange: e => setTo(e.target.value) })),
         _h("div", null, _h("label", { htmlFor: "ab-dc-drv", style: lab }, "DRIVER"), _h("select", { id: "ab-dc-drv", value: fDrv, onChange: e => setFDrv(e.target.value) }, _h("option", { value: "" }, "All drivers"), drivers.map(d => _h("option", { key: d.id, value: d.id }, d.name)))),
-        _h("div", null, _h("label", { htmlFor: "ab-dc-st", style: lab }, "STATUS"), _h("select", { id: "ab-dc-st", value: fSt, onChange: e => setFSt(e.target.value) }, _h("option", { value: "" }, "Sab"), _h("option", { value: "due" }, "Due"), _h("option", { value: "paid" }, "Paid")))),
+        _h("div", null, _h("label", { htmlFor: "ab-dc-st", style: lab }, "STATUS"), _h("select", { id: "ab-dc-st", value: fSt, onChange: e => setFSt(e.target.value) }, _h("option", { value: "" }, "All"), _h("option", { value: "due" }, "Due"), _h("option", { value: "paid" }, "Paid")))),
       _h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 10, marginBottom: 12 } },
         stat("DUE (to pay)", fmtMoney(due), "#b45309"),
         stat("PAID", fmtMoney(paid), "#16a34a"),
@@ -15182,7 +15241,7 @@ function AccessControlView({
       fontFamily: "'Josefin Sans',sans-serif",
       color: "var(--navy)"
     }
-  }, "🔐 Access Control"), /*#__PURE__*/React.createElement("p", {
+  }, "Role rights"), /*#__PURE__*/React.createElement("p", {
     style: {
       fontSize: 13,
       color: "var(--muted)"
@@ -15277,11 +15336,14 @@ function AccessControlView({
 }
 // v5.41: top sections — Hotel | Restaurant | Banquet. The bottom bar shows only the
 // current section's tabs. Every view not listed here belongs to Hotel.
-const NAV_SECTIONS = [{ id: "hotel", icon: "🏨", label: "Hotel" }, { id: "rest", icon: "🍽️", label: "Restaurant" }, { id: "bq", icon: "🎉", label: "Banquet" }, { id: "office", icon: "📒", label: "Office" }];
+const NAV_SECTIONS = [{ id: "hotel", icon: "building-skyscraper", label: "Hotel" }, { id: "rest", icon: "tools-kitchen-2", label: "Restaurant" }, { id: "bq", icon: "confetti", label: "Banquet" }, { id: "office", icon: "briefcase", label: "Back Office", short: "Office" }];
 const NAV_SECTION_OF = { restaurant: "rest", orders: "rest", kitchen: "rest", banquet: "bq", staff: "office", stock: "office", expenses: "office", cash: "office", nightaudit: "office", reports: "office" };
 // Reports sits in the Hotel section until one of the Office add-ons is on
 // (so a hotel without them doesn't get an extra section just for Reports)
-const navSectionOf = v => v === "reports" && !(hasFeature("staff_attendance") || hasFeature("stock") || hasFeature("expenses") || hasFeature("cash_book") || hasFeature("night_audit")) ? "hotel" : (NAV_SECTION_OF[v] || "hotel");
+// the section that was open stays open behind Settings
+let NAV_SEC = "hotel";
+const navLabel = i => i.short ? React.createElement(React.Fragment, null, React.createElement("span", { className: "only-lg" }, i.label), React.createElement("span", { className: "only-sm" }, i.short)) : i.label;
+const navSectionOf = v => v === "settings" ? NAV_SEC : v === "reports" && !(hasFeature("staff_attendance") || hasFeature("stock") || hasFeature("expenses") || hasFeature("cash_book") || hasFeature("night_audit")) ? "hotel" : (NAV_SECTION_OF[v] || "hotel");
 const NAV_LAST = {};
 const DASH_VIEWS = ["rooms", "checkin", "reserve"];
 const RECORD_VIEWS = ["history", "docs", "kyc", "storage"];
@@ -15315,67 +15377,14 @@ function RecordTabs({ view, setView, role, permissions }) {
       style: { padding: "9px 11px", borderRadius: 20, border: "1.5px solid " + (view === t.id ? "var(--navy)" : "var(--border)"), background: view === t.id ? "var(--navy)" : "#fff", color: view === t.id ? "#fff" : "var(--navy)", fontWeight: 700, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "'Josefin Sans',sans-serif" } }, t.icon + " " + t.label)));
 }
 function navItemsFor(role, permissions) {
-  const baseItems = [{
-    id: "dash",
-    icon: "📊",
-    label: "Dashboard"
-  }, {
-    id: "rooms",
-    icon: "🏨",
-    label: "Rooms"
-  }, {
-    id: "checkin",
-    icon: "✅",
-    label: "Check-In"
-  }, {
-    id: "reserve",
-    icon: "📅",
-    label: "Bookings"
-  }, {
-    id: "billing",
-    icon: "💰",
-    label: "Billing"
-  }, {
-    id: "history",
-    icon: "🗒️",
-    label: "History"
-  }, {
-    id: "docs",
-    icon: "🗂️",
-    label: "Vault"
-  }, {
-    id: "kyc",
-    icon: "🪪",
-    label: "KYC Copies"
-  }, {
-    id: "storage",
-    icon: "💾",
-    label: "Storage"
-  }, {
-    id: "restaurant",
-    icon: "🍽️",
-    label: "Restaurant"
-  }, {
-    id: "drivers",
-    icon: "🛺",
-    label: "Drivers"
-  }, {
-    id: "banquet",
-    icon: "🎉",
-    label: "Banquet"
-  }, {
-    id: "kiosk",
-    icon: "📲",
-    label: "Check-in Desk"
-  }, {
-    id: "orders",
-    icon: "🛎️",
-    label: "Room Orders"
-  }, {
-    id: "kitchen",
-    icon: "👨‍🍳",
-    label: "Kitchen"
-  }, { id: "staff", icon: "👥", label: "Staff" }, { id: "stock", icon: "📦", label: "Stock" }, { id: "expenses", icon: "💸", label: "Expenses" }, { id: "cash", icon: "💵", label: "Cash Book" }, { id: "nightaudit", icon: "🌙", label: "Night Audit" }, { id: "reports", icon: "📈", label: "Reports" }];
+  const baseItems = [
+    { id: "dash", icon: "layout-dashboard", label: "Dashboard" }, { id: "rooms", icon: "bed", label: "Rooms" }, { id: "checkin", icon: "user-check", label: "Check-In" }, { id: "reserve", icon: "calendar", label: "Future Bookings", short: "Bookings" },
+    { id: "billing", icon: "receipt", label: "Guest Billing", short: "Billing" }, { id: "history", icon: "address-book", label: "History" }, { id: "docs", icon: "address-book", label: "Vault" }, { id: "kyc", icon: "address-book", label: "KYC Copies" }, { id: "storage", icon: "database", label: "Storage" },
+    { id: "drivers", icon: "car", label: "Driver Commission", short: "Drivers" },
+    { id: "restaurant", icon: "armchair", label: "Tables & Billing", short: "Tables" }, { id: "orders", icon: "qrcode", label: "QR Orders" }, { id: "kitchen", icon: "chef-hat", label: "Kitchen Display", short: "Kitchen" },
+    { id: "banquet", icon: "confetti", label: "Banquet" }, { id: "kiosk", icon: "device-tablet", label: "Check-in Desk" },
+    { id: "cash", icon: "cash", label: "Cash Book", g: "Accounts" }, { id: "expenses", icon: "wallet", label: "Expenses", g: "Accounts" }, { id: "nightaudit", icon: "moon", label: "Night Audit", g: "Accounts" }, { id: "reports", icon: "chart-bar", label: "Reports", g: "Accounts" },
+    { id: "staff", icon: "users", label: "Staff & Payroll", short: "Staff", g: "Staff and stock" }, { id: "stock", icon: "package", label: "Inventory", g: "Staff and stock" }];
   // Owner sees everything + Access Control. Manager/Receptionist see only
   // what Owner has allowed them via the permissions settings. Plan features
   // apply on top — a hotel without "history" or "storage" enabled on their
@@ -15393,11 +15402,8 @@ function navItemsFor(role, permissions) {
   const rec = recordTabsFor(role, permissions);
   const at = items.findIndex(i => RECORD_VIEWS.includes(i.id));
   items = items.filter(i => !RECORD_VIEWS.includes(i.id));
-  if (rec.length && at >= 0) items.splice(at, 0, { id: "records", icon: "🗂️", label: "Records", to: rec[0].id });
-  if (isOwner && hasFeature("roles")) {
-    items = [...items, { id: "access", icon: "🔐", label: "Access" }];
-  }
-  if (isOwner) items = [...items, { id: "users", icon: "👤", label: "Users" }];
+  if (rec.length && at >= 0) items.splice(at, 0, { id: "records", icon: "address-book", label: "Guest Records", short: "Records", to: rec[0].id });
+  // v5.64.0: Access and Users are in Settings → Users & Access
   return items;
 }
 function navSectionsFor(items) { return NAV_SECTIONS.filter(sec => items.some(i => navSectionOf(i.id) === sec.id)); }
@@ -15405,10 +15411,10 @@ function SectionSwitch({ view, setView, role, permissions, badges }) {
   const items = navItemsFor(role, permissions);
   const secs = navSectionsFor(items);
   const cur = navSectionOf(view);
-  useEffect(() => { NAV_LAST[navSectionOf(view)] = view; }, [view]);
+  useEffect(() => { if (view === "settings") return; NAV_SEC = navSectionOf(view); NAV_LAST[NAV_SEC] = view; }, [view]);
   if (secs.length < 2) return null;
   const go = id => {
-    if (id === cur) return;
+    if (id === cur && view !== "settings") return;
     const inSec = items.filter(i => navSectionOf(i.id) === id);
     const last = NAV_LAST[id];
     setView(inSec.some(i => i.id === navTabOf(last, items)) && !DASH_VIEWS.includes(last) ? last : inSec[0].to || inSec[0].id);
@@ -15418,7 +15424,7 @@ function SectionSwitch({ view, setView, role, permissions, badges }) {
       const on = sec.id === cur;
       const n = on || !badges ? 0 : items.filter(i => navSectionOf(i.id) === sec.id).reduce((t, i) => t + (badges[i.id] || 0), 0);
       return React.createElement("button", { key: sec.id, role: "tab", "aria-selected": on, "data-t": "nav-sec-" + sec.id, className: "ab-sec" + (on ? " on" : ""), onClick: () => go(sec.id) },
-        React.createElement("span", { className: "ab-sec-ic" }, sec.icon), React.createElement("span", { className: "ab-sec-lb" }, sec.label),
+        React.createElement("span", { className: "ab-sec-ic" }, React.createElement(Ic, { n: sec.icon })), React.createElement("span", { className: "ab-sec-lb" }, navLabel(sec)),
         n > 0 && React.createElement("span", { className: "ab-sec-badge", "data-t": "nav-sec-badge-" + sec.id }, n));
     })));
 }
@@ -15451,8 +15457,7 @@ function BottomNav({
       boxShadow: "0 -2px 12px rgba(0,0,0,.06)",
       overflowX: "auto"
     }
-  }, items.map(i => /*#__PURE__*/React.createElement("button", {
-    key: i.id,
+  }, items.map((i, ix) => React.createElement(React.Fragment, { key: i.id }, i.g && cur === "office" && (!ix || items[ix - 1].g !== i.g) && React.createElement("div", { className: "ab-nav-gh" }, i.g), /*#__PURE__*/React.createElement("button", {
     className: "ab-nav-btn" + (onTab === i.id ? " on" : ""),
     onClick: () => setView(i.to || i.id),
     style: {
@@ -15484,10 +15489,9 @@ function BottomNav({
     className: "ab-nav-ic",
     style: {
       fontSize: 20,
-      filter: onTab === i.id ? "saturate(1)" : "saturate(.3)",
-      transition: "filter .2s"
+      color: onTab === i.id ? "var(--gold)" : "#64748b"
     }
-  }, i.icon), badges && badges[i.id] > 0 && /*#__PURE__*/React.createElement("span", {
+  }, React.createElement(Ic, { n: i.icon })), badges && badges[i.id] > 0 && /*#__PURE__*/React.createElement("span", {
     "data-t": "nav-badge-" + i.id, "aria-label": badges[i.id] + " new",
     style: { position: "absolute", top: 4, right: "calc(50% - 22px)", minWidth: 17, height: 17, borderRadius: 9, background: "#dc2626", color: "#fff", fontSize: 10.5, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }
   }, badges[i.id]), /*#__PURE__*/React.createElement("span", {
@@ -15499,7 +15503,7 @@ function BottomNav({
       letterSpacing: .5,
       color: onTab === i.id ? "var(--navy)" : "var(--muted)"
     }
-  }, i.label))), moreRight && /*#__PURE__*/React.createElement("button", {
+  }, navLabel(i))))), moreRight && /*#__PURE__*/React.createElement("button", {
     className: "ab-nav-more",
     "data-t": "nav-more",
     "aria-label": "More tabs",
@@ -15553,19 +15557,19 @@ function permsFor(permissions, role) {
 const FEATURE_GATED_VIEWS = { access: "roles", history: "history", storage: "storage", restaurant: "restaurant", drivers: "driver_commission", orders: "qr_any", kitchen: "qr_any", staff: "staff_attendance", stock: "stock", expenses: "expenses", cash: "cash_book", nightaudit: "night_audit", banquet: "banquet", kiosk: "kiosk", ncbill: "nc_bill" };
 const ALL_FEATURES = [
   { id: "dash", label: "Dashboard", icon: "📊" },
-  { id: "rooms", label: "Room list (from the Dashboard)", icon: "🏨" },
+  { id: "rooms", label: "Room list (from the Dashboard)", icon: "🛏️" },
   { id: "checkin", label: "Check-In & bookings (from the Dashboard)", icon: "✅" },
-  { id: "billing", label: "Billing", icon: "💰" },
+  { id: "billing", label: "Guest Billing", icon: "💰" },
   { id: "history", label: "Records: Guest Record", icon: "🗒️" },
   { id: "docs", label: "Records: Vault", icon: "🗂️" },
   { id: "storage", label: "Storage settings, compliance registers & local search", icon: "💾" },
-  { id: "restaurant", label: "Restaurant", icon: "🍽️" },
-  { id: "drivers", label: "Drivers", icon: "🛺" },
+  { id: "restaurant", label: "Restaurant: Tables & Billing", icon: "🍽️" },
+  { id: "drivers", label: "Driver Commission", icon: "🛺" },
   { id: "banquet", label: "Banquet", icon: "🎉" },
-  { id: "orders", label: "Room Orders", icon: "🛎️" },
-  { id: "kitchen", label: "Kitchen", icon: "👨‍🍳" },
-  { id: "staff", label: "Staff & attendance (Receptionist: marking only)", icon: "👥" },
-  { id: "stock", label: "Stock", icon: "📦" },
+  { id: "orders", label: "QR Orders", icon: "🛎️" },
+  { id: "kitchen", label: "Kitchen Display", icon: "👨‍🍳" },
+  { id: "staff", label: "Staff & Payroll (Receptionist: marking only)", icon: "👥" },
+  { id: "stock", label: "Inventory", icon: "📦" },
   { id: "expenses", label: "Expenses", icon: "💸" },
   { id: "cash", label: "Cash Book (cash in/out, handover, day closing)", icon: "💵" },
   { id: "nightaudit", label: "Night Audit (check the day, close it, Owner report)", icon: "🌙" },
@@ -18046,7 +18050,7 @@ function RoomOrdersView({ user, orders, asks, token, profile, rooms, bookings, o
   const open = group(["pending", "approved", "kot", "preparing", "ready"]);
   const done = group(["served", "cancelled", "rejected"]).filter(o => !roForcedCx(o)).slice().reverse();
   return _h("div", { className: "scrollable hs", "data-t": "room-orders-view", style: { height: "100%", padding: "14px 14px 30px", boxSizing: "border-box", overflowY: "auto" } },
-    _h("h2", { style: { fontSize: 20, marginBottom: 2 } }, hasFeature("table_qr") ? "🛎️ QR Orders" : "🛎️ Room Orders"),
+    _h("h2", { style: { fontSize: 20, marginBottom: 2 } }, "QR Orders"),
     _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 10 } }, boss ? (hasFeature("table_qr") ? "Orders guests place from the room / table QR codes. Approve to add them to the room bill or the table's running bill." : "Orders guests place from the room QR code. Approve to add them to the room bill.") : "Approved orders: print the KOT and serve when the kitchen marks them ready."),
     !token && boss ? null : !token && _h("div", { className: "card", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, "QR ordering is not set up yet — ask the Owner or Manager."),
     token && open.length === 0 && !askIds.length && _h("div", { className: "card", "data-t": "ro-empty", style: { padding: 14, fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, "No open orders right now."),
@@ -18622,7 +18626,7 @@ function StockView({ user }) {
   if (tab === "purchase") body = _h(StockPurchase, { user, items: active, onDone: () => { load(); } });
   if (tab === "recipes") body = _h(StockRecipes, { user, items: active });
   if (tab === "history") body = _h(StockHistory, { items });
-  return boPage("📦 Stock", "What you have, what came in, what got used — sales and room service take it out automatically.", _h(React.Fragment, null,
+  return boPage("Inventory", "What you have, what came in, what got used — sales and room service take it out automatically.", _h(React.Fragment, null,
     boTabs([["items", "Items"], ["purchase", "Purchase"], ["recipes", "Usage links"], ["history", "History"]], tab, setTab), body));
 }
 function StockPurchase({ user, items, onDone }) {
@@ -18897,7 +18901,7 @@ function StaffView({ user }) {
   if (tab === "month" && boss) body = _h(AttMonthView, { user, staff });
   if (tab === "pay" && boss) body = _h(StaffPay, { user, staff: active });
   if (tab === "staff" && boss) body = _h(StaffList, { user, staff, onSaved: load });
-  return boPage("👥 Staff", (hasFeature("att_photo") ? "Selfie attendance" : "Attendance") + ", monthly salary, advances.", _h(React.Fragment, null, boTabs(tabs, tab, setTab), body));
+  return boPage("Staff & Payroll", (hasFeature("att_photo") ? "Selfie attendance" : "Attendance") + ", monthly salary, advances.", _h(React.Fragment, null, boTabs(tabs, tab, setTab), body));
 }
 function AttPunch({ user, staff }) {
   const _h = React.createElement;
@@ -19384,6 +19388,63 @@ function NightAuditView({ user, bookings, reservations, rooms, canOpen, go }) {
     card("", "na-past", repTable([["Date"], ["Occupancy", 1], ["ADR", 1], ["RevPAR", 1], ["Sale", 1], ["Received", 1], ["Closed by"], [""]], hist.map(c => [_h("button", { type: "button", "data-t": "na-open-" + c.date, onClick: () => { setD(c.date); setTab("day"); }, style: { background: "none", border: "none", padding: 0, color: "var(--navy)", fontWeight: 700, textDecoration: "underline", cursor: "pointer", whiteSpace: "nowrap", fontSize: 12.5 } }, fmtDate(c.date)), naPct(c.f.occP), fmtMoney(c.f.adr), fmtMoney(c.f.rev), fmtMoney(c.f.sale), fmtMoney(c.f.inT), c.by + (c.red ? " (" + c.red + " red)" : ""), _h("button", { type: "button", className: "btn-s", "data-t": "na-dl-" + c.date, disabled: busy, onClick: () => pdf(c.date, null, c), style: { width: "auto", padding: "5px 12px" } }, "PDF")]), "na-past-tab")));
   return boPage("Night Audit", "Check the day, close it, and send the report to the Owner", _h("div", { "data-t": "na" }, boTabs([["day", "Audit"], ["past", "Closed days"]], tab, setTab), msg && _h("div", { role: "status", "data-t": "na-msg", style: { fontSize: 13, fontWeight: 700, margin: "0 0 10px", color: msg[0] === "✅" ? "#166534" : "#b91c1c" } }, msg), tab === "day" ? day() : past()));
 }
+// ── SETTINGS (v5.64.0): seven groups instead of one long page ──────────
+function settingsGroups(user, permissions) {
+  const owner = user.role === "Owner", boss = owner || user.role === "Manager", sto = mayUseView(user.role, permissions, "storage");
+  return [
+    mayUseView(user.role, permissions, "dash") && ["profile", "building", "Hotel Profile", owner ? "Name, address, logo, GSTIN, UPI" : "Your name and hotel details"],
+    boss && ["rooms", "bed", "Rooms & Rates", "Room list, category rates, meal plan"],
+    boss && ["billing", "file-invoice", "Billing", owner && sto ? "Extra charges, GST rates" : "Extra charges"],
+    ["print", "printer", "Printers", "A4 or thermal, KOT printer"],
+    owner && ["users", "lock", "Users & Access", "Logins, role rights, activity log"],
+    sto && ["backup", "database", "Backup & Storage", "Save folder, data export"],
+    ["pw", "key", "My Password", "Change your own password"]
+  ].filter(Boolean);
+}
+function SettingsView({ user, profile, rooms, permissions, setModal, saveProfile, saveProfileForm, savePermissions, pane, setPane, go }) {
+  const _h = React.createElement, G = settingsGroups(user, permissions), owner = user.role === "Owner";
+  const cur = G.find(g => g[0] === pane) || G[0], picked = G.some(g => g[0] === pane), id = cur[0];
+  const [ut, setUt] = useState("logins"), [n, setN] = useState(0), [msg, setMsg] = useState("");
+  const box = useRef(null);
+  useEffect(() => { setMsg(""); if (box.current) box.current.scrollTop = 0; }, [pane]);
+  const sto = part => mayUseView(user.role, permissions, "storage") ? _h(StorageSettingsView, { user, profile, rooms, setModal, saveProfile, part }) : null;
+  const body = () => {
+    if (id === "profile") return _h(ProfileEditModal, { key: "p" + n, page: true, profile, user, onClose: () => { setN(n + 1); setPane(""); }, onSave: async p => { setMsg("Saving…"); try { await saveProfileForm(p); setMsg("✅ Saved"); } catch (e) { setMsg("❌ " + e.message); } setN(x => x + 1); if (box.current) box.current.scrollTop = 0; } });
+    if (id === "rooms") return _h(React.Fragment, null,
+      mayUseView(user.role, permissions, "rooms") && _h("div", { className: "card", style: { padding: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" } }, _h("div", { style: { flex: "1 1 180px" } }, _h("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)" } }, "Room list"), _h("div", { style: { fontSize: 12.5, color: "var(--muted)" } }, rooms.length + " rooms. Add, edit or mark a room out of order.")), _h("button", { className: "btn-s", "data-t": "set-rooms", onClick: () => go("rooms"), style: { width: "auto", padding: "9px 16px" } }, "Open room list")),
+      _h(RoomRatesCard, { profile, rooms, onSave: r => saveProfile({ ...profile, roomRates: r }) }));
+    if (id === "billing") return _h(React.Fragment, null, _h(ExtraChargesCard, { profile, onSave: x => saveProfile({ ...profile, extraCharges: x }) }), owner && sto("gst"));
+    if (id === "print") return _h(KotPrinterCard, null);
+    if (id === "backup") return _h("div", { className: "set-wide" }, sto("settings"));
+    if (id === "pw") return _h("div", { className: "set-wide" }, _h(UpdatePasswordScreen, { key: "w" + n, user, onDone: () => { setN(x => x + 1); setPane(""); } }));
+    const tabs = [["logins", "Logins"]].concat(hasFeature("roles") ? [["rights", "Role rights"]] : []).concat([["log", "Activity log"], ["auto", "Auto logout"]]);
+    return _h(React.Fragment, null, boTabs(tabs, ut, setUt),
+      ut === "logins" && _h(React.Fragment, null,
+        _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 10 } }, "Give every person their own username and password. The role stays the same, but each person's work is recorded separately."),
+        _h(UserLogins, { user }),
+        _h("div", { style: { fontWeight: 800, fontSize: 15, color: "var(--navy)", margin: "20px 0 0" } }, "Shared logins"),
+        hasFeature("restaurant") && _h(RestaurantStaffLoginCard, null), hasFeature("restaurant") && _h(StaffPasswordsCard, { user }),
+        hasFeature("restaurant") && hasFeature("qr_any") && _h(StaffLoginCard, { username: "captain", role: "Captain", title: "🧑‍✈️ Captain login", desc: "sees approved room orders, prints the KOT and marks orders served (QR Orders + Kitchen Display only)." }),
+        hasFeature("restaurant") && hasFeature("qr_any") && _h(StaffLoginCard, { username: "chef", role: "Chef", title: "👨‍🍳 Chef login", desc: "sees only the Kitchen Display and updates the order status." }),
+        hasFeature("kiosk") && _h(StaffLoginCard, { username: "checkin", role: "Kiosk", title: "📲 Check-in desk (tablet) login", desc: "for the reception tablet: guests do check-in (Aadhaar scan + details + signature) and sign at check-out. It cannot see bills, rooms or reports." }),
+        !hasFeature("restaurant") && !hasFeature("kiosk") && _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginTop: 6 } }, "None for your plan.")),
+      ut === "rights" && hasFeature("roles") && _h(AccessControlView, { permissions, savePermissions, user }),
+      ut === "log" && _h(UserLog, null),
+      ut === "auto" && React.createElement("div", { "data-t": "auto-logout-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 4 } },
+      React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "🔐 Auto logout"),
+      React.createElement("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 10 } }, "When should staff be logged out on their own? Any tap or scroll counts as use. Applies to every device of this hotel."),
+      React.createElement("select", { "data-t": "auto-logout", "aria-label": "Auto logout", value: String(Session.hours()), onChange: async e => { const h = Number(e.target.value); await saveProfile({ ...profile, autoLogoutHours: h }); Session.touch(); AuditLog.add("AUTO_LOGOUT_SETTING", h === 0 ? "never" : h + "h"); }, style: { width: "100%", padding: "10px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 14 } },
+        [[0, "Never — only when someone taps Exit"], [8, "After 8 hours without use"], [24, "After 1 day without use"], [72, "After 3 days without use"], [168, "After 7 days without use"]].map(([v, l]) => React.createElement("option", { key: v, value: String(v) }, l))),
+      Session.hours() === 0 && React.createElement("div", { style: { fontSize: 11.5, color: "#92400e", marginTop: 6 } }, "Keep shared phones locked — anyone holding them can use the app.")));
+  };
+  return _h("div", { ref: box, className: "set-page hs" + (picked ? " picked" : ""), "data-t": "settings" },
+    _h("div", { className: "set-in" },
+      _h("div", { className: "set-head" }, picked && _h("button", { type: "button", className: "btn-s set-back", "data-t": "set-back", "aria-label": "Back to Settings", onClick: () => setPane("") }, "‹"), _h("h2", null, _h("span", { className: picked ? "only-lg" : "" }, "Settings"), _h("span", { className: picked ? "" : "only-lg" }, _h("span", { className: "only-lg" }, " › "), cur[2]))),
+      _h("div", { className: "set-cols" },
+        _h("div", { className: "set-list", role: "tablist", "aria-label": "Settings" }, G.map(g => _h("button", { key: g[0], type: "button", role: "tab", "aria-selected": g[0] === id, "data-t": "set-g-" + g[0], className: "set-row" + (g[0] === id ? " on" : ""), onClick: () => setPane(g[0]) },
+          _h(Ic, { n: g[1], s: 23 }), _h("span", { className: "set-tx" }, _h("b", null, g[2]), _h("small", null, g[3])), _h(Ic, { n: "chevron-right", s: 17 })))),
+        _h("div", { className: "set-body", "data-t": "set-body-" + id }, msg && _h("div", { role: "status", "data-t": "set-msg", style: { fontSize: 13, fontWeight: 700, marginBottom: 10, color: msg[0] === "❌" ? "#b91c1c" : "#166534" } }, msg), body()))));
+}
 function ReportsView({ user, bookings, rooms }) {
   const _h = React.createElement;
   const [ym, setYm] = useState(BO.ym());
@@ -19440,7 +19501,7 @@ function ReportsView({ user, bookings, rooms }) {
   const C = REP_COLORS;
   const hasRest = hasFeature("restaurant") || R && R.bills > 0;
   const ncTab = hasFeature("nc_bill") && !!user && user.role === "Owner"; // what free bills were worth: Owner only
-  const tabs = R ? [["overview", "📊 Overview"], ["rooms", "🛏️ Rooms"]].concat(hasRest ? [["rest", "🍽️ Restaurant"]] : []).concat(R.bq ? [["bq", "🎉 Banquet"]] : []).concat(hasFeature("expenses") ? [["exp", "💸 Expenses"]] : []).concat(R.stock ? [["stock", "📦 Stock"]] : []).concat(r.staff ? [["staff", "👥 Staff"]] : []).concat(hasFeature("corporate_gst") ? [["co", "🏢 Company GST"]] : []).concat(ncTab ? [["nc", "🎁 Complimentary"]] : []).concat([["dues", "📒 Due / Udhar"], ["days", "📅 Day by day"]]) : [];
+  const tabs = R ? [["overview", "📊 Overview"], ["rooms", "🛏️ Rooms"]].concat(hasRest ? [["rest", "🍽️ Restaurant"]] : []).concat(R.bq ? [["bq", "🎉 Banquet"]] : []).concat(hasFeature("expenses") ? [["exp", "💸 Expenses"]] : []).concat(R.stock ? [["stock", "📦 Stock"]] : []).concat(r.staff ? [["staff", "👥 Staff"]] : []).concat(hasFeature("corporate_gst") ? [["co", "🏢 Company GST"]] : []).concat(ncTab ? [["nc", "🎁 Complimentary"]] : []).concat([["dues", "Receivables"], ["days", "📅 Day by day"]]) : [];
   const t = tabs.some(x => x[0] === tab) ? tab : "overview";
   const dayLbl = d => Number(d.slice(8)) + " " + BO.ymLabel(ym).split(" ")[0].slice(0, 3);
   const incomeSeries = [{ k: "room", label: "Rooms", color: C.room }].concat(hasRest ? [{ k: "rest", label: "Restaurant", color: C.rest }] : []).concat(R && R.bq ? [{ k: "bq", label: "Banquet", color: C.bq }] : []);
@@ -19740,19 +19801,13 @@ function KitchenView({ user, orders, token }) {
         s === "ready" && o.staffOrder && _h("button", { className: "btn-s", "data-t": "kds-served", disabled: busy === o.id, onClick: () => go(o, "ready", "served"), style: { marginTop: 10, width: "100%" } }, "🍽️ Served — remove"))));
   };
   return _h("div", { className: "scrollable hs", "data-t": "kitchen-view", style: { height: "100%", padding: "14px 14px 30px", boxSizing: "border-box", overflowY: "auto" } },
-    _h("h2", { style: { fontSize: 20, marginBottom: 2 } }, "👨‍🍳 Kitchen"),
+    _h("h2", { style: { fontSize: 20, marginBottom: 2 } }, "Kitchen Display"),
     _h("div", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 10 } }, "Orders appear here as soon as the KOT is printed. Tap to update — the Manager, Captain and the guest see it instantly."),
     !token && _h("div", { className: "card", style: { padding: 14, fontSize: 13, color: "var(--muted)" } }, "QR ordering is not set up yet."),
     _h("div", { style: { display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-start" } },
       col("NEW KOT", "kot", "#7c3aed"), col("PREPARING", "preparing", "#c2410c"), col("READY", "ready", "#15803d")));
 }
 
-// Owner page: one login per person, and what each of them did
-function UsersView({ user }) {
-  const _h = React.createElement, [tab, setTab] = useState("logins");
-  return boPage("👤 Users", "Give every person their own username and password. The role stays the same, but each person's work is recorded separately.", _h(React.Fragment, null,
-    boTabs([["logins", "Logins"], ["log", "Activity log"]], tab, setTab), tab === "logins" ? _h(UserLogins, { user }) : _h(UserLog, null)));
-}
 function UserLogins({ user }) {
   const _h = React.createElement;
   const [list, setList] = useState(null), [nw, setNw] = useState(null), [ed, setEd] = useState(null), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);
@@ -19808,7 +19863,7 @@ function UserLogins({ user }) {
         o && _h("div", { style: { display: "grid", gap: 8, marginTop: 10 } }, _h("input", { "data-t": "ued-name", "aria-label": "Name", maxLength: 40, value: ed.name, onChange: e => setEd({ ...ed, name: e.target.value }), style: BO_FIELD }),
           _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, ed.off ? "Set a new password to let them in again." : "New password (leave blank to keep the old one)"), pwIn(ed, setEd, "ued"), x.u !== user.u && (ed.pw || ed.off) && force(ed, setEd, "ued"),
           _h("div", { style: { display: "flex", gap: 8 } }, !x.off && x.u !== user.u && !(x.role === "Owner" && owners < 2) && _h("button", { "data-t": "user-block", disabled: busy, onClick: () => block(x), style: { flex: 1, borderRadius: 12, border: "1.5px solid #dc2626", background: "#fff", color: "#dc2626", fontWeight: 700, cursor: "pointer" } }, "🚫 Block"), _h("button", { className: "btn-p", "data-t": "ued-save", disabled: busy, onClick: saveEd, style: { flex: 1.5 } }, busy ? "Saving…" : "Save")))); })) : null; }),
-    _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "What each role can see is set in Access."));
+    _h("div", { style: { fontSize: 12, color: "var(--muted)" } }, "What each role can see is set in Role rights."));
 }
 function UserLog() {
   const _h = React.createElement, today = localDateStr();
@@ -20386,7 +20441,7 @@ function App() {
     const allowed = permsFor(permissions, user.role).filter(v => !FEATURE_GATED_VIEWS[v] || hasFeature(FEATURE_GATED_VIEWS[v]));
     const fallback = allowed.includes("dash") ? "dash" : allowed.find(v => !RIGHT_ONLY.includes(v)) || "none";
     if (RECORD_VIEWS.includes(view) && recordTabsFor(user.role, permissions).some(t => t.id === view)) return;
-    if (view === "access") { setView(fallback); return; }
+    if (view === "settings") return;
     if (view !== "none" && !allowed.includes(view) && !(view === "reserve" && allowed.includes("checkin"))) { setView(fallback); return; }
     if (view === "none" && allowed.length) setView(fallback);
   }, [view, user, permissions, enabledFeatures]);
@@ -20548,7 +20603,7 @@ function App() {
   }, []);
   const [syncing, setSyncing] = useState(false);
   const [syncErr, setSyncErr] = useState(false);
-  const [showUpdatePwd, setUpdatePwd] = useState(false);
+  const [setPaneId, setSetPane] = useState("");
 
   // Load from persistent storage on boot
   useEffect(() => {
@@ -22112,6 +22167,7 @@ function App() {
     onDone: () => setLicenseSet(true)
   });
   if (licensePending) return /*#__PURE__*/React.createElement(PendingActivationScreen, { checking: pendingChecking, onCheck: recheckPending });
+  PLAIN_UI = !!user && user.role !== "Kiosk";
   if (!user) return /*#__PURE__*/React.createElement(LoginScreen, {
     onLogin: u => {
       setUser(u);
@@ -22134,60 +22190,6 @@ function App() {
       setChangePwd(false);
     }
   });
-  if (showUpdatePwd) return /*#__PURE__*/React.createElement("div", {
-    className: "ab-settings",
-    style: {
-      height: "100svh",
-      overflowY: "auto",
-      background: "var(--bg)"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: "var(--navy)",
-      padding: "14px 16px",
-      display: "flex",
-      alignItems: "center",
-      gap: 10
-    }
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => setUpdatePwd(false),
-    style: {
-      background: "rgba(255,255,255,.12)",
-      border: "none",
-      borderRadius: 8,
-      padding: "6px 12px",
-      color: "rgba(255,255,255,.8)",
-      cursor: "pointer",
-      fontSize: 12
-    }
-  }, "<", " Back"), /*#__PURE__*/React.createElement("span", {
-    style: {
-      color: "#fff",
-      fontFamily: "'Josefin Sans',sans-serif",
-      fontWeight: 700,
-      fontSize: 16
-    }
-  }, "⚙️ SETTINGS")), /*#__PURE__*/React.createElement(UpdatePasswordScreen, {
-    user: user,
-    onDone: () => setUpdatePwd(false)
-  }), !hasFeature("restaurant") && React.createElement("div", { style: { padding: "0 16px 32px", maxWidth: 400, margin: "0 auto" } }, React.createElement(KotPrinterCard, null)), hasFeature("restaurant") && /*#__PURE__*/React.createElement("div", {
-    style: { padding: "0 16px 32px", maxWidth: 400, margin: "0 auto" }
-  }, /*#__PURE__*/React.createElement(KotPrinterCard, null), user.role === "Owner" && /*#__PURE__*/React.createElement(RestaurantStaffLoginCard, null),
-    user.role === "Owner" && React.createElement(StaffPasswordsCard, { user }),
-    user.role === "Owner" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(StaffLoginCard, { username: "captain", role: "Captain", title: "🧑‍✈️ Captain login", desc: "sees approved room orders, prints the KOT and marks orders served (Room Orders + Kitchen only)." }),
-    user.role === "Owner" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(StaffLoginCard, { username: "chef", role: "Chef", title: "👨‍🍳 Chef login", desc: "sees only the Kitchen screen and updates the order status." })), (user.role === "Owner" || user.role === "Manager") && React.createElement("div", {
-    "data-t": "kiosk-settings", style: { padding: "0 16px 32px", maxWidth: 400, margin: "0 auto" }
-  },
-    React.createElement(RoomRatesCard, { profile, rooms, onSave: r => saveProfile({ ...profile, roomRates: r }) }),
-    React.createElement(ExtraChargesCard, { profile, onSave: x => saveProfile({ ...profile, extraCharges: x }) }),
-    user.role === "Owner" && React.createElement("div", { "data-t": "auto-logout-card", style: { background: "var(--card)", borderRadius: 16, padding: 18, border: "1px solid var(--border)", marginTop: 14 } },
-      React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: "var(--navy)", marginBottom: 4 } }, "🔐 Auto logout"),
-      React.createElement("div", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 10 } }, "When should staff be logged out on their own? Any tap or scroll counts as use. Applies to every device of this hotel."),
-      React.createElement("select", { "data-t": "auto-logout", "aria-label": "Auto logout", value: String(Session.hours()), onChange: async e => { const h = Number(e.target.value); await saveProfile({ ...profile, autoLogoutHours: h }); Session.touch(); AuditLog.add("AUTO_LOGOUT_SETTING", h === 0 ? "never" : h + "h"); }, style: { width: "100%", padding: "10px 12px", borderRadius: 10, border: "1.5px solid var(--border)", fontSize: 14 } },
-        [[0, "Never — only when someone taps Exit"], [8, "After 8 hours without use"], [24, "After 1 day without use"], [72, "After 3 days without use"], [168, "After 7 days without use"]].map(([v, l]) => React.createElement("option", { key: v, value: String(v) }, l))),
-      Session.hours() === 0 && React.createElement("div", { style: { fontSize: 11.5, color: "#92400e", marginTop: 6 } }, "Keep shared phones locked — anyone holding them can use the app.")),
-    user.role === "Owner" && hasFeature("kiosk") && React.createElement(StaffLoginCard, { username: "checkin", role: "Kiosk", title: "📲 Check-in desk (tablet) login", desc: "for the reception tablet: guests do check-in (Aadhaar scan + details + signature) and sign at check-out. It cannot see bills, rooms or reports." }),
-    null), mayUseView(user.role, permissions, "storage") && React.createElement(StorageSettingsView, { user, profile, rooms, setModal, saveProfile, part: "settings" }));
   // Owner-deleted entries stay only as small stubs (status "deleted") so other
   // devices can't bring them back — every screen works without them.
   const viewBookings = bookings.filter(b => b && b.status !== "deleted");
@@ -22195,6 +22197,46 @@ function App() {
   // v5.48.6: does this login have the Dashboard? Then Rooms / Check-In / Bookings
   // open from it and go back to it.
   const dashHome = navItemsFor(user.role, permissions).some(i => i.id === "dash");
+  const saveProfileForm = p => {
+      // profile.ownerName is a HOTEL-level field — it is the owner's display
+      // name and is shared by every device. When a non-Owner edits the name
+      // field they mean THEIR OWN name, so write it to their staff account
+      // instead; otherwise their edit silently did nothing, because the
+      // greeting shows user.name for non-Owners.
+      if (user && user.role !== "Owner" && p._selfName !== undefined) {
+        const newName = String(p._selfName || "").trim();
+        if (newName && newName !== user.name) {
+          try {
+            const list = JSON.parse(localStorage.getItem("ab_users") || "[]");
+            const updated = list.map(x => x.u === user.u ? { ...x, name: newName } : x);
+            localStorage.setItem("ab_users", JSON.stringify(updated));
+            CloudSync.users(updated);
+          } catch (e) { console.warn("Update staff name:", e.message); }
+          const nu = { ...user, name: newName };
+          setUser(nu);
+        }
+      }
+      // Save ONLY the fields this person actually changed, on top of the
+      // latest hotel profile this device has (which follows the cloud).
+      // Re-writing the whole form used to put back any detail that had been
+      // changed meanwhile on another device (e.g. the Manager saving their
+      // own name could undo the Owner's new address/logo).
+      const { _selfName, _initial, ...rest } = p;
+      const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
+      const changed = {};
+      Object.keys(rest).forEach(k => { if (!same(rest[k], (_initial || {})[k])) changed[k] = rest[k]; });
+      setModal(null);
+      if (!Object.keys(changed).length) return;
+      return (async () => {
+        let latest = null;
+        try {
+          const ref = WS._ref("profile");
+          if (ref) { const sn = await Promise.race([ref.get({ source: "server" }), new Promise((_, rj) => setTimeout(() => rj(new Error("timeout")), 6000))]); if (sn && sn.exists) latest = sn.data().value; }
+        } catch (e) { /* offline: build on this device's copy */ }
+        const base = latest && typeof latest === "object" && !Array.isArray(latest) ? { ...profile, ...latest } : profile;
+        await saveProfile({ ...base, ...changed });
+      })();
+  };
   const goHome = () => { setResPrefill(null); setCIR(null); setResStart(null); setView(dashHome ? "dash" : "rooms"); };
   const startKioskCheckIn = r => { setResPrefill({ name: r.form.name, mobile: r.form.mobile, adults: r.form.adults, children: r.form.children, kiosk: r }); setView("checkin"); };
   return /*#__PURE__*/React.createElement("div", {
@@ -22291,7 +22333,7 @@ function App() {
       gap: 10
     }
   }, user.role !== "Kiosk" && /*#__PURE__*/React.createElement("button", {
-    onClick: () => setUpdatePwd(true),
+    onClick: () => { setSetPane(""); setView("settings"); },
     "aria-label": "Settings",
     title: "Settings — password, KOT printer, staff login",
     style: {
@@ -22299,9 +22341,9 @@ function App() {
       border: "none",
       borderRadius: 8,
       padding: "6px 10px",
-      color: "rgba(255,255,255,.6)",
+      color: "rgba(255,255,255,.85)",
       cursor: "pointer",
-      fontSize: 11,
+      fontSize: 15,
       fontFamily: "'Josefin Sans',sans-serif"
     }
   }, "⚙️"), /*#__PURE__*/React.createElement("button", {
@@ -22436,7 +22478,8 @@ function App() {
   view === "expenses" && hasFeature("expenses") && React.createElement(ExpensesView, { user }),
   view === "cash" && hasFeature("cash_book") && React.createElement(CashBookView, { user, bookings, reservations, openHtml: (label, html) => setInvoiceView({ kind: "rbill", bill: null, label, html }) }),
   view === "nightaudit" && mayUseView(user.role, permissions, "nightaudit") && React.createElement(NightAuditView, { user, bookings, reservations, rooms, canOpen: v => mayUseView(user.role, permissions, v === "reserve" ? "checkin" : v), go: setView }),
-  view === "reports" && React.createElement(ReportsView, { user, bookings, rooms }), view === "users" && user.role === "Owner" && React.createElement(UsersView, { user }),
+  view === "reports" && React.createElement(ReportsView, { user, bookings, rooms }),
+  view === "settings" && user.role !== "Kiosk" && React.createElement(SettingsView, { user, profile, rooms, permissions, setModal, saveProfile, saveProfileForm, savePermissions, pane: setPaneId, setPane: setSetPane, go: setView }),
   view === "kitchen" && hasFeature("qr_any") && /*#__PURE__*/React.createElement(KitchenView, {
     user: user, orders: roomOrders, token: profile.roomOrderToken || ""
   }), view === "none" && /*#__PURE__*/React.createElement("div", {
@@ -22493,11 +22536,7 @@ function App() {
     srcDoc: invoiceView.html,
     title: "Invoice",
     style: { flex: 1, width: "100%", border: "none" }
-  })), view === "access" && user?.role === "Owner" && hasFeature("roles") && /*#__PURE__*/React.createElement(AccessControlView, {
-    permissions: permissions,
-    savePermissions: savePermissions,
-    user: user
-  })), /*#__PURE__*/React.createElement("div", {
+  }))), /*#__PURE__*/React.createElement("div", {
     className: "ab-nav-wrap",
     style: {
       flexShrink: 0
@@ -22537,46 +22576,7 @@ function App() {
   }), modal?.type === "editProfile" && /*#__PURE__*/React.createElement(ProfileEditModal, {
     profile: profile,
     user: user,
-    onSave: p => {
-      // profile.ownerName is a HOTEL-level field — it is the owner's display
-      // name and is shared by every device. When a non-Owner edits the name
-      // field they mean THEIR OWN name, so write it to their staff account
-      // instead; otherwise their edit silently did nothing, because the
-      // greeting shows user.name for non-Owners.
-      if (user && user.role !== "Owner" && p._selfName !== undefined) {
-        const newName = String(p._selfName || "").trim();
-        if (newName && newName !== user.name) {
-          try {
-            const list = JSON.parse(localStorage.getItem("ab_users") || "[]");
-            const updated = list.map(x => x.u === user.u ? { ...x, name: newName } : x);
-            localStorage.setItem("ab_users", JSON.stringify(updated));
-            CloudSync.users(updated);
-          } catch (e) { console.warn("Update staff name:", e.message); }
-          const nu = { ...user, name: newName };
-          setUser(nu);
-        }
-      }
-      // Save ONLY the fields this person actually changed, on top of the
-      // latest hotel profile this device has (which follows the cloud).
-      // Re-writing the whole form used to put back any detail that had been
-      // changed meanwhile on another device (e.g. the Manager saving their
-      // own name could undo the Owner's new address/logo).
-      const { _selfName, _initial, ...rest } = p;
-      const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
-      const changed = {};
-      Object.keys(rest).forEach(k => { if (!same(rest[k], (_initial || {})[k])) changed[k] = rest[k]; });
-      setModal(null);
-      if (!Object.keys(changed).length) return;
-      (async () => {
-        let latest = null;
-        try {
-          const ref = WS._ref("profile");
-          if (ref) { const sn = await Promise.race([ref.get({ source: "server" }), new Promise((_, rj) => setTimeout(() => rj(new Error("timeout")), 6000))]); if (sn && sn.exists) latest = sn.data().value; }
-        } catch (e) { /* offline: build on this device's copy */ }
-        const base = latest && typeof latest === "object" && !Array.isArray(latest) ? { ...profile, ...latest } : profile;
-        await saveProfile({ ...base, ...changed });
-      })();
-    },
+    onSave: saveProfileForm,
     onClose: () => setModal(null)
   }));
 }
